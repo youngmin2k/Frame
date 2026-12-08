@@ -105,6 +105,8 @@
       return result;
     },
     importImage: (blob, name) => transferMedia(blob, name, id => call('transfer-finish', { id })),
+    backgroundModelStatus: mode => request('background-model-status', { mode }),
+    downloadBackgroundModel: (mode, job, smaller = false) => request('background-model-download', { mode, job, smaller }),
     removeBackground: (source, name, mode, job) => typeof source === 'string' ?
       call('remove-background', { path: source, name, mode, job }) :
       transferMedia(source, name, id => call('remove-background', { id, name, mode, job })),

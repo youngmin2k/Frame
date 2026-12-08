@@ -99,12 +99,156 @@ pub struct BackgroundRemoval {
     engine: Arc<Mutex<Engine>>,
 }
 
+impl BackgroundRemoval {
+    fn begin(&self) -> Result<Job<'_>, String> {
+        if self.running.swap(true, Ordering::AcqRel) {
+            return Err("Frame is already downloading or using a background removal model.".into());
+        }
+        Ok(Job(&self.running))
+    }
+}
+
 struct Job<'a>(&'a AtomicBool);
 
 impl Drop for Job<'_> {
     fn drop(&mut self) {
         self.0.store(false, Ordering::Release);
     }
+}
+
+struct ModelCache {
+    folder: PathBuf,
+    runtime: PathBuf,
+    weights: PathBuf,
+    legacy: PathBuf,
+    asset: Asset,
+    mode: Mode,
+}
+
+impl ModelCache {
+    fn new(profile: &Path, mode: Mode) -> Self {
+        let folder = profile.join("background-removal");
+        let (filename, asset) = mode.weights();
+        Self {
+            runtime: folder.join("onnxruntime-1.32.0").join("onnxruntime.dll"),
+            weights: folder.join(filename),
+            legacy: folder.join(LEGACY_DETAIL_FILE),
+            folder,
+            asset,
+            mode,
+        }
+    }
+
+    async fn has_runtime(&self) -> Result<bool, String> {
+        verified(self.runtime.clone(), DLL_BYTES, DLL_SHA256).await
+    }
+
+    async fn local_weights(&self) -> Result<Option<PathBuf>, String> {
+        if verified(self.weights.clone(), self.asset.bytes, self.asset.sha256).await? {
+            return Ok(Some(self.weights.clone()));
+        }
+        if self.mode == Mode::Detailed
+            && verified(
+                self.legacy.clone(),
+                LEGACY_DETAIL_BYTES,
+                LEGACY_DETAIL_SHA256,
+            )
+            .await?
+        {
+            return Ok(Some(self.legacy.clone()));
+        }
+        Ok(None)
+    }
+
+    async fn status(&self) -> Result<Value, String> {
+        let engine_bytes = if self.has_runtime().await? {
+            0
+        } else {
+            RUNTIME.bytes
+        };
+        let weights = self.local_weights().await?;
+        let model_bytes = if weights.is_some() {
+            0
+        } else {
+            self.asset.bytes
+        };
+        let smaller_model_bytes = if weights.as_ref() == Some(&self.legacy) {
+            self.asset.bytes
+        } else {
+            0
+        };
+        Ok(json!({
+            "engineBytes": engine_bytes,
+            "modelBytes": model_bytes,
+            "smallerModelBytes": smaller_model_bytes,
+        }))
+    }
+}
+
+pub async fn model_status(state: &Runtime, mode: Mode) -> Result<Value, String> {
+    ModelCache::new(&state.profile, mode).status().await
+}
+
+fn emit_progress(window: &WebviewWindow, id: Uuid, phase: &str, percent: Option<u64>) {
+    let _ = window.emit(
+        "frame-background-progress",
+        json!({ "id": id, "phase": phase, "percent": percent }),
+    );
+}
+
+pub async fn download_model(
+    window: &WebviewWindow,
+    state: &Runtime,
+    id: Uuid,
+    mode: Mode,
+    smaller: bool,
+) -> Result<Value, String> {
+    let _job = state.background_removal.begin()?;
+    let cache = ModelCache::new(&state.profile, mode);
+    let has_runtime = cache.has_runtime().await?;
+    let weights = cache.local_weights().await?;
+    let needs_weights = weights.is_none() || (smaller && weights.as_ref() == Some(&cache.legacy));
+    if has_runtime && !needs_weights {
+        return cache.status().await;
+    }
+    let client = reqwest::Client::builder()
+        .https_only(true)
+        .connect_timeout(Duration::from_secs(10))
+        .read_timeout(Duration::from_secs(30))
+        .timeout(Duration::from_secs(600))
+        .build()
+        .map_err(err)?;
+    if !has_runtime {
+        let folder = cache
+            .runtime
+            .parent()
+            .ok_or("The runtime folder is unavailable.")?;
+        fs::create_dir_all(folder).map_err(err)?;
+        let wheel = download(&client, folder, &RUNTIME, |percent| {
+            emit_progress(window, id, "runtime", Some(percent))
+        })
+        .await?;
+        let runtime = cache.runtime.clone();
+        spawn_blocking(move || unpack_runtime(wheel, &runtime))
+            .await
+            .map_err(err)??;
+    }
+    if needs_weights {
+        let file = download(&client, &cache.folder, &cache.asset, |percent| {
+            emit_progress(window, id, "model", Some(percent))
+        })
+        .await?;
+        file.persist(&cache.weights).map_err(err)?;
+        let mut engine = state.background_removal.engine.lock().map_err(err)?;
+        if engine
+            .session
+            .as_ref()
+            .is_some_and(|(cached_mode, _)| *cached_mode == mode)
+        {
+            engine.session = None;
+        }
+    }
+    cache.status().await
 }
 
 pub async fn remove(
@@ -116,24 +260,8 @@ pub async fn remove(
     mode: Mode,
 ) -> Result<Value, String> {
     let removal = &state.background_removal;
-    if removal.running.swap(true, Ordering::AcqRel) {
-        return Err("Frame is already removing a background.".into());
-    }
-    let _job = Job(&removal.running);
-    let progress = |phase, percent: Option<u64>| {
-        let _ = window.emit(
-            "frame-background-progress",
-            json!({ "id": id, "phase": phase, "percent": percent }),
-        );
-    };
-    let (pixels, color_profile) = spawn_blocking(move || decode_image(&source))
-        .await
-        .map_err(err)??;
-    let cache = state.profile.join("background-removal");
-    let runtime = cache.join("onnxruntime-1.32.0").join("onnxruntime.dll");
-    let (filename, asset) = mode.weights();
-    let mut weights = cache.join(filename);
-    let legacy_weights = cache.join(LEGACY_DETAIL_FILE);
+    let _job = removal.begin()?;
+    let cache = ModelCache::new(&state.profile, mode);
     let (has_environment, has_model) = {
         let engine = removal.engine.lock().map_err(err)?;
         (
@@ -144,65 +272,31 @@ pub async fn remove(
                 .is_some_and(|(cached, _)| *cached == mode),
         )
     };
-    if !has_environment || !has_model {
-        fs::create_dir_all(&cache).map_err(err)?;
-        let client = reqwest::Client::builder()
-            .https_only(true)
-            .connect_timeout(Duration::from_secs(10))
-            .read_timeout(Duration::from_secs(30))
-            .timeout(Duration::from_secs(600))
-            .build()
-            .map_err(err)?;
-        if !has_environment && !verified(runtime.clone(), DLL_BYTES, DLL_SHA256).await? {
-            let folder = runtime
-                .parent()
-                .ok_or("The runtime folder is unavailable.")?;
-            fs::create_dir_all(folder).map_err(err)?;
-            let wheel = download(&client, folder, &RUNTIME, |percent| {
-                progress("runtime", Some(percent))
-            })
-            .await?;
-            let runtime = runtime.clone();
-            spawn_blocking(move || unpack_runtime(wheel, &runtime))
-                .await
-                .map_err(err)??;
-        }
-        if !has_model && !verified(weights.clone(), asset.bytes, asset.sha256).await? {
-            match download(&client, &cache, &asset, |percent| {
-                progress("model", Some(percent))
-            })
-            .await
-            {
-                Ok(file) => {
-                    file.persist(&weights).map_err(err)?;
-                }
-                Err(error) => {
-                    if mode != Mode::Detailed
-                        || !verified(
-                            legacy_weights.clone(),
-                            LEGACY_DETAIL_BYTES,
-                            LEGACY_DETAIL_SHA256,
-                        )
-                        .await?
-                    {
-                        return Err(error);
-                    }
-                    weights = legacy_weights.clone();
-                }
-            }
-        }
+    if !has_environment && !cache.has_runtime().await? {
+        return Err("Download the background removal engine first.".into());
     }
-    progress("processing", None);
+    let weights = if has_model {
+        cache.weights
+    } else {
+        cache
+            .local_weights()
+            .await?
+            .ok_or("Download the selected background removal model first.")?
+    };
+    let (pixels, color_profile) = spawn_blocking(move || decode_image(&source))
+        .await
+        .map_err(err)??;
+    emit_progress(window, id, "processing", None);
     let engine = removal.engine.clone();
     let package_cache = state.package_cache.clone();
     let path = spawn_blocking(move || {
         let mut engine = engine.lock().map_err(err)?;
-        let output = segment(&mut engine, &runtime, &weights, mode, pixels)?;
+        let output = segment(&mut engine, &cache.runtime, &weights, mode, pixels)?;
         let folder = tempfile::tempdir_in(package_cache).map_err(err)?;
         let path = save_output(folder, &name, output, color_profile)?;
-        if !has_model && mode == Mode::Detailed && weights != legacy_weights {
+        if !has_model && mode == Mode::Detailed && weights != cache.legacy {
             // A successful cutout confirms the smaller model can replace the old cache.
-            let _ = fs::remove_file(legacy_weights);
+            let _ = fs::remove_file(cache.legacy);
         }
         Ok::<_, String>(path)
     })
@@ -476,6 +570,19 @@ fn save_output(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clean_install_reports_optional_downloads_without_creating_a_cache() {
+        let profile = tempfile::tempdir().unwrap();
+        for (mode, model_bytes) in [(Mode::Fast, 4_574_861), (Mode::Detailed, 114_538_221)] {
+            let cache = ModelCache::new(profile.path(), mode);
+            let status = tauri::async_runtime::block_on(cache.status()).unwrap();
+            assert_eq!(status["engineBytes"], RUNTIME.bytes);
+            assert_eq!(status["modelBytes"], model_bytes);
+            assert_eq!(status["smallerModelBytes"], 0);
+            assert!(!cache.folder.exists());
+        }
+    }
 
     #[test]
     fn soft_mask_preserves_partial_source_alpha_and_discards_hidden_pixels() {

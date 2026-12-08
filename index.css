@@ -630,6 +630,7 @@ dd { margin: 0; text-align: end; }
 #reference-search-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ui-space-1); }
 #reference-search-filters .ui-input { min-width: 0; white-space: nowrap; text-overflow: ellipsis; }
 .reference-dialog { --width: 26rem; }
+#remove-background-status { white-space: pre-line; }
 #reference-existing-tags { display: flex; flex-wrap: wrap; gap: var(--ui-space-1); }
 #reference-tag-error { color: var(--ui-danger-text); }
 #board-search::backdrop { background: color-mix(in oklab, var(--ui-overlay) 50%, transparent); }

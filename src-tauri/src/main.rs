@@ -1091,6 +1091,18 @@ async fn frame_request(
         "transfer-finish" => transfers::finish(app, state, &payload),
         "transfer-cancel" => transfers::cancel(state, &payload),
         #[cfg(windows)]
+        "background-model-status" => {
+            let mode = remove_background::Mode::parse(input(&payload, "mode"))?;
+            remove_background::model_status(state, mode).await
+        }
+        #[cfg(windows)]
+        "background-model-download" => {
+            let mode = remove_background::Mode::parse(input(&payload, "mode"))?;
+            let job = Uuid::parse_str(input(&payload, "job")).map_err(err)?;
+            let smaller = payload["smaller"].as_bool() == Some(true);
+            remove_background::download_model(&window, state, job, mode, smaller).await
+        }
+        #[cfg(windows)]
         "remove-background" => transfers::remove_background(&window, state, &payload).await,
         "image-export" => transfers::export_image(&window, state, &payload).await,
         "clipboard-image" => transfers::copy_image(state, &payload).await,

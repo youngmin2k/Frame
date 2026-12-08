@@ -1,4 +1,7 @@
 {
+  "2.9.22": [
+    "Remove Background shows the download size and waits for you to choose Download model. Frame installs without the background removal models or engine."
+  ],
   "2.9.21": [
     "The Detailed background removal model now downloads about 115 MB. Frame replaces the older model cache after the first successful cutout with the smaller model."
   ],

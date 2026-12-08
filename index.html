@@ -456,7 +456,13 @@
         </select>
         <span class="ui-small ui-muted" id="remove-background-hint"></span>
       </label>
-      <div class="editor-actions"><button class="ui-btn ui-btn--sm ui-btn--outline" type="button" data-action="dialog-close">Cancel</button><button class="ui-btn ui-btn--sm ui-btn--primary" type="submit">Remove background</button></div>
+      <p class="ui-small ui-muted" id="remove-background-status" role="status"></p>
+      <progress class="ui-progress" id="remove-background-progress" aria-label="Background model download" max="100" hidden></progress>
+      <div class="editor-actions">
+        <button class="ui-btn ui-btn--sm ui-btn--ghost" id="remove-background-smaller" type="button" hidden>Get smaller model</button>
+        <button class="ui-btn ui-btn--sm ui-btn--outline" id="remove-background-close" type="button" data-action="dialog-close">Cancel</button>
+        <button class="ui-btn ui-btn--sm ui-btn--primary" id="remove-background-submit" type="submit" disabled>Download model</button>
+      </div>
     </form>
   </dialog>
   <dialog class="ui-dialog" id="compression-dialog" aria-labelledby="compression-title">

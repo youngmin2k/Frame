@@ -4361,20 +4361,62 @@ function fileSize(bytes) {
 
 const backgroundDialog = element('remove-background-dialog');
 const backgroundMode = element('remove-background-mode');
+const backgroundSubmit = element('remove-background-submit');
+const backgroundClose = element('remove-background-close');
+const backgroundStatus = element('remove-background-status');
+const backgroundProgressBar = element('remove-background-progress');
+const smallerBackgroundModel = element('remove-background-smaller');
 let backgroundItem;
 let backgroundJob;
+let backgroundSetup;
+let backgroundCheck;
 
 function showBackgroundRemoval(item) {
   if (!api.removeBackground || item?.type !== 'image') return;
-  if (backgroundJob) return toast('Frame is already removing a background.');
+  if (backgroundJob) return toast(backgroundJob.message || 'A background removal job is in progress.', 0);
   backgroundItem = item;
   backgroundDialog.showModal();
+  inspectBackgroundModel();
 }
 
-function updateBackgroundHint() {
+const modelMegabytes = new Intl.NumberFormat('en', { maximumFractionDigits: 1 });
+const modelTransferSize = bytes => modelMegabytes.format(bytes / 1_000_000) + '\u00a0MB';
+
+function showBackgroundSetup(setup) {
+  backgroundSetup = setup;
+  const total = setup.engineBytes + setup.modelBytes;
+  backgroundSubmit.disabled = false;
+  backgroundSubmit.textContent = total ? 'Download model' : 'Remove background';
+  smallerBackgroundModel.hidden = Boolean(total) || !setup.smallerModelBytes;
+  if (total) {
+    const details = setup.engineBytes && setup.modelBytes ?
+      `\nEngine ${modelTransferSize(setup.engineBytes)} · Model ${modelTransferSize(setup.modelBytes)}` :
+      '\nAvailable offline after setup.';
+    backgroundStatus.textContent = `One-time download · ${modelTransferSize(total)}${details}`;
+  } else {
+    backgroundStatus.textContent = setup.smallerModelBytes ?
+      `Ready offline. Smaller model available as a ${modelTransferSize(setup.smallerModelBytes)} download.` :
+      'Ready offline';
+  }
+}
+
+async function inspectBackgroundModel() {
+  const ticket = Symbol();
+  backgroundCheck = ticket;
+  backgroundSetup = undefined;
+  backgroundSubmit.disabled = true;
+  smallerBackgroundModel.hidden = true;
   element('remove-background-hint').textContent = backgroundMode.value === 'detailed' ?
-    'Helps with hair, fur and fine edges. The model download is 115 MB.' :
-    'For a quick cutout. The first model download is 5 MB.';
+    'For hair, fur and fine edges.' : 'For a quick cutout.';
+  backgroundStatus.textContent = 'Checking local models…';
+  try {
+    const setup = await api.backgroundModelStatus(backgroundMode.value);
+    if (backgroundDialog.open && backgroundCheck === ticket) showBackgroundSetup(setup);
+  } catch (error) {
+    if (backgroundDialog.open && backgroundCheck === ticket) {
+      backgroundStatus.textContent = String(error.message || error);
+    }
+  }
 }
 
 function backgroundProgress(job, message) {
@@ -4382,8 +4424,7 @@ function backgroundProgress(job, message) {
   if (items.includes(job.item)) toast(message, 0);
 }
 
-backgroundMode.addEventListener('change', updateBackgroundHint);
-updateBackgroundHint();
+backgroundMode.addEventListener('change', inspectBackgroundModel);
 backgroundDialog.addEventListener('close', () => {
   if (!backgroundDialog.open) backgroundItem = undefined;
 });
@@ -4391,13 +4432,57 @@ api.onBackgroundProgress?.(({ id, phase, percent }) => {
   if (backgroundJob?.id !== id) return;
   const message = phase === 'processing' ? 'Removing background…' :
     `Downloading ${phase === 'runtime' ? 'the local image engine' : 'the background removal model'}… ${percent}%`;
-  backgroundProgress(backgroundJob, message);
+  if (backgroundDialog.open && phase !== 'processing') {
+    backgroundStatus.textContent = message;
+    backgroundProgressBar.value = percent;
+  } else {
+    backgroundProgress(backgroundJob, message);
+  }
 }).catch(() => {});
+
+async function downloadBackgroundSetup(smaller = false) {
+  const job = { id: crypto.randomUUID(), item: backgroundItem };
+  const mode = backgroundMode.value;
+  backgroundJob = job;
+  backgroundMode.disabled = true;
+  backgroundSubmit.disabled = true;
+  smallerBackgroundModel.hidden = true;
+  backgroundClose.textContent = 'Close';
+  backgroundStatus.textContent = 'Preparing download…';
+  backgroundProgressBar.removeAttribute('value');
+  backgroundProgressBar.hidden = false;
+  try {
+    const setup = await api.downloadBackgroundModel(mode, job.id, smaller);
+    if (backgroundDialog.open) showBackgroundSetup(setup);
+    else toast('Background removal model ready');
+  } catch (error) {
+    if (backgroundDialog.open) {
+      await inspectBackgroundModel();
+      backgroundStatus.textContent = String(error.message || error);
+    } else {
+      toast(String(error.message || error));
+    }
+  } finally {
+    backgroundJob = undefined;
+    backgroundMode.disabled = false;
+    backgroundClose.textContent = 'Cancel';
+    backgroundProgressBar.hidden = true;
+    if (job.message && element('toast').textContent === job.message) element('toast').hidden = true;
+  }
+}
+
+smallerBackgroundModel.addEventListener('click', () => {
+  if (!backgroundJob && backgroundSetup?.smallerModelBytes) void downloadBackgroundSetup(true);
+});
 
 element('remove-background-form').addEventListener('submit', async event => {
   event.preventDefault();
   const item = backgroundItem;
-  if (backgroundJob || !items.includes(item) || busy) return;
+  if (backgroundJob || !backgroundSetup || !items.includes(item) || busy) return;
+  if (backgroundSetup.modelBytes || backgroundSetup.engineBytes) {
+    await downloadBackgroundSetup();
+    return;
+  }
   const mode = backgroundMode.value;
   const job = { id: crypto.randomUUID(), item };
   backgroundJob = job;
