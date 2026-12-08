@@ -64,14 +64,93 @@ function renderImageView(item) {
   media.style.top = -crop.y * naturalHeight * scale + 'px';
 }
 
+function mapCropRect(crop, turn, flipX, flipY, inverse = false) {
+  const flip = ([x, y]) => [flipX ? 1 - x : x, flipY ? 1 - y : y];
+  const rotate = ([x, y], quarter) => [[x, y], [1 - y, x], [1 - x, 1 - y], [y, 1 - x]][quarter];
+  const transform = point => inverse ? flip(rotate(point, (4 - turn) % 4)) : rotate(flip(point), turn);
+  const first = transform([crop.x, crop.y]);
+  const second = transform([crop.x + crop.w, crop.y + crop.h]);
+  return { x: Math.min(first[0], second[0]), y: Math.min(first[1], second[1]),
+    w: Math.abs(first[0] - second[0]), h: Math.abs(first[1] - second[1]) };
+}
+
+function moveCropRect(crop, dx, dy) {
+  return { ...crop, x: Math.max(0, Math.min(1 - crop.w, crop.x + dx)), y: Math.max(0, Math.min(1 - crop.h, crop.y + dy)) };
+}
+
+function resizeCropRect(crop, handle, dx, dy, ratio, limit) {
+  const horizontal = handle.includes('e') ? 1 : handle.includes('w') ? -1 : 0;
+  const vertical = handle.includes('s') ? 1 : handle.includes('n') ? -1 : 0;
+  const right = crop.x + crop.w;
+  const bottom = crop.y + crop.h;
+  const centerX = crop.x + crop.w / 2;
+  const centerY = crop.y + crop.h / 2;
+  let width = crop.w + dx * horizontal;
+  let height = crop.h + dy * vertical;
+  const maximumWidth = horizontal > 0 ? 1 - crop.x : horizontal < 0 ? right : Math.min(centerX, 1 - centerX) * 2;
+  const maximumHeight = vertical > 0 ? 1 - crop.y : vertical < 0 ? bottom : Math.min(centerY, 1 - centerY) * 2;
+  if (ratio) {
+    const target = horizontal && (!vertical || Math.abs(dx) > Math.abs(dy) * ratio) ? width / ratio : height;
+    const maxHeight = Math.min(maximumHeight, maximumWidth / ratio);
+    const minHeight = Math.min(maxHeight, Math.max(limit.h, limit.w / ratio));
+    height = Math.max(minHeight, Math.min(maxHeight, target));
+    width = height * ratio;
+  } else {
+    width = Math.min(maximumWidth, Math.max(limit.w, width));
+    height = Math.min(maximumHeight, Math.max(limit.h, height));
+  }
+  return { x: horizontal > 0 ? crop.x : horizontal < 0 ? right - width : centerX - width / 2,
+    y: vertical > 0 ? crop.y : vertical < 0 ? bottom - height : centerY - height / 2, w: width, h: height };
+}
+
+function cropRectForRatio(crop, ratio) {
+  if (!ratio) return crop;
+  const w = Math.min(crop.w, crop.h * ratio);
+  const h = w / ratio;
+  return { x: crop.x + (crop.w - w) / 2, y: crop.y + (crop.h - h) / 2, w, h };
+}
+
 function createImageCrop(dialog, apply) {
   const surface = dialog.querySelector('.crop-surface');
   const image = surface.querySelector('img');
   const outline = surface.querySelector('.crop-outline');
-  const confirm = dialog.querySelector('[type="submit"]');
+  const form = dialog.querySelector('form');
+  const ratioField = dialog.querySelector('#crop-ratio');
+  const size = dialog.querySelector('#crop-size');
   let item;
   let crop;
-  let start;
+  let initial;
+  let gesture;
+  let turn;
+  let flipX;
+  let flipY;
+  let aspect;
+  let minimum;
+
+  for (const [handle, label] of Object.entries({
+    nw: 'Top left', n: 'Top edge', ne: 'Top right', e: 'Right edge',
+    se: 'Bottom right', s: 'Bottom edge', sw: 'Bottom left', w: 'Left edge',
+  })) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'ui-cropper-handle ui-cropper-handle--' + handle;
+    button.dataset.cropHandle = handle;
+    button.setAttribute('aria-label', label + ' crop handle. Use arrow keys to resize.');
+    button.style.left = handle.includes('w') ? '0%' : handle.includes('e') ? '100%' : '50%';
+    button.style.top = handle.includes('n') ? '0%' : handle.includes('s') ? '100%' : '50%';
+    outline.append(button);
+  }
+
+  function sourceCrop(value) {
+    return mapCropRect(value, turn, flipX, flipY, true);
+  }
+
+  function cropRatio() {
+    if (ratioField.value === 'free') return 0;
+    if (ratioField.value === 'original') return 1;
+    const [width, height = 1] = ratioField.value.split('/').map(Number);
+    return width / height / aspect;
+  }
 
   function update(next) {
     crop = next;
@@ -79,6 +158,9 @@ function createImageCrop(dialog, apply) {
       left: crop.x * 100 + '%', top: crop.y * 100 + '%',
       width: crop.w * 100 + '%', height: crop.h * 100 + '%',
     });
+    const output = imageViewGeometry(item.media.naturalWidth, item.media.naturalHeight,
+      { ...item.imageView, crop: sourceCrop(crop) });
+    size.value = Math.max(1, Math.round(output.width)) + ' × ' + Math.max(1, Math.round(output.height)) + ' px';
   }
 
   function point(event) {
@@ -90,50 +172,86 @@ function createImageCrop(dialog, apply) {
   }
 
   surface.addEventListener('pointerdown', event => {
-    if (event.button !== 0 || confirm.disabled) return;
+    if (event.button !== 0 || !item || gesture) return;
+    const handle = event.target.closest('[data-crop-handle]');
+    const mode = handle?.dataset.cropHandle || (outline.contains(event.target) ? 'move' : 'draw');
+    event.preventDefault();
     surface.setPointerCapture(event.pointerId);
-    surface.focus();
-    start = { ...point(event), id: event.pointerId };
+    (handle || surface).focus({ preventScroll: true });
+    outline.setAttribute('data-dragging', '');
+    gesture = { ...point(event), id: event.pointerId, crop, mode };
   });
   surface.addEventListener('pointermove', event => {
-    if (start?.id !== event.pointerId) return;
+    if (gesture?.id !== event.pointerId) return;
     const { x, y } = point(event);
-    const w = Math.abs(x - start.x);
-    const h = Math.abs(y - start.y);
-    if (w >= .005 && h >= .005) update({ x: Math.min(x, start.x), y: Math.min(y, start.y), w, h });
+    const dx = x - gesture.x;
+    const dy = y - gesture.y;
+    const ratio = cropRatio();
+    if (gesture.mode === 'move') update(moveCropRect(gesture.crop, dx, dy));
+    else if (gesture.mode === 'draw') {
+      const next = cropRectForRatio({ x: Math.min(x, gesture.x), y: Math.min(y, gesture.y), w: Math.abs(dx), h: Math.abs(dy) }, ratio);
+      if (next.w >= minimum.w && next.h >= minimum.h) update(next);
+    } else update(resizeCropRect(gesture.crop, gesture.mode, dx, dy, ratio, minimum));
   });
-  surface.addEventListener('lostpointercapture', () => { start = undefined; });
+  surface.addEventListener('pointercancel', event => {
+    if (gesture?.id === event.pointerId) update(gesture.crop);
+  });
+  surface.addEventListener('lostpointercapture', () => {
+    gesture = undefined;
+    outline.removeAttribute('data-dragging');
+  });
   surface.addEventListener('keydown', event => {
-    const delta = { ArrowUp: [0, -.01], ArrowDown: [0, .01], ArrowLeft: [-.01, 0], ArrowRight: [.01, 0] }[event.key];
-    if (!delta || confirm.disabled) return;
+    if (!item) return;
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      form.requestSubmit();
+      return;
+    }
+    const delta = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[event.key];
+    if (!delta) return;
     event.preventDefault();
-    const [dx, dy] = delta;
-    const { x, y, w, h } = crop;
-    update(event.shiftKey ? {
-      x, y, w: Math.max(.005, Math.min(1 - x, w + dx)), h: Math.max(.005, Math.min(1 - y, h + dy)),
-    } : {
-      w, h, x: Math.max(0, Math.min(1 - w, x + dx)), y: Math.max(0, Math.min(1 - h, y + dy)),
-    });
+    const bounds = surface.getBoundingClientRect();
+    const dx = delta[0] * 3 / bounds.width;
+    const dy = delta[1] * 3 / bounds.height;
+    const handle = event.target.dataset.cropHandle || (event.shiftKey ? 'se' : '');
+    update(handle ? resizeCropRect(crop, handle, dx, dy, cropRatio(), minimum) : moveCropRect(crop, dx, dy));
   });
-  dialog.querySelector('.crop-reset').addEventListener('click', () => update(fullImageCrop));
-  dialog.querySelector('form').addEventListener('submit', event => {
+  ratioField.addEventListener('change', () => update(cropRectForRatio(crop, cropRatio())));
+  dialog.querySelector('.crop-reset').addEventListener('click', () => {
+    ratioField.value = 'free';
+    update(fullImageCrop);
+  });
+  form.addEventListener('submit', event => {
     event.preventDefault();
-    if (!item || confirm.disabled) return;
-    apply(item, crop);
+    if (!item) return;
+    if (['x', 'y', 'w', 'h'].some(key => Math.abs(crop[key] - initial[key]) > 1e-8)) apply(item, sourceCrop(crop));
     dialog.close();
   });
   dialog.addEventListener('close', () => {
     if (dialog.open) return;
-    item = start = undefined;
+    item = gesture = undefined;
     image.removeAttribute('src');
   });
 
   return source => {
     item = source;
     const { naturalWidth, naturalHeight } = source.media;
-    surface.style.setProperty('--crop-aspect', naturalWidth / naturalHeight);
+    const view = source.imageView;
+    const quarter = (view?.rotation || 0) / 90;
+    turn = Number.isInteger(quarter) ? quarter : 0;
+    flipX = view?.flipX === true;
+    flipY = view?.flipY === true;
+    const width = naturalWidth * (view?.stretch || 1);
+    aspect = turn % 2 ? naturalHeight / width : width / naturalHeight;
+    minimum = turn % 2 ? { w: 1 / naturalHeight, h: 1 / naturalWidth } : { w: 1 / naturalWidth, h: 1 / naturalHeight };
+    surface.style.setProperty('--crop-aspect', aspect);
+    image.style.width = (turn % 2 ? 100 / aspect : 100) + '%';
+    image.style.height = (turn % 2 ? 100 * aspect : 100) + '%';
+    image.style.transform = `rotate(${turn * 90}deg) scale(${flipX ? -1 : 1}, ${flipY ? -1 : 1})`;
     image.src = source.media.currentSrc || source.src;
-    update(source.imageView?.crop || fullImageCrop);
+    ratioField.value = 'free';
+    initial = mapCropRect(view?.crop || fullImageCrop, turn, flipX, flipY);
+    update(initial);
     dialog.showModal();
     surface.focus();
   };

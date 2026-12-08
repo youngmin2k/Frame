@@ -8,7 +8,7 @@ fn hex_color(value: &Value) -> Option<&str> {
     value.as_str().filter(|color| {
         color
             .strip_prefix('#')
-            .is_some_and(|hex| hex.len() == 6 && hex.bytes().all(|ch| ch.is_ascii_hexdigit()))
+            .is_some_and(|hex| matches!(hex.len(), 6 | 8) && hex.bytes().all(|ch| ch.is_ascii_hexdigit()))
     })
 }
 
@@ -421,8 +421,13 @@ pub fn items(
             } else {
                 let mut drawing = entry.clone();
                 if let Some(fields) = drawing.as_object_mut() {
-                    for field in ["tags", "locked", "offlinePreview", "sectionScale"] {
+                    for field in ["tags", "locked", "offlinePreview", "sectionScale", "cornerRadius"] {
                         fields.remove(field);
+                    }
+                }
+                if entry["shape"] == "rectangle" {
+                    if let Some(radius) = entry["cornerRadius"].as_f64().filter(|radius| (0.0..=4096.0).contains(radius)) {
+                        drawing["cornerRadius"] = json!(radius);
                     }
                 }
                 drawing

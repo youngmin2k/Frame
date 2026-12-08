@@ -583,53 +583,56 @@ fn popup(window: &WebviewWindow, state: &Runtime, value: &Value) -> Result<(), S
         } else if options["selected"].as_bool() == Some(true) {
             menu = menu.text("delete", "Delete reference");
         }
-        if options["replace"].as_bool() == Some(true) {
-            menu = menu.text("replace-link", "Replace with link…");
-        }
         if options["video"].as_bool() == Some(true) {
             menu = menu.text("trim", "Edit video loop…");
-        }
-        if options["snapshot"].as_bool() == Some(true) {
-            menu = menu.text("video-snapshot", "Capture frame");
+            let mut video = SubmenuBuilder::new(window, "Video")
+                .text("video-note-new", "Add note at playhead…");
+            if options["snapshot"].as_bool() == Some(true) {
+                video = video.text("video-snapshot", "Capture frame");
+            }
+            if options["compress"].as_bool() == Some(true) {
+                video = video.text("compress", "Compress video…");
+            }
+            menu = menu.item(&video.build().map_err(err)?);
         }
         if options["copyImage"].as_bool() == Some(true) {
             let label = if options["image"].as_bool() == Some(true) { "Copy image" } else { "Copy video frame" };
             menu = menu.text("copy-media-image", label);
         }
-        if options["compress"].as_bool() == Some(true) {
-            menu = menu.text("compress", "Compress video…");
-        }
         if options["exportSelection"].as_bool() == Some(true) {
             menu = menu.text("export-selection", "Export selection…");
         }
-        if options["canArrange"].as_bool() == Some(true) {
-            menu = menu.text("arrange-selection", "Arrange…");
-        }
         if options["selected"].as_bool() == Some(true) {
-            menu = menu.text("tag-selection", "Edit tags…");
-        }
-        if options["canLock"].as_bool() == Some(true) {
-            let label = if options["unlockSelection"].as_bool() == Some(true) { "Unlock position" } else { "Lock position" };
-            menu = menu.text("lock-selection", label);
-        }
-        if options["offlineAvailable"].as_bool() == Some(true) {
-            let label = if options["offlineSaved"].as_bool() == Some(true) { "Remove offline preview" } else { "Save offline preview" };
-            menu = menu.text("context-offline-reference", label);
-        }
-        if options["saveOriginal"].as_bool() == Some(true) {
-            menu = menu.text("save-original-reference", "Save original in board");
+            let mut organize = SubmenuBuilder::new(window, "Organize")
+                .text("layer-front", "Bring to front")
+                .text("layer-back", "Send to back")
+                .text("tag-selection", "Edit tags…");
+            if options["canArrange"].as_bool() == Some(true) {
+                organize = organize.text("arrange-selection", "Arrange…");
+            }
+            if options["canGroup"].as_bool() == Some(true) {
+                organize = organize.text("group", "Group");
+            }
+            if options["canUngroup"].as_bool() == Some(true) {
+                organize = organize.text("ungroup", "Ungroup");
+            }
+            if options["canLock"].as_bool() == Some(true) {
+                let label = if options["unlockSelection"].as_bool() == Some(true) { "Unlock position" } else { "Lock position" };
+                organize = organize.text("lock-selection", label);
+            }
+            menu = menu.item(&organize.build().map_err(err)?);
         }
         if options["image"].as_bool() == Some(true) {
-            let mut edit = SubmenuBuilder::new(window, "Edit image")
-                .text("image-crop", "Crop…")
+            let mut edit = SubmenuBuilder::new(window, "Image")
                 .text("image-rotate", "Rotate right")
                 .text("image-flip-x", "Flip horizontally")
-                .text("image-flip-y", "Flip vertically");
+                .text("image-flip-y", "Flip vertically")
+                .text("palette", "Extract color palette…");
             if options["imageEdited"].as_bool() == Some(true) {
                 edit = edit.separator().text("image-reset", "Reset image edits");
             }
-            menu = menu.item(&edit.build().map_err(err)?);
-            menu = menu.text("palette", "Extract color palette…").item(
+            menu = menu.text("image-crop", "Crop image…").item(&edit.build().map_err(err)?);
+            menu = menu.item(
                 &SubmenuBuilder::new(window, "Export image")
                     .text("image-export-png", "PNG…")
                     .text("image-export-jpg", "JPG…")
@@ -639,6 +642,20 @@ fn popup(window: &WebviewWindow, state: &Runtime, value: &Value) -> Result<(), S
         }
         if options["openOriginal"].as_bool() == Some(true) {
             menu = menu.text("open-original", "Open original in browser");
+        }
+        if options["replace"].as_bool() == Some(true) || options["offlineAvailable"].as_bool() == Some(true) {
+            let mut source = SubmenuBuilder::new(window, "Source");
+            if options["replace"].as_bool() == Some(true) {
+                source = source.text("replace-link", "Replace with link…");
+            }
+            if options["offlineAvailable"].as_bool() == Some(true) {
+                let label = if options["offlineSaved"].as_bool() == Some(true) { "Remove offline preview" } else { "Save offline preview" };
+                source = source.text("context-offline-reference", label);
+            }
+            if options["saveOriginal"].as_bool() == Some(true) {
+                source = source.text("save-original-reference", "Save original in board");
+            }
+            menu = menu.item(&source.build().map_err(err)?);
         }
         if options["note"].as_bool() == Some(true) {
             menu = menu.text("note-edit", "Edit note…");

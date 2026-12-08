@@ -42,7 +42,7 @@ const redoStack = [];
 let tool = 'select';
 let inkTool = 'pen';
 let shape = 'rectangle';
-let shapeStyle = { stroke: '#d8fa75', width: 3, fill: null, outline: true };
+let shapeStyle = { stroke: '#d8fa75', width: 3, fill: null, outline: true, cornerRadius: 0 };
 const shapeNames = { rectangle: 'Rectangle', ellipse: 'Ellipse', diamond: 'Diamond', triangle: 'Triangle', line: 'Line', arrow: 'Arrow' };
 const textSizes = { small: 0.05, medium: 1 / 14, large: 0.10 };
 const noteMinimum = { width: 64, height: 32, text: 10 };
@@ -213,6 +213,13 @@ function refreshStatus() {
   paletteButton.setAttribute('aria-label', paletteLabel);
   element('compress-video').hidden = !canCompress(single);
   element('crop-image').hidden = single?.type !== 'image';
+  element('image-actions').hidden = single?.type !== 'image';
+  element('reset-image').hidden = !single?.imageView;
+  element('video-actions').hidden = !isVideo(single);
+  element('export-actions').hidden = !api.exportImage && !canCopyMediaImage(single);
+  element('source-actions').hidden = !single;
+  element('open-original-selection').hidden = !api.openWebsite || !originalReferenceLink(single);
+  element('open-library-button').hidden = !api.scanLibrary;
   dragOriginal.hidden = !selectedOriginalPaths().length;
   const copyMedia = element('copy-media-image');
   copyMedia.hidden = !canCopyMediaImage(single);
@@ -691,6 +698,10 @@ function refreshSelectionStyle() {
     setIcon(element('selected-shape-picker').firstElementChild, item.shape);
     element('selected-shape-label').hidden = !labelShape(item);
     element('selected-shape-fill').hidden = item.shape === 'line';
+    element('selected-shape-corner-field').hidden = item.shape !== 'rectangle';
+    if (document.activeElement !== element('selected-shape-corner')) {
+      element('selected-shape-corner').value = item.cornerRadius || 0;
+    }
     setSelectionSwatch(element('selected-shape-fill'), item.fill);
     setSelectionSwatch(element('selected-shape-outline'), item.outline === false ? null : item.stroke);
   }
@@ -1121,13 +1132,19 @@ function arrowSilhouette([start, tip, upper, , lower]) {
     [base[0] - nx, base[1] - ny], [start[0] - nx, start[1] - ny]];
 }
 
-function drawPath(context, points, { stroke, width, fill, outline, shape }) {
+function drawPath(context, points, { stroke, width, fill, outline, shape, cornerRadius }) {
   if (shape === 'arrow' && fill && points.length === 5) points = arrowSilhouette(points);
   const path = new Path2D();
-  path.moveTo(points[0][0], points[0][1]);
-  for (const [x, y] of points.slice(1)) path.lineTo(x, y);
-  if (points.length === 1) path.lineTo(points[0][0] + 0.01, points[0][1]);
-  if (shape !== 'line' && (fill || ['rectangle', 'ellipse', 'diamond', 'triangle'].includes(shape))) path.closePath();
+  if (shape === 'rectangle' && cornerRadius > 0 && points.length === 5) {
+    const [start, , opposite] = points;
+    path.roundRect(Math.min(start[0], opposite[0]), Math.min(start[1], opposite[1]),
+      Math.abs(opposite[0] - start[0]), Math.abs(opposite[1] - start[1]), cornerRadius);
+  } else {
+    path.moveTo(points[0][0], points[0][1]);
+    for (const [x, y] of points.slice(1)) path.lineTo(x, y);
+    if (points.length === 1) path.lineTo(points[0][0] + 0.01, points[0][1]);
+    if (shape !== 'line' && (fill || ['rectangle', 'ellipse', 'diamond', 'triangle'].includes(shape))) path.closePath();
+  }
   if (fill) {
     context.fillStyle = fill;
     context.fill(path);
@@ -1163,6 +1180,7 @@ function paintDrawing(item) {
   context.scale(canvas.width / item.width, canvas.height / item.height);
   item.drawingPath = drawPath(context, item.points.map(([x, y]) => [x * item.width, y * item.height]), {
     stroke: item.stroke, width: item.lineWidth * item.width, fill: item.fill, outline: item.outline, shape: item.shape,
+    cornerRadius: item.cornerRadius,
   });
   renderShapeLabel(item);
 }
@@ -1972,12 +1990,12 @@ function addItem(data, position, id = ++nextID) {
   return item;
 }
 function referenceSnapshot(item) {
-  const { type, path, x, y, width, height, points, stroke, lineWidth, opacity, shape, fill, outline,
+  const { type, path, x, y, width, height, points, stroke, lineWidth, opacity, shape, fill, outline, cornerRadius,
     loopPairs, activeLoopPair, loopEnabled, videoNotes, textColor, textSize, noteFill, textBold, textAlign, shapeLabel, palette, groupId, sourceUrl,
     tags, locked, offlinePreview, sectionScale, imageView } = item;
   const sourcedMedia = type === 'image' ? isPinterestLink(path) :
     isVideo(item) && (isPinterestLink(path) || isXPostLink(path));
-  return { type, path, x, y, width, height, points, stroke, lineWidth, opacity, shape, fill, outline,
+  return { type, path, x, y, width, height, points, stroke, lineWidth, opacity, shape, fill, outline, cornerRadius: cornerRadius || undefined,
     loopPairs, activeLoopPair, loopEnabled, videoNotes, textColor, textSize, noteFill, textBold, textAlign, shapeLabel, palette, groupId, sourceUrl,
     tags: tags?.length ? tags : undefined, locked: locked === true || undefined, offlinePreview, sectionId: item.sectionId, sectionScale, imageView,
     ...(type === 'website' && { name: item.name, thumbnail: item.thumbnail }),
@@ -2529,7 +2547,7 @@ function shapePoints(kind, start, end) {
   return [[start.x, start.y], [end.x, start.y], [end.x, end.y], [start.x, end.y], [start.x, start.y]];
 }
 
-function drawingGeometry(points, { width, fill, outline, shape }) {
+function drawingGeometry(points, { width, fill, outline, shape, cornerRadius }) {
   const visiblePoints = shape === 'arrow' && fill && points.length === 5 ? arrowSilhouette(points) : points;
   const bounds = boundsOf(visiblePoints.map(([x, y]) => ({ x, y, width: 0, height: 0 })));
   const padding = Math.ceil(width / 2) + 2;
@@ -2538,6 +2556,7 @@ function drawingGeometry(points, { width, fill, outline, shape }) {
   const boxWidth = bounds.right - bounds.left + padding * 2;
   const boxHeight = bounds.bottom - bounds.top + padding * 2;
   return { x, y, width: boxWidth, height: boxHeight, lineWidth: width / boxWidth, shape, fill, outline,
+    cornerRadius: shape === 'rectangle' && Number.isFinite(cornerRadius) ? clamp(cornerRadius, 0, 4096) : undefined,
     points: points.map(([px, py]) => [(px - x) / boxWidth, (py - y) / boxHeight]),
   };
 }
@@ -2698,7 +2717,9 @@ board.addEventListener('pointermove', event => {
   } else if (gesture.kind === 'shape') {
     gesture.context.clearRect(0, 0, board.clientWidth, board.clientHeight);
     const style = gesture.style;
-    drawPath(gesture.context, shapePoints(style.shape, gesture.start, point), { ...style, width: style.width * view.scale });
+    drawPath(gesture.context, shapePoints(style.shape, gesture.start, point), {
+      ...style, width: style.width * view.scale, cornerRadius: style.cornerRadius * view.scale,
+    });
   } else if (gesture.kind === 'zoom-drag') {
     Object.assign(view, { x: gesture.viewX, y: gesture.viewY, scale: gesture.viewScale });
     zoom(gesture.viewScale * Math.exp(dx * .008), gesture.start);
@@ -2984,6 +3005,7 @@ board.addEventListener('contextmenu', event => {
     copyImage: canCopyMediaImage(single),
     canArrange: (!selectedSection || Boolean(organization.sectionBox(selectedSection))) && [...selected].filter(item => !isPositionLocked(item)).length > 1,
     canLock: canTogglePositionLock(), unlockSelection: unlocksPosition(),
+    canGroup: canGroup(selected), canUngroup: [...selected].some(entry => entry.groupId),
     offlineAvailable: canSaveOfflinePreview(contextReference), offlineSaved: Boolean(contextReference?.offlinePreview),
     openOriginal: Boolean(api.openWebsite && originalReferenceLink(contextReference)),
     saveOriginal: Boolean(originalDownloadURL(contextReference)),
@@ -4419,6 +4441,7 @@ function chooseShape(kind) {
     const to = { x: item.width - inset, y: item.height - inset };
     item.points = shapePoints(kind, from, to).map(([x, y]) => [x / item.width, y / item.height]);
     item.shape = kind;
+    if (kind !== 'rectangle') item.cornerRadius = undefined;
     if (kind === 'line') {
       item.fill = null;
       item.outline = true;
@@ -4500,6 +4523,25 @@ element('selected-text-size').addEventListener('change', event => {
   const item = styledSelection();
   if (item) setTextFormat(item, 'textSize', Math.max(1, item.width * textSizes[event.target.value]));
 });
+const selectedCorner = element('selected-shape-corner');
+selectedCorner.addEventListener('change', () => {
+  const item = styledSelection();
+  if (item?.shape !== 'rectangle') return;
+  const radius = clamp(selectedCorner.valueAsNumber || 0, 0, 4096);
+  selectedCorner.value = radius;
+  if (radius === (item.cornerRadius || 0)) return;
+  const before = historyState();
+  item.cornerRadius = radius;
+  paintDrawing(item);
+  changed(before);
+});
+selectedCorner.addEventListener('keydown', event => {
+  if (!['Enter', 'Escape'].includes(event.key)) return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (event.key === 'Escape') selectedCorner.value = styledSelection()?.cornerRadius || 0;
+  selectedCorner.blur();
+});
 for (const button of selectionStyle.querySelectorAll('[data-align]')) {
   button.addEventListener('click', () => setTextFormat(styledSelection(), 'textAlign', button.dataset.align));
 }
@@ -4509,6 +4551,9 @@ function showShapeStyle(item = null) {
   const style = item ? { stroke: item.stroke, width: item.lineWidth * item.width, fill: item.fill, outline: item.outline !== false } : shapeStyle;
   element('shape-style-title').textContent = item ? 'Edit shape style' : 'New shape style';
   const line = (item?.shape || shape) === 'line';
+  const corner = element('shape-corner-radius');
+  corner.disabled = element('shape-corner-row').hidden = (item?.shape || shape) !== 'rectangle';
+  corner.value = (item ? item.cornerRadius : shapeStyle.cornerRadius) || 0;
   element('shape-fill-on').checked = !line && Boolean(style.fill);
   element('shape-fill-on').disabled = line;
   element('shape-fill-color').disabled = line;
@@ -4549,11 +4594,12 @@ for (const [channel, title] of [['fill', 'Fill color'], ['stroke', 'Outline colo
 }
 
 function setShapeStyle(item, style) {
+  const radius = style.cornerRadius ?? item.cornerRadius ?? 0;
   if (item.fill === style.fill && item.outline === style.outline && item.stroke === style.stroke &&
-      Math.abs(item.lineWidth * item.width - style.width) < 0.000001) return false;
+      (item.cornerRadius || 0) === radius && Math.abs(item.lineWidth * item.width - style.width) < 0.000001) return false;
   const before = historyState();
   const points = item.points.map(([x, y]) => [item.x + x * item.width, item.y + y * item.height]);
-  Object.assign(item, drawingGeometry(points, { ...style, shape: item.shape }), { stroke: style.stroke });
+  Object.assign(item, drawingGeometry(points, { ...style, shape: item.shape, cornerRadius: radius }), { stroke: style.stroke });
   paintDrawing(item);
   renderItem(item);
   changed(before);
@@ -4567,6 +4613,7 @@ element('shape-style-form').addEventListener('submit', event => {
     outline: element('shape-outline-on').checked,
     stroke: element('shape-stroke-color').value,
     width: element('shape-stroke-width').valueAsNumber,
+    cornerRadius: element('shape-corner-radius').valueAsNumber || 0,
   };
   if (!styledShape && !style.fill && !style.outline) {
     element('shape-style-error').hidden = false;
@@ -4833,7 +4880,8 @@ async function run(action, value) {
         else await lastRepeatableEdit.apply(single);
         break;
       case 'open-original': {
-        const url = items.includes(contextReference) ? originalReferenceLink(contextReference) : null;
+        const target = value instanceof HTMLButtonElement ? single : contextReference;
+        const url = items.includes(target) ? originalReferenceLink(target) : null;
         if (url && api.openWebsite) await api.openWebsite(url);
         break;
       }

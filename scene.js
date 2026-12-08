@@ -108,11 +108,11 @@ function readScene(data, directory) {
       height: Number.isFinite(item.height) && item.height > 0 ? item.height : null,
       ...(['text', 'drawing'].includes(media.type) && {
         textSize: Number.isFinite(item.textSize) && item.textSize > 0 ? item.textSize : undefined,
-        textColor: /^#[0-9a-f]{6}$/i.test(item.textColor) ? item.textColor : undefined,
+        textColor: /^#(?:[0-9a-f]{6}|[0-9a-f]{8})$/i.test(item.textColor) ? item.textColor : undefined,
         textBold: typeof item.textBold === 'boolean' ? item.textBold : undefined,
         textAlign: ['left', 'center', 'right'].includes(item.textAlign) ? item.textAlign : undefined,
       }),
-      ...(media.type === 'text' && /^#[0-9a-f]{6}$/i.test(item.noteFill) && { noteFill: item.noteFill }),
+      ...(media.type === 'text' && /^#(?:[0-9a-f]{6}|[0-9a-f]{8})$/i.test(item.noteFill) && { noteFill: item.noteFill }),
       ...(typeof item.groupId === 'string' && { groupId: item.groupId }),
       ...(typeof item.sectionId === 'string' && { sectionId: item.sectionId }),
       ...(Number.isFinite(item.sectionScale) && item.sectionScale >= 0.000001 && item.sectionScale < 1 && { sectionScale: item.sectionScale }),
@@ -145,13 +145,15 @@ function readDrawing(item) {
     type: 'drawing',
     name: 'Drawing',
     points,
-    stroke: /^#[\da-f]{6}$/i.test(item.stroke || '') ? item.stroke : '#d8fa75',
+    stroke: /^#(?:[\da-f]{6}|[\da-f]{8})$/i.test(item.stroke || '') ? item.stroke : '#d8fa75',
     lineWidth: Number.isFinite(item.lineWidth) && item.lineWidth > 0 ? Math.min(1, item.lineWidth) : 0.02,
     opacity: Number.isFinite(item.opacity) ? Math.max(0, Math.min(1, item.opacity)) : 1,
     shape: item.shape === null || ['rectangle', 'ellipse', 'diamond', 'triangle', 'line', 'arrow'].includes(item.shape) ? item.shape : undefined,
     shapeLabel: typeof item.shapeLabel === 'string' ? item.shapeLabel.slice(0, 500) : undefined,
-    fill: /^#[\da-f]{6}$/i.test(item.fill || '') ? item.fill : null,
+    fill: /^#(?:[\da-f]{6}|[\da-f]{8})$/i.test(item.fill || '') ? item.fill : null,
     outline: item.outline !== false,
+    cornerRadius: item.shape === 'rectangle' && Number.isFinite(item.cornerRadius) ?
+      Math.max(0, Math.min(4096, item.cornerRadius)) : undefined,
   };
 }
 

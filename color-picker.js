@@ -6,12 +6,19 @@ function createFrameColorPicker(dialog, copyColor, pickScreenColor) {
   const area = dialog.querySelector('#picker-area');
   const thumb = area.firstElementChild;
   const hue = dialog.querySelector('#picker-hue');
+  const alpha = dialog.querySelector('#picker-alpha');
+  const opacityField = dialog.querySelector('#picker-opacity');
   const hex = dialog.querySelector('#picker-hex');
   const applyButton = dialog.querySelector('#picker-apply');
   const noneButton = dialog.querySelector('#picker-none');
   const noneHint = dialog.querySelector('#picker-none-hint');
   const eyedropper = dialog.querySelector('#picker-eyedropper');
   const sampleStatus = dialog.querySelector('#picker-sample-status');
+  const palette = dialog.querySelector('#picker-palette');
+  const recent = dialog.querySelector('#picker-recent');
+  const recentSection = dialog.querySelector('#picker-recent-section');
+  const presets = ['#121212', '#ffffff', '#d8fa75', '#5bcbb1', '#6997fb', '#bc8ff0', '#ff9880'];
+  const recentKey = 'frame-recent-colors';
   eyedropper.hidden = !pickScreenColor && typeof window.EyeDropper !== 'function';
   let session;
   let sampling;
@@ -19,12 +26,55 @@ function createFrameColorPicker(dialog, copyColor, pickScreenColor) {
   let h = 0;
   let s = 0;
   let v = 0;
+  let opacity = 255;
 
   function normalize(value) {
-    const digits = value.replace(/^#/, '').toLowerCase();
-    if (/^[a-f0-9]{6}$/.test(digits)) return '#' + digits;
-    if (/^[a-f0-9]{3}$/.test(digits)) return '#' + [...digits].map(digit => digit.repeat(2)).join('');
+    const digits = String(value || '').trim().replace(/^#/, '').toLowerCase();
+    if (/^(?:[a-f0-9]{6}|[a-f0-9]{8})$/.test(digits)) return '#' + digits;
+    if (/^(?:[a-f0-9]{3}|[a-f0-9]{4})$/.test(digits)) return '#' + [...digits].map(digit => digit.repeat(2)).join('');
     return null;
+  }
+
+  function currentColor(base) {
+    return opacity === 255 ? base : base + opacity.toString(16).padStart(2, '0');
+  }
+
+  function readRecent() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(recentKey));
+      return Array.isArray(saved) ? saved.filter(value => typeof value === 'string' && normalize(value)).slice(0, 7) : [];
+    } catch { return []; }
+  }
+
+  function remember(value) {
+    if (!value) return;
+    try { localStorage.setItem(recentKey, JSON.stringify([value, ...readRecent().filter(entry => entry !== value)].slice(0, 7))); } catch {}
+  }
+
+  function fillSwatches(group, values) {
+    group.replaceChildren(...values.map(value => {
+      const button = document.createElement('button');
+      button.className = 'ui-color-swatch';
+      button.type = 'button';
+      button.value = value;
+      button.title = value.toUpperCase();
+      button.setAttribute('aria-label', 'Use ' + button.title);
+      button.style.setProperty('--color-picker-color', value);
+      button.addEventListener('click', () => {
+        readColor(value, true);
+        hex.value = color.slice(0, 7).toUpperCase();
+        updateControls();
+      });
+      return button;
+    }));
+  }
+
+  function readColor(value, resetOpacity = false) {
+    if (value.length === 9) opacity = parseInt(value.slice(7), 16);
+    else if (resetOpacity) opacity = 255;
+    const base = value.slice(0, 7);
+    color = currentColor(base);
+    readHex(base);
   }
 
   function readHex(value) {
@@ -52,15 +102,27 @@ function createFrameColorPicker(dialog, copyColor, pickScreenColor) {
     thumb.style.left = `${s * 100}%`;
     thumb.style.top = `${(1 - v) * 100}%`;
     dialog.style.setProperty('--color-picker-color', color);
+    dialog.style.setProperty('--picker-opaque', color.slice(0, 7));
     hue.value = Math.min(359, Math.round(h));
+    alpha.value = opacityField.value = Math.round(opacity / 255 * 100);
+    for (const button of dialog.querySelectorAll('.ui-color-swatches button')) {
+      button.toggleAttribute('data-selected', button.value === color);
+      button.setAttribute('aria-pressed', String(button.value === color));
+    }
+  }
+
+  function updateControls() {
+    applyButton.disabled = false;
+    hex.removeAttribute('aria-invalid');
+    render();
+    session.preview?.(color);
   }
 
   function updateFromArea() {
-    color = toHex();
-    hex.value = color.toUpperCase();
-    applyButton.disabled = false;
-    render();
-    session.preview?.(color);
+    const base = toHex();
+    color = currentColor(base);
+    hex.value = base.toUpperCase();
+    updateControls();
   }
 
   function updatePointer(event) {
@@ -91,15 +153,33 @@ function createFrameColorPicker(dialog, copyColor, pickScreenColor) {
     h = hue.valueAsNumber;
     updateFromArea();
   });
+  function updateOpacity(control) {
+    const value = control.valueAsNumber;
+    const base = normalize(hex.value)?.slice(0, 7);
+    if (!session || !base || !Number.isFinite(value) || value < 0 || value > 100) return;
+    opacity = Math.round(value * 255 / 100);
+    color = currentColor(base);
+    hex.value = base.toUpperCase();
+    updateControls();
+  }
+  alpha.addEventListener('input', () => updateOpacity(alpha));
+  opacityField.addEventListener('input', () => {
+    if (!opacityField.validity.valid || !opacityField.value) return;
+    const typed = opacityField.value;
+    updateOpacity(opacityField);
+    if (document.activeElement === opacityField) opacityField.value = typed;
+  });
+  opacityField.addEventListener('blur', () => { opacityField.value = Math.round(opacity / 255 * 100); });
   function updateFromHex() {
     if (!session) return;
     const valid = normalize(hex.value);
     applyButton.disabled = !valid;
-    if (!valid) return;
-    color = valid;
-    readHex(color);
-    render();
-    session.preview?.(color);
+    if (!valid) {
+      hex.setAttribute('aria-invalid', 'true');
+      return;
+    }
+    readColor(valid);
+    updateControls();
   }
   hex.addEventListener('input', updateFromHex);
   hex.addEventListener('keydown', event => {
@@ -157,7 +237,10 @@ function createFrameColorPicker(dialog, copyColor, pickScreenColor) {
     session = null;
     sampling?.abort();
     if (dialog.open) dialog.close();
-    if (commit) apply(selection);
+    if (commit) {
+      remember(selection);
+      apply(selection);
+    }
     else cancel?.();
   }
 
@@ -165,7 +248,7 @@ function createFrameColorPicker(dialog, copyColor, pickScreenColor) {
     event.preventDefault();
     const selected = normalize(hex.value);
     if (selected) {
-      color = selected;
+      readColor(selected);
       finish(true);
     }
   });
@@ -181,6 +264,8 @@ function createFrameColorPicker(dialog, copyColor, pickScreenColor) {
   function place() {
     const { top, bottom, left } = session.anchor.getBoundingClientRect();
     const edge = 8;
+    const chrome = dialog.getBoundingClientRect().height - area.getBoundingClientRect().height;
+    dialog.style.setProperty('--picker-area-limit', Math.max(40, Math.floor(innerHeight - 2 * edge - chrome)) + 'px');
     const x = Math.min(Math.max(edge, left), innerWidth - dialog.offsetWidth - edge);
     const above = top - dialog.offsetHeight - edge;
     const y = above >= edge ? above : Math.min(bottom + edge, innerHeight - dialog.offsetHeight - edge);
@@ -194,15 +279,19 @@ function createFrameColorPicker(dialog, copyColor, pickScreenColor) {
       if (session) finish(false);
       session = options;
       h = 0;
-      color = normalize(options.anchor.value) || '#000000';
-      readHex(color);
+      readColor(normalize(options.anchor.value) || '#000000', true);
       title.textContent = options.title;
       noneButton.hidden = !options.none;
       noneButton.disabled = Boolean(options.none?.reason);
       noneHint.textContent = options.none?.reason || '';
       noneHint.hidden = !options.none?.reason;
       sampleStatus.hidden = true;
-      hex.value = color.toUpperCase();
+      hex.value = color.slice(0, 7).toUpperCase();
+      hex.removeAttribute('aria-invalid');
+      const recentColors = readRecent();
+      fillSwatches(palette, options.swatches?.length ? options.swatches : presets);
+      fillSwatches(recent, recentColors);
+      recentSection.hidden = !recentColors.length;
       applyButton.disabled = false;
       render();
       dialog.showModal();

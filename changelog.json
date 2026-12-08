@@ -1,4 +1,10 @@
 {
+  "2.9.19": [
+    "Adjust rectangle corner radius from the selection toolbar or Shape style.",
+    "The color picker has hue and opacity sliders, HEX and opacity fields, and recent colors. The color area shrinks to keep the controls visible in short windows.",
+    "Crop images by dragging corner or edge handles, moving the crop frame, or choosing a ratio preset.",
+    "Open Library from the status bar. Image, video, source, and organization actions have clearer homes in selection menus."
+  ],
   "2.9.18": [
     "What’s New groups changes from every version included in an update and shows them again after Frame restarts."
   ],

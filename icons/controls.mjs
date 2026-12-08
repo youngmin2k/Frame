@@ -2,7 +2,7 @@ import {
   createElement, AlignCenter, AlignLeft, AlignRight, ArrowUpRight, Bold, Bug, Camera, ChevronDown, ChevronUp, Circle, CircleHelp, Clapperboard, Copy, Diamond, Download, Ellipsis, Eraser, Focus, FolderOpen,
   BringToFront, Globe, Grid2X2, Group, Highlighter, ImagePlus, Link2, LockKeyhole, LockKeyholeOpen, Maximize, MessageSquarePlus, Minimize, Minus, Minimize2, Paintbrush, Palette, PanelTopClose, PanelTopOpen, Pause, Pencil, Pin, Pipette, Play, Plus, SendToBack, Tag,
   RectangleHorizontal, Repeat2, Replace, RotateCw, Save, Search, Shapes, ShieldCheck, SkipBack, Trash2, Type, Volume2, VolumeX, X,
-  SquareLetterS, StepBack, StepForward, Triangle, Ungroup, ZoomIn, ZoomOut,
+  Crop, FlipHorizontal2, FlipVertical2, Library, SquareLetterS, SquareRoundCorner, StepBack, StepForward, Triangle, Ungroup, ZoomIn, ZoomOut,
 } from 'lucide';
 
 const timelineMarker = [['path', {
@@ -13,7 +13,8 @@ const timelineMarker = [['path', {
 const controls = {
   chevron: ChevronDown, pin: Pin, minus: Minus, square: Maximize,
   restore: Minimize, close: X, pen: Pencil, marker: Highlighter, eraser: Eraser, note: Type, shape: Shapes,
-  'shape-style': Paintbrush,
+  'shape-style': Paintbrush, 'shape-corner': SquareRoundCorner, crop: Crop,
+  'flip-x': FlipHorizontal2, 'flip-y': FlipVertical2, library: Library,
   palette: Palette, eyedropper: Pipette, compress: Minimize2, website: Globe, 'open-link': ArrowUpRight, 'replace-link': Replace,
   'video-note': MessageSquarePlus, 'timeline-note': timelineMarker, snapshot: Camera, download: Download,
   rectangle: RectangleHorizontal, ellipse: Circle, diamond: Diamond, triangle: Triangle, line: Minus, arrow: ArrowUpRight, folder: FolderOpen,
