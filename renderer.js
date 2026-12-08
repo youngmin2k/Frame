@@ -3868,15 +3868,26 @@ async function openUpdates() {
 
 function showUpdateNotes(release) {
   const section = element('updates-notes');
-  const notes = (release?.notes || []).map(note => {
-    const item = document.createElement('li');
-    item.textContent = note;
-    return item;
-  });
-  section.hidden = !notes.length;
-  element('updates-notes-title').textContent = notes.length ? "What’s new in " + release.version : '';
+  const groups = release?.history?.length ? release.history : release?.notes?.length ? [release] : [];
+  const grouped = groups.length > 1;
+  section.hidden = !groups.length;
+  element('updates-notes-title').textContent = !groups.length ? '' :
+    grouped ? "What’s new since " + release.previous : "What’s new in " + groups[0].version;
   const list = element('updates-note-list');
-  list.replaceChildren(...notes);
+  list.replaceChildren(...groups.map(group => {
+    const notes = document.createElement('ul');
+    for (const note of group.notes) {
+      const item = document.createElement('li');
+      item.textContent = note;
+      notes.append(item);
+    }
+    if (!grouped) return notes;
+    const block = document.createElement('div');
+    const version = document.createElement('h4');
+    version.textContent = 'Frame ' + group.version;
+    block.append(version, notes);
+    return block;
+  }));
   list.scrollTop = 0;
 }
 
@@ -5351,5 +5362,18 @@ async function reopenAfterUpdate() {
     toast(String(error));
   }
   await boardRecovery.offer(() => !busy && !items.length && !document.querySelector('dialog[open]'));
+  if (!api.installedRelease) return;
+  try {
+    installedRelease ||= await api.installedRelease();
+    if (!installedRelease.justUpdated || busy || document.querySelector('dialog[open]')) return;
+    const version = element('updates-version');
+    version.textContent = 'Installed version ' + installedRelease.version;
+    version.hidden = false;
+    element('updates-status').textContent = 'Frame has been updated.';
+    showUpdateNotes(installedRelease);
+    updatesDialog.showModal();
+  } catch {
+    // Notes remain available the next time Check Update is opened.
+  }
 }
 void reopenAfterUpdate();

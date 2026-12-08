@@ -56,6 +56,8 @@ struct Runtime {
     #[cfg(windows)]
     startup_board: Mutex<Option<PathBuf>>,
     #[cfg(windows)]
+    installed_release: Value,
+    #[cfg(windows)]
     restart: Arc<Mutex<Option<updater::Restart>>>,
 }
 
@@ -801,7 +803,7 @@ async fn frame_request(
         #[cfg(windows)]
         "check-update" => updater::check(input(&payload, "token").trim()).await,
         #[cfg(windows)]
-        "installed-release" => Ok(updater::installed_release()),
+        "installed-release" => Ok(state.installed_release.clone()),
         #[cfg(windows)]
         "install-update" => {
             if state.dirty.load(Ordering::Acquire) || state.closing.load(Ordering::Acquire) {
@@ -1187,7 +1189,7 @@ fn main() {
         return;
     }
     #[cfg(windows)]
-    let startup_board = updater::startup();
+    let (startup_board, previous_version) = updater::startup();
     #[cfg(windows)]
     document_association::repair_default_icon();
     #[cfg(windows)]
@@ -1203,6 +1205,8 @@ fn main() {
         .setup(move |app| {
             let origin = player_server().map_err(std::io::Error::other)?;
             let profile = app.path().app_local_data_dir()?;
+            #[cfg(windows)]
+            let installed_release = updater::install_history(&profile, previous_version.clone());
             let recovery = recovery::Recovery::new(&profile).ok().map(Arc::new);
             let recent = fs::read(profile.join("recent.json"))
                 .ok()
@@ -1223,6 +1227,8 @@ fn main() {
                 recovery,
                 #[cfg(windows)]
                 startup_board: Mutex::new(startup_board),
+                #[cfg(windows)]
+                installed_release,
                 #[cfg(windows)]
                 restart: pending_restart,
                 client: reqwest::Client::builder()

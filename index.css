@@ -481,9 +481,15 @@ dialog input { width: 100%; }
 }
 #updates-notes-title { margin: 0; font-size: var(--ui-text-sm); font-weight: var(--ui-weight-heading); }
 #updates-note-list {
-  display: grid; gap: var(--ui-space-1); overflow: auto; max-block-size: min(11rem, 29dvh);
-  margin: 0; padding-inline-start: var(--ui-space-5); padding-inline-end: var(--ui-space-1);
+  display: grid; gap: var(--ui-space-3); overflow: auto; max-block-size: min(16rem, 40dvh);
+  padding-inline-end: var(--ui-space-1);
   font-size: var(--ui-text-sm); color: var(--ui-fg-muted); overflow-wrap: anywhere;
+}
+#updates-note-list ul { margin: 0; padding-inline-start: var(--ui-space-5); }
+#updates-note-list li + li { margin-block-start: var(--ui-space-1); }
+#updates-note-list h4 {
+  margin: 0 0 var(--ui-space-1); color: var(--ui-fg);
+  font-size: var(--ui-text-sm); font-weight: var(--ui-weight-medium);
 }
 #shape-style { width: min(24rem, calc(100vw - var(--ui-space-6))); }
 #shape-style .shape-style-row, #shape-style .shape-style-row > label:not(.tool-color) { display: flex; align-items: center; gap: var(--ui-space-2); }

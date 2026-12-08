@@ -50,17 +50,21 @@ if (launcher) {
     'licenses/MEDIABUNNY-LICENSE.txt': license,
     'licenses/THIRD-PARTY.txt': notice,
   }, { level: 6 });
+  const historyJSON = JSON.stringify(changelog) + '\n';
+  if (Buffer.byteLength(historyJSON) > 256 * 1024) throw new Error('Frame changelog exceeds 256 KiB.');
   const manifest = {
     version: framePackage.version,
     bytes: archive.length,
     sha256: createHash('sha256').update(archive).digest('hex'),
     notes,
+    changelogSha256: createHash('sha256').update(historyJSON).digest('hex'),
   };
   const manifestJSON = JSON.stringify(manifest) + '\n';
   if (Buffer.byteLength(manifestJSON) > 4096) throw new Error('Frame update information exceeds 4096 bytes.');
   await Promise.all([
     writeFile(zip, archive),
     writeFile(path.join(target, 'Frame-update.json'), manifestJSON),
+    writeFile(path.join(target, 'Frame-changelog.json'), historyJSON),
   ]);
   console.log(zip);
 

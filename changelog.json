@@ -1,4 +1,7 @@
 {
+  "2.9.18": [
+    "What’s New groups changes from every version included in an update and shows them again after Frame restarts."
+  ],
   "2.9.17": [
     "The canvas leaves the upper-right corner free for references. Add media and Add link are available on an empty canvas and in the board menu."
   ],
@@ -17,5 +20,93 @@
   "2.9.14": [
     "Frame accepts up to 500 Pinterest pins when the public feed supplies them.",
     "Pinterest imports show the actual count when the feed returns part of a board."
+  ],
+  "2.9.13": [
+    "Masonry is the default in Arrange and for Pinterest sections. It packs references of different sizes with even gaps while keeping their proportions.",
+    "Drag a section edge to reflow its cards as you resize. A smaller section can scale cards down proportionally, and expanding it restores their previous size when there is room.",
+    "Locked cards keep their position. A single Undo restores the section bounds and the card layout."
+  ],
+  "2.9.12": [
+    "Ctrl+F can find text recognized on reference images and available still previews with Windows OCR. Search results show a small preview and matching text.",
+    "Paste or drag a public Pinterest board link to create a named section in the current board. Frame imports the pins Pinterest exposes through its public feed, up to 100, and keeps each original pin link. The public feed may return fewer pins."
+  ],
+  "2.9.11": [
+    "Arrange selected references in a grid, row, or column, or distribute them evenly. Undo restores the previous layout in one step.",
+    "Use Ctrl+F to filter by media type, section, source, and tag. Add or remove tags on multiple references together.",
+    "Save offline previews of web images, websites, and linked videos inside the .frame file. Linked videos have a still preview, and the original link remains available.",
+    "Lock card or section positions while still viewing, playing, searching and exporting references."
+  ],
+  "2.9.10": [
+    "Select a section by its title or edge and press Delete to remove the section while keeping its cards. Undo restores the section and its original membership. Addresses issue #1."
+  ],
+  "2.9.9": [
+    "Export the selected cards as PNG or JPG using the selection bounds, padding, and a transparent or white background.",
+    "Rebind keyboard shortcuts in a searchable, categorized dialog with conflict detection and resets.",
+    "Use Open original in browser from the context menu of linked cards.",
+    "Set shape fill and stroke to None from the color picker.",
+    "Keep notes readable when resizing and recover small notes by opening them for editing.",
+    "Removed the extra divider on the text-only formatting toolbar."
+  ],
+  "2.9.8": [
+    "Aligned the stroke width value with its px suffix and centered the zoom percentage beside the chevron."
+  ],
+  "2.9.7": [
+    "Added a Bug report button in the bottom-right controls. It opens GitHub Issues with the Frame version filled in.",
+    "Moved Organize board to the board menu.",
+    "Replaced Fine and Wide presets with a stroke width field. Pen and Marker keep separate values."
+  ],
+  "2.9.6": [
+    "Aligned drawing tools, icons, and controls with Supply UI.",
+    "Added a solid pin icon for Always on top.",
+    "Updated the Windows eyedropper to sample screen colors and copy the HEX value."
+  ],
+  "2.9.5": [
+    "Add Section to the drawing toolbar with the Lucide SquareLetterS icon. Drag to create a section and click the swatch next to its label to change its color.",
+    "Add contextual Text and Shape controls, searchable shapes, and editable labels on filled shapes. Refine corner geometry on toolbars, menus and cards.",
+    "Use the Lucide MessageSquarePlus icon for Add note on video.",
+    "Cache decoded web video previews locally, keep the last two players available briefly, and stagger startup for marquee playback.",
+    "Capture original-size PNG frames from compatible direct HTTPS videos when the inline player cannot expose its pixels."
+  ],
+  "2.9.4": [
+    "Capture the current video frame as a lossless PNG at the decoded frame's native resolution. Frame adds the image next to the clip.",
+    "Export image cards as PNG or JPG from the selection menu or the image's context menu.",
+    "Timeline note markers use a smaller filled lime icon. Right-click to edit or delete a note, including notes in a cluster.",
+    "Eyedropper previews the sampled color and copies its HEX value.",
+    "The public updater fetches verified assets directly from GitHub Releases. If 2.9.3 is blocked by the GitHub API rate limit, install 2.9.4 once with FrameSetup.exe."
+  ],
+  "2.9.3": [
+    "Khi Windows đã dùng Frame để mở .frame qua Open with, Frame sửa icon Giấy than cho liên kết đó mà giữ lựa chọn hiện tại.",
+    "Bản cài cũ cập nhật trong app sẽ tự đăng ký .frame nếu Windows chưa có ứng dụng mặc định cho đuôi này.",
+    "Mở file .frame trực tiếp bằng Open with chuyển đúng board vào Frame."
+  ],
+  "2.9.2": [
+    "FrameSetup.exe tự đăng ký file .frame với Windows để Explorer dùng icon tài liệu Giấy than và mở board khi nhấp đúp.",
+    "Bộ cài giữ ứng dụng mặc định hiện có. Nếu Windows đã dùng một lựa chọn khác cho .frame, chọn Frame trong Default apps.",
+    "Bản portable và bản cài cũ có thể đăng ký lại trong menu tên board bằng Associate .frame files with Windows."
+  ],
+  "2.9.1": [
+    "Color picker mở trực tiếp trong Frame cho màu chữ, nền note, Pen, Marker, Fill và Outline. Kéo hoặc nhập HEX để xem trước, bấm Apply để lưu. Esc hủy màu đang xem trước.",
+    "Màu nền của note giữ đúng mã HEX sau khi áp dụng. Một lần đổi màu đã lưu có thể hoàn tác bằng một lần Ctrl+Z.",
+    "Bản cài Windows cập nhật ngay trong app qua Check for updates…. Danh sách ứng dụng Windows hiển thị phiên bản mới sau khi cập nhật."
+  ],
+  "2.9.0": [
+    "Icon tài liệu Giấy than dành riêng cho file .frame. Mở menu tên board → Associate .frame files with Windows để dùng trong Explorer.",
+    "Preview video web điều chỉnh độ phân giải và số khung theo kích thước hiển thị. Khi quét chọn một cụm, thẻ được rê chuột hoặc chỉnh loop được ưu tiên.",
+    "Dùng poster có sẵn trước khi mở WebView. Clip cục bộ ngoài vùng nhìn nhả bộ giải mã sau một khoảng chờ và tiếp tục ở đúng vị trí khi quay lại.",
+    "Giữ video gốc trong file .frame, cùng ghi chú, loop và âm thanh mặc định tắt tiếng."
+  ],
+  "2.8.0": [
+    "Kéo góc khung chọn để scale đồng thời nhiều thẻ, giữ tỷ lệ và khoảng cách tương đối.",
+    "Dùng Ctrl+Shift+] để đưa vùng chọn lên trên cùng và Ctrl+Shift+[ để đưa xuống dưới cùng. Quét chọn video vẫn tự phát và giữ nguyên thứ tự lớp.",
+    "Dùng Ctrl+Shift+R để lặp thao tác thay link, đổi màu note hoặc chỉnh style Shape. Khi thay link, Frame dùng URL và tùy chọn giữ loop, ghi chú từ lần trước.",
+    "Bôi xanh vùng ký tự được chọn khi sửa note.",
+    "Mở Palette → Remove palette để xóa dải màu của ảnh. Có thể hoàn tác.",
+    "Tải bản portable hoặc dùng Check for updates… mà không cần nhập token GitHub."
+  ],
+  "2.7.0": [
+    "Thêm Check for updates trong menu tên board. Bản portable tải từ GitHub Releases, xác minh SHA-256 và mở lại board sau khi khởi động lại.",
+    "Dùng Replace with link để thay nội dung thẻ. Khi thay video, có thể giữ riêng ghi chú theo mốc thời gian và cài đặt loop.",
+    "Điều khiển, timeline và dấu ghi chú video hiện khi hover. Thay icon thêm ghi chú trong cùng thanh điều khiển.",
+    "Màu chữ và màu nền note xem trước trực tiếp khi chỉnh. Bo góc nền note khớp với viền chọn."
   ]
 }

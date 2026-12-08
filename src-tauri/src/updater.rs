@@ -1,5 +1,5 @@
 use semver::Version;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -7,7 +7,7 @@ use std::{
     ffi::OsStr,
     fs::{self, File, OpenOptions},
     io::{self, Read, Seek, SeekFrom, Write},
-    os::windows::{fs::MetadataExt, process::CommandExt},
+    os::windows::{ffi::OsStrExt, fs::MetadataExt, process::CommandExt},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::{Duration, Instant},
@@ -23,6 +23,8 @@ const API: &str = "https://api.github.com";
 const DOWNLOADS: &str = "https://github.com/youngmin2k/Frame/releases";
 const MANIFEST: &str = "Frame-update.json";
 const MAX_MANIFEST: usize = 4096;
+const CHANGELOG: &str = "Frame-changelog.json";
+const MAX_CHANGELOG: usize = 256 * 1024;
 const WINDOWS_ASSET: &str = "Frame-win32-x64-";
 const PREVIOUS: &str = ".frame-previous-";
 const MAX_DOWNLOAD: u64 = 128 * 1024 * 1024;
@@ -48,6 +50,8 @@ struct Asset {
     digest: Option<String>,
     #[serde(skip)]
     notes: Vec<String>,
+    #[serde(skip)]
+    changelog_sha256: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -56,6 +60,14 @@ struct PublicManifest {
     bytes: u64,
     sha256: String,
     #[serde(default)]
+    notes: Vec<String>,
+    #[serde(rename = "changelogSha256")]
+    changelog_sha256: Option<String>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+struct ReleaseNotes {
+    version: String,
     notes: Vec<String>,
 }
 
@@ -291,6 +303,44 @@ async fn public_manifest(client: &reqwest::Client) -> Result<(Version, Asset), U
     })
 }
 
+async fn public_changelog(
+    client: &reqwest::Client,
+    current: &Version,
+    target: &Version,
+    sha256: &str,
+) -> Option<Vec<ReleaseNotes>> {
+    let mut response = client
+        .get(format!("{DOWNLOADS}/download/v{target}/{CHANGELOG}"))
+        .timeout(Duration::from_secs(5))
+        .send()
+        .await
+        .ok()?
+        .error_for_status()
+        .ok()?;
+    let mut content = Vec::new();
+    while let Some(chunk) = response.chunk().await.ok()? {
+        if content.len() + chunk.len() > MAX_CHANGELOG {
+            return None;
+        }
+        content.extend_from_slice(&chunk);
+    }
+    verified_changelog(&content, sha256, current, target)
+}
+
+fn verified_changelog(
+    content: &[u8],
+    sha256: &str,
+    current: &Version,
+    target: &Version,
+) -> Option<Vec<ReleaseNotes>> {
+    let digest = file_digest(&mut io::Cursor::new(content)).ok()?;
+    if !digest.eq_ignore_ascii_case(sha256) {
+        return None;
+    }
+    let changelog: Value = serde_json::from_slice(content).ok()?;
+    Some(changelog_since(&changelog, current, target))
+}
+
 fn stable_version(value: &str) -> Option<Version> {
     let version = Version::parse(value).ok()?;
     (version.pre.is_empty() && version.build.is_empty()).then_some(version)
@@ -304,6 +354,7 @@ fn manifest_candidate(manifest: PublicManifest) -> Option<(Version, Asset)> {
         size: manifest.bytes,
         digest: Some(format!("sha256:{}", manifest.sha256)),
         notes: clean_notes(manifest.notes.iter().map(String::as_str)),
+        changelog_sha256: manifest.changelog_sha256.filter(|value| sha256_hex(value)),
     };
     valid_asset(&asset).then_some((version, asset))
 }
@@ -321,15 +372,85 @@ fn clean_notes<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<String> {
         .collect()
 }
 
-pub fn installed_release() -> Value {
+fn release_notes(version: Version, notes: Vec<String>) -> ReleaseNotes {
+    ReleaseNotes {
+        version: version.to_string(),
+        notes,
+    }
+}
+
+fn ordered_notes(mut releases: Vec<(Version, Vec<String>)>) -> Vec<ReleaseNotes> {
+    releases.sort_by(|a, b| b.0.cmp(&a.0));
+    releases.dedup_by(|a, b| a.0 == b.0);
+    releases
+        .into_iter()
+        .filter(|(_, notes)| !notes.is_empty())
+        .map(|(version, notes)| release_notes(version, notes))
+        .collect()
+}
+
+fn changelog_notes(value: &Value) -> Vec<String> {
+    value.as_array().map_or_else(Vec::new, |items| {
+        clean_notes(items.iter().filter_map(Value::as_str))
+    })
+}
+
+fn changelog_since(changelog: &Value, current: &Version, target: &Version) -> Vec<ReleaseNotes> {
+    let Some(entries) = changelog.as_object() else {
+        return Vec::new();
+    };
+    ordered_notes(
+        entries
+            .iter()
+            .filter_map(|(version, notes)| {
+                let version = stable_version(version)?;
+                (version > *current && version <= *target)
+                    .then(|| (version, changelog_notes(notes)))
+            })
+            .collect(),
+    )
+}
+
+pub fn installed_release(previous: Option<&Version>, just_updated: bool) -> Value {
     let changelog: Value =
         serde_json::from_str(include_str!("../../changelog.json")).unwrap_or_default();
-    let notes = changelog[CURRENT]
-        .as_array()
-        .map_or_else(Vec::new, |items| {
-            clean_notes(items.iter().filter_map(Value::as_str))
-        });
-    json!({"version": CURRENT, "notes": notes})
+    let notes = changelog_notes(&changelog[CURRENT]);
+    let history = previous
+        .zip(stable_version(CURRENT))
+        .map(|(old, current)| changelog_since(&changelog, old, &current));
+    json!({"version": CURRENT, "notes": notes, "previous": previous.map(Version::to_string), "history": history, "justUpdated": just_updated})
+}
+
+fn notes_from_release(release: &Release) -> Vec<String> {
+    let body = release.body.as_deref().unwrap_or_default();
+    let bullets = clean_notes(body.lines().filter_map(|line| {
+        let line = line.trim();
+        line.strip_prefix("- ").or_else(|| line.strip_prefix("* "))
+    }));
+    if bullets.is_empty() {
+        return clean_notes(
+            body.lines()
+                .filter(|line| !line.trim_start().starts_with('#')),
+        );
+    }
+    bullets
+}
+
+fn notes_from_releases(
+    releases: &[Release],
+    current: &Version,
+    target: &Version,
+) -> Vec<ReleaseNotes> {
+    ordered_notes(
+        releases
+            .iter()
+            .filter_map(|release| {
+                let version = stable_version(release.tag_name.strip_prefix('v')?)?;
+                (!release.draft && !release.prerelease && version > *current && version <= *target)
+                    .then(|| (version, notes_from_release(release)))
+            })
+            .collect(),
+    )
 }
 
 fn choose_update(releases: &[Release], current: &Version) -> Option<(Version, Asset)> {
@@ -353,48 +474,79 @@ fn choose_update(releases: &[Release], current: &Version) -> Option<(Version, As
         .max_by(|(a, _, _), (b, _, _)| a.cmp(b))
         .map(|(version, asset, release)| {
             let mut asset = asset.clone();
-            asset.notes = clean_notes(
-                release
-                    .body
-                    .as_deref()
-                    .unwrap_or_default()
-                    .lines()
-                    .filter_map(|line| {
-                        let line = line.trim();
-                        line.strip_prefix("- ").or_else(|| line.strip_prefix("* "))
-                    }),
-            );
+            asset.notes = notes_from_release(release);
             (version, asset)
         })
 }
 
 fn valid_digest(asset: &Asset) -> Option<&str> {
     let value = asset.digest.as_deref()?.strip_prefix("sha256:")?;
-    (value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())).then_some(value)
+    sha256_hex(value).then_some(value)
+}
+
+fn sha256_hex(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+struct Candidate<'a> {
+    source: Source<'a>,
+    version: Version,
+    asset: Asset,
+    history: Vec<ReleaseNotes>,
 }
 
 async fn update_candidate(
     token: &str,
-) -> Result<Option<(Source<'_>, Version, Asset)>, UpdateError> {
+    include_history: bool,
+) -> Result<Option<Candidate<'_>>, UpdateError> {
     let current = Version::parse(CURRENT).map_err(err)?;
     if token.is_empty() {
         let client = public_client()?;
         match public_manifest(&client).await {
             Ok((version, asset)) => {
-                return Ok((version > current).then_some((Source::Public(client), version, asset)));
+                if version <= current {
+                    return Ok(None);
+                }
+                let mut history = Vec::new();
+                if include_history {
+                    if let Some(sha256) = &asset.changelog_sha256 {
+                        history = public_changelog(&client, &current, &version, sha256)
+                            .await
+                            .unwrap_or_default();
+                    }
+                }
+                return Ok(Some(Candidate {
+                    source: Source::Public(client),
+                    version,
+                    asset,
+                    history,
+                }));
             }
             Err(UpdateError::SignIn) => {} // Private or older releases can still use the authenticated path.
             Err(error) => return Err(error),
         }
     }
     let (source, list) = releases(token).await?;
-    Ok(choose_update(&list, &current).map(|(version, asset)| (source, version, asset)))
+    Ok(choose_update(&list, &current).map(|(version, asset)| {
+        let history = if include_history {
+            notes_from_releases(&list, &current, &version)
+        } else {
+            Vec::new()
+        };
+        Candidate {
+            source,
+            version,
+            asset,
+            history,
+        }
+    }))
 }
 
 pub async fn check(token: &str) -> Result<Value, String> {
-    let update = match update_candidate(token).await {
-        Ok(value) => value
-            .map(|(_, version, asset)| json!({"version":version.to_string(),"bytes":asset.size,"notes":asset.notes})),
+    let update = match update_candidate(token, true).await {
+        Ok(value) => value.map(|Candidate { version, asset, history, .. }| json!({
+            "version": version.to_string(), "bytes": asset.size, "notes": asset.notes, "history": history, "previous": CURRENT
+        })),
         Err(UpdateError::SignIn) => return Ok(json!({"current": CURRENT, "status": "sign-in"})),
         Err(error) => return Err(error.message()),
     };
@@ -518,7 +670,7 @@ fn public_release_redirect(url: &url::Url) -> bool {
     let Some(version) = stable_version(tag) else {
         return false;
     };
-    asset == MANIFEST || asset == format!("{WINDOWS_ASSET}{version}.zip")
+    asset == MANIFEST || asset == CHANGELOG || asset == format!("{WINDOWS_ASSET}{version}.zip")
 }
 
 fn github_https_url(url: &url::Url) -> bool {
@@ -627,10 +779,15 @@ pub async fn prepare(profile: &Path, version: &str, token: &str) -> Result<Prepa
         .parent()
         .ok_or("Frame's folder is unavailable.")?
         .to_path_buf();
-    let (source, next, asset) = update_candidate(token)
+    let Candidate {
+        source,
+        version: next,
+        asset,
+        ..
+    } = update_candidate(token, false)
         .await
         .map_err(UpdateError::message)?
-        .filter(|(_, next, _)| next.to_string() == version)
+        .filter(|candidate| candidate.version.to_string() == version)
         .ok_or("The release has changed. Check for updates again.")?;
     let mut file = tempfile::Builder::new()
         .prefix("frame-release-")
@@ -702,13 +859,14 @@ impl Restart {
     }
 }
 
-pub fn startup() -> Option<PathBuf> {
+pub fn startup() -> (Option<PathBuf>, Option<Version>) {
     let mut args = env::args_os().skip(1);
     let mut board = None;
+    let mut previous = None;
     while let Some(arg) = args.next() {
         if arg == "--frame-update-backup" {
             if let Some(backup) = args.next() {
-                clean_backup(&backup);
+                previous = clean_backup(&backup).or(previous);
             }
         } else if arg == "--frame-open-board" {
             board = args
@@ -722,33 +880,113 @@ pub fn startup() -> Option<PathBuf> {
             }
         }
     }
-    board
+    (board, previous)
 }
 
-fn clean_backup(name: &OsStr) {
-    let valid = name
-        .to_str()
+fn clean_backup(name: &OsStr) -> Option<Version> {
+    name.to_str()
         .and_then(|name| name.strip_prefix(PREVIOUS))
         .and_then(|name| name.strip_suffix(".exe"))
-        .and_then(|name| Uuid::parse_str(name).ok());
-    if valid.is_none() {
-        return;
-    }
-    let Ok(exe) = env::current_exe() else {
-        return;
-    };
+        .and_then(|name| Uuid::parse_str(name).ok())?;
+    let exe = env::current_exe().ok()?;
     refresh_installed_version(&exe);
     let path = exe.with_file_name(name);
+    let previous = regular_backup(&path)
+        .then(|| executable_version(&path))
+        .flatten()
+        .filter(|version| stable_version(CURRENT).is_some_and(|current| version < &current));
     std::thread::spawn(move || {
         for _ in 0..20 {
-            let regular = fs::symlink_metadata(&path)
-                .is_ok_and(|info| info.is_file() && info.file_attributes() & REPARSE_POINT == 0);
-            if !regular || fs::remove_file(&path).is_ok() {
+            if !regular_backup(&path) || fs::remove_file(&path).is_ok() {
                 break;
             }
             std::thread::sleep(Duration::from_millis(250));
         }
     });
+    previous
+}
+
+fn regular_backup(path: &Path) -> bool {
+    fs::symlink_metadata(path)
+        .is_ok_and(|info| info.is_file() && info.file_attributes() & REPARSE_POINT == 0)
+}
+
+fn executable_version(path: &Path) -> Option<Version> {
+    use windows::{
+        Win32::Storage::FileSystem::{
+            GetFileVersionInfoSizeW, GetFileVersionInfoW, VS_FIXEDFILEINFO, VerQueryValueW,
+        },
+        core::{PCWSTR, w},
+    };
+    let wide: Vec<_> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let name = PCWSTR(wide.as_ptr());
+    unsafe {
+        let size = GetFileVersionInfoSizeW(name, None);
+        if size == 0 || size > 64 * 1024 {
+            return None;
+        }
+        let mut info = vec![0u8; size as usize];
+        GetFileVersionInfoW(name, None, size, info.as_mut_ptr().cast()).ok()?;
+        let mut result = std::ptr::null_mut();
+        let mut length = 0;
+        if !VerQueryValueW(info.as_ptr().cast(), w!("\\"), &mut result, &mut length).as_bool()
+            || result.is_null()
+            || (length as usize) < std::mem::size_of::<VS_FIXEDFILEINFO>()
+        {
+            return None;
+        }
+        let version = result.cast::<VS_FIXEDFILEINFO>().read_unaligned();
+        if version.dwSignature != 0xFEEF04BD {
+            return None;
+        }
+        let major = version.dwProductVersionMS >> 16;
+        let minor = version.dwProductVersionMS & 0xffff;
+        let patch = version.dwProductVersionLS >> 16;
+        Some(Version::new(major.into(), minor.into(), patch.into()))
+    }
+}
+
+pub fn install_history(profile: &Path, previous: Option<Version>) -> Value {
+    let Some(location) = env::current_exe()
+        .ok()
+        .and_then(|file| file.canonicalize().ok())
+    else {
+        return installed_release(previous.as_ref(), previous.is_some());
+    };
+    let Ok(key) = file_digest(&mut io::Cursor::new(
+        location.as_os_str().as_encoded_bytes(),
+    )) else {
+        return installed_release(previous.as_ref(), previous.is_some());
+    };
+    let destination = profile.join("update-history").join(format!("{key}.json"));
+    let stored = if let Some(version) = &previous {
+        let record = json!({"from": version.to_string(), "to": CURRENT});
+        let _ = store_install_history(&destination, &record);
+        None
+    } else {
+        fs::File::open(destination)
+            .ok()
+            .and_then(|file| serde_json::from_reader::<_, Value>(file.take(4096)).ok())
+            .filter(|record| record["to"] == CURRENT)
+            .and_then(|record| stable_version(record["from"].as_str()?))
+            .filter(|version| stable_version(CURRENT).is_some_and(|current| version < &current))
+    };
+    installed_release(previous.as_ref().or(stored.as_ref()), previous.is_some())
+}
+
+fn store_install_history(path: &Path, record: &Value) -> Result<(), String> {
+    let directory = path
+        .parent()
+        .ok_or("Update history folder is unavailable.")?;
+    fs::create_dir_all(directory).map_err(err)?;
+    let mut file = NamedTempFile::new_in(directory).map_err(err)?;
+    serde_json::to_writer(file.as_file_mut(), record).map_err(err)?;
+    file.persist(path).map_err(err)?;
+    Ok(())
 }
 
 fn refresh_installed_version(exe: &Path) {
@@ -791,6 +1029,7 @@ mod tests {
                 size: 48,
                 digest,
                 notes: Vec::new(),
+                changelog_sha256: None,
             }],
         }
     }
@@ -850,6 +1089,7 @@ mod tests {
             size,
             digest: Some(format!("sha256:{digest}")),
             notes: Vec::new(),
+            changelog_sha256: None,
         };
         assert!(
             verify_and_extract(corrupted, &asset, directory.path())
@@ -883,6 +1123,7 @@ mod tests {
             bytes,
             sha256: sha256.into(),
             notes: Vec::new(),
+            changelog_sha256: None,
         };
         let hash = "a".repeat(64);
         let (version, asset) = manifest_candidate(make("2.9.4", 4096, &hash)).unwrap();
@@ -918,8 +1159,63 @@ mod tests {
                 .notes,
             ["An update note"]
         );
-        assert_eq!(installed_release()["version"], CURRENT);
-        assert!(!installed_release()["notes"].as_array().unwrap().is_empty());
+        assert_eq!(installed_release(None, false)["version"], CURRENT);
+        assert!(
+            !installed_release(None, false)["notes"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn checks_all_newer_stable_release_notes_in_semver_order() {
+        let entries = serde_json::to_vec(&json!({
+            "2.9.8": ["Already installed"], "2.9.9": ["Between"],
+            "2.9.10": ["Also between"], "2.10.0": ["Target"], "2.10.1": ["Future"],
+            "2.10.0-beta": ["Prerelease"], "not-a-version": ["Invalid"]
+        }))
+        .unwrap();
+        let digest = file_digest(&mut io::Cursor::new(&entries)).unwrap();
+        let current = Version::new(2, 9, 8);
+        let target = Version::new(2, 10, 0);
+        let history = verified_changelog(&entries, &digest, &current, &target).unwrap();
+        assert_eq!(
+            history,
+            [
+                release_notes(target.clone(), vec!["Target".into()]),
+                release_notes(Version::new(2, 9, 10), vec!["Also between".into()]),
+                release_notes(Version::new(2, 9, 9), vec!["Between".into()]),
+            ]
+        );
+        assert!(verified_changelog(&entries, &"0".repeat(64), &current, &target).is_none());
+    }
+
+    #[test]
+    fn authenticated_update_groups_skip_drafts_and_current_release() {
+        let make = |version: &str, draft: bool| {
+            let mut release = release(version, None);
+            release.body = Some(format!("- Changes in {version}"));
+            release.draft = draft;
+            release
+        };
+        let history = notes_from_releases(
+            &[
+                make("2.9.1", false),
+                make("2.9.2", false),
+                make("2.9.3", true),
+                make("2.9.4", false),
+            ],
+            &Version::new(2, 9, 1),
+            &Version::new(2, 9, 4),
+        );
+        assert_eq!(
+            history
+                .into_iter()
+                .map(|item| item.version)
+                .collect::<Vec<_>>(),
+            ["2.9.4", "2.9.2"]
+        );
     }
 
     #[test]
@@ -927,6 +1223,9 @@ mod tests {
         let permits = |address| public_release_redirect(&url::Url::parse(address).unwrap());
         assert!(permits(
             "https://github.com/youngmin2k/Frame/releases/download/v2.9.4/Frame-update.json"
+        ));
+        assert!(permits(
+            "https://github.com/youngmin2k/Frame/releases/download/v2.9.4/Frame-changelog.json"
         ));
         assert!(permits(
             "https://github.com/youngmin2k/Frame/releases/download/v2.9.4/Frame-win32-x64-2.9.4.zip"

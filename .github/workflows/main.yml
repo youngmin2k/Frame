@@ -20,6 +20,7 @@ jobs:
             out/frame-*/*.zip
             out/frame-*/FrameSetup.exe
             out/frame-*/Frame-update.json
+            out/frame-*/Frame-changelog.json
           if-no-files-found: error
 
   github-release:
@@ -47,9 +48,11 @@ jobs:
           asset="${assets[0]}"
           setup="$(dirname "$asset")/FrameSetup.exe"
           manifest="$(dirname "$asset")/Frame-update.json"
+          history="$(dirname "$asset")/Frame-changelog.json"
           test -s "$asset"
           test -s "$setup"
           test -s "$manifest"
+          test -s "$history"
           notes="$(mktemp)"
           jq -r '.notes[] | "- " + .' "$manifest" > "$notes"
           test -s "$notes"
@@ -60,14 +63,19 @@ jobs:
             if ! grep -Fxq "FrameSetup.exe" <<< "$names"; then
               gh release upload "$FRAME_TAG" "$setup" --repo "$FRAME_REPO"
             fi
+            if ! grep -Fxq "Frame-changelog.json" <<< "$names"; then
+              gh release upload "$FRAME_TAG" "$history" --repo "$FRAME_REPO"
+            fi
             if ! grep -Fxq "Frame-update.json" <<< "$names"; then
               verified="$(mktemp)"
-              jq -ce --slurpfile manifest "$manifest" --arg name "$(basename "$asset")" --arg version "${FRAME_TAG#v}" \
-                '.assets[] | select(.name == $name and (.digest // "" | test("^sha256:[a-fA-F0-9]{64}$"))) | {version: $version, bytes: .size, sha256: (.digest | ltrimstr("sha256:")), notes: $manifest[0].notes}' \
+              history_sha="$(gh release view "$FRAME_TAG" --repo "$FRAME_REPO" --json assets --jq '.assets[] | select(.name == "Frame-changelog.json") | .digest | ltrimstr("sha256:")')"
+              test "$history_sha" = "$(jq -re '.changelogSha256' "$manifest")"
+              jq -ce --slurpfile manifest "$manifest" --arg name "$(basename "$asset")" \
+                '.assets[] | select(.name == $name and (.digest // "" | test("^sha256:[a-fA-F0-9]{64}$"))) | $manifest[0] + {bytes: .size, sha256: (.digest | ltrimstr("sha256:"))}' \
                 <<< "$published" > "$verified"
               mv "$verified" "$manifest"
               gh release upload "$FRAME_TAG" "$manifest" --repo "$FRAME_REPO"
             fi
             exit 0
           fi
-          gh release create "$FRAME_TAG" "$asset" "$setup" "$manifest" --repo "$FRAME_REPO" --verify-tag --title "Frame ${FRAME_TAG#v}" --notes-file "$notes"
+          gh release create "$FRAME_TAG" "$asset" "$setup" "$manifest" "$history" --repo "$FRAME_REPO" --verify-tag --title "Frame ${FRAME_TAG#v}" --notes-file "$notes"
