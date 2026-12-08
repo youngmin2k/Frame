@@ -2134,7 +2134,7 @@ async function importPinterestSection(link, point = boardCenter(), canInsert = (
 
   const padding = sectionCardPadding;
   const title = Array.from(result.name?.trim() || 'Pinterest board').slice(0, 80).join('');
-  const prepared = result.pins.slice(0, 100).map((pin, index) => {
+  const prepared = result.pins.map((pin, index) => {
     const scale = Math.min(176 / pin.width, 150 / pin.height);
     return { ...pin, width: pin.width * scale, height: pin.height * scale, x: index, y: 0 };
   });
@@ -2152,7 +2152,8 @@ async function importPinterestSection(link, point = boardCenter(), canInsert = (
   organization.createSection(box, { name: title, before, members: added });
   fit([box]);
   const count = added.length;
-  toast(result.total > count && count < 100 ? `Imported ${count} pins · Pinterest shared part of this board` : `Imported ${count} ${count === 1 ? 'pin' : 'pins'}`);
+  toast(result.total > count && count < result.limit ? `Imported ${count} of ${result.total.toLocaleString('en-US')} pins · Pinterest provided a partial feed` :
+    `Imported ${count} ${count === 1 ? 'pin' : 'pins'}`);
   return true;
 }
 

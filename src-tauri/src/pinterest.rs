@@ -7,6 +7,7 @@ const PINTEREST: &str = "www.pinterest.com";
 const SHORTENER: &str = "api.pinterest.com";
 pub const EMBED_HOST: &str = "assets.pinterest.com";
 const OEMBED: &str = "https://www.pinterest.com/oembed.json";
+const BOARD_PIN_LIMIT: usize = 500;
 
 fn pinterest_domain(host: &str) -> bool {
     let domain = host.strip_prefix("www.").unwrap_or(host);
@@ -344,6 +345,7 @@ pub fn board_path(url: &Url) -> Option<(&str, &str)> {
 pub struct ImportedBoard {
     name: String,
     total: usize,
+    limit: usize,
     pins: Vec<ImportedPin>,
 }
 
@@ -409,13 +411,18 @@ fn widget_board(value: &Value, owner: &str, slug: &str) -> Option<ImportedBoard>
                 height,
             })
         })
-        .take(100)
+        .take(BOARD_PIN_LIMIT)
         .collect();
     let total = board["pin_count"]
         .as_u64()
         .and_then(|count| usize::try_from(count).ok())
         .unwrap_or(pins.len());
-    Some(ImportedBoard { name, total, pins })
+    Some(ImportedBoard {
+        name,
+        total,
+        limit: BOARD_PIN_LIMIT,
+        pins,
+    })
 }
 
 pub async fn import_board(
@@ -499,16 +506,22 @@ mod tests {
     #[test]
     fn reads_public_board_pins_in_feed_order_and_preserves_pin_urls() {
         let first = "123456789012345678";
-        let pins: Vec<_> = (0..105).map(|offset| json!({
+        let mut pins: Vec<_> = (0..505).map(|offset| json!({
             "id": (123456789012345678_u64 + offset).to_string(), "is_video": offset == 1,
             "images": {"564x": {"url":"https://i.pinimg.com/564x/a/b/example.jpg", "width":400, "height":600}}
         })).collect();
-        let payload = json!({"data":{"board":{"name":"Reference poses","url":"/artist/poses/","pin_count":105},"pins":pins}});
+        pins.insert(1, pins[0].clone());
+        let payload = json!({"data":{"board":{"name":"Reference poses","url":"/artist/poses/","pin_count":505},"pins":pins}});
         let result = widget_board(&payload, "Artist", "poses").unwrap();
         assert_eq!(result.name, "Reference poses");
-        assert_eq!(result.total, 105);
-        assert_eq!(result.pins.len(), 100);
+        assert_eq!(result.total, 505);
+        assert_eq!(result.limit, 500);
+        assert_eq!(result.pins.len(), 500);
         assert_eq!(result.pins[0].media.path, canonical_url(first).as_str());
+        assert_eq!(
+            result.pins[499].media.path,
+            canonical_url("123456789012346177").as_str()
+        );
         assert_eq!(result.pins[0].media.kind, "image");
         assert_eq!((result.pins[0].width, result.pins[0].height), (400, 600));
         assert_eq!(result.pins[1].media.kind, "webvideo");
