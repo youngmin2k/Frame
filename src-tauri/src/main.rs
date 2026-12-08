@@ -552,6 +552,9 @@ fn popup(window: &WebviewWindow, state: &Runtime, value: &Value) -> Result<(), S
             .text("save", "Save board")
             .text("save-as", "Save board as…")
             .separator()
+            .text("media", "Add media…")
+            .text("link", "Add link…")
+            .separator()
             .text("organize", "Organize board…")
             .text("board-health", "Board Health…")
             .text("help", "Keyboard shortcuts…");

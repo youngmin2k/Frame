@@ -2591,7 +2591,7 @@ board.addEventListener('pointerdown', event => {
   const sectionHandle = tool === 'select' ? event.target.closest('.section-handle, .section-edge') : null;
   const sectionId = sectionHandle?.dataset.section;
   const sectionEdge = sectionHandle?.dataset.sectionEdge;
-  const control = event.target.closest('button, input, #loop-panel, .tool-shelf, .selection-style, .board-actions, [contenteditable], .audio-controls, .model-canvas.orbiting, .video-card-controls, .video-note-popover');
+  const control = event.target.closest('button, input, #loop-panel, .tool-shelf, .selection-style, [contenteditable], .audio-controls, .model-canvas.orbiting, .video-card-controls, .video-note-popover');
   if (control && !sectionId || ![0, 1].includes(event.button) || gesture) return;
   if (editingNote) finishNote();
   board.focus({ preventScroll: true });
@@ -2921,7 +2921,7 @@ function finishGesture(event) {
 for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) board.addEventListener(type, finishGesture);
 
 board.addEventListener('wheel', event => {
-  if (event.target.closest('#loop-panel, .tool-shelf, .selection-style, .board-actions, .model-canvas.orbiting, .model-actions, .video-card-controls, .video-note-popover')) return;
+  if (event.target.closest('#loop-panel, .tool-shelf, .selection-style, .model-canvas.orbiting, .model-actions, .video-card-controls, .video-note-popover')) return;
   event.preventDefault();
   if (gesture) return;
   const delta = event.deltaY * (event.deltaMode ? 14 : 1);
@@ -5335,7 +5335,7 @@ function refreshWindow({ pinned, maximized }) {
 }
 for (const button of document.querySelectorAll('button[title]')) {
   button.dataset.tip = button.title;
-  if (button.closest('.titlebar, .board-actions')) button.dataset.tipSide = 'bottom';
+  if (button.closest('.titlebar')) button.dataset.tipSide = 'bottom';
 }
 api.onWindowState(refreshWindow);
 api.onCommand(run);

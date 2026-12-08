@@ -29,7 +29,7 @@ i[data-icon] { display: inline-grid; place-items: center; flex: none; pointer-ev
 .window-buttons [data-tip]::after, .status-right [data-tip]::after { left: auto; right: 0; translate: 0; }
 .window-buttons [data-tip]:hover::after, .window-buttons [data-tip]:focus-visible::after,
 .status-right [data-tip]:hover::after, .status-right [data-tip]:focus-visible::after { translate: 0; }
-:is(.board-actions, .tool-options, .status-menu, .image-palette, .video-card-controls, .selection-style, .shape-picker) {
+:is(.tool-options, .status-menu, .image-palette, .video-card-controls, .selection-style, .shape-picker) {
   --control-group-inset: var(--ui-space-1);
   --control-group-radius: var(--ui-radius-box);
   --control-group-border: 1px;
@@ -37,7 +37,7 @@ i[data-icon] { display: inline-grid; place-items: center; flex: none; pointer-ev
   padding: var(--control-group-inset);
   border-radius: var(--control-group-radius);
 }
-:is(.board-actions, .image-palette, .video-card-controls) > .ui-btn,
+:is(.image-palette, .video-card-controls) > .ui-btn,
 .tool-options :is(.ui-btn, .ui-input-group, .tool-color),
 .selection-style :is(.ui-btn, .ui-input, .tool-color),
 .shape-picker :is(.ui-btn, .ui-input),
@@ -58,14 +58,10 @@ i[data-icon] { display: inline-grid; place-items: center; flex: none; pointer-ev
 .board.moving-window { cursor: move; }
 .board.zooming { cursor: zoom-in; }
 .board[data-tool="note"], .board[data-tool="note"] .reference { cursor: text; }
-.board-actions, .tool-shelf {
+.tool-shelf {
   position: absolute; z-index: 3; display: flex; align-items: center; flex-wrap: nowrap;
   gap: var(--ui-space-1); width: max-content;
   max-width: calc(100% - var(--ui-space-4));
-}
-.board-actions { inset-block-start: var(--ui-space-3); inset-inline-end: var(--ui-space-3); min-width: 0; }
-.board:has(#empty:not([hidden])) .board-actions { display: none; }
-.tool-shelf {
   inset-block-end: var(--ui-space-5); inset-inline: 0; margin-inline: auto;
   cursor: grab;
 }
@@ -378,7 +374,7 @@ i[data-icon] { display: inline-grid; place-items: center; flex: none; pointer-ev
 .board[data-tool="select"]:not(.space) #selection-frame:not([data-locked]) .resize-handle { display: block; pointer-events: auto; }
 .canvas-only #selection-frame { display: none; }
 body.canvas-only { grid-template-rows: minmax(0, 1fr); }
-.canvas-only :is(.titlebar, .board-actions, .tool-shelf, .selection-style, #loop-panel, #empty),
+.canvas-only :is(.titlebar, .tool-shelf, .selection-style, #loop-panel, #empty),
 .canvas-only .statusbar > :not(.status-right),
 .canvas-only .status-right > :not(#canvas-only) { display: none; }
 .canvas-only :is(.statusbar, .status-right) { display: contents; }

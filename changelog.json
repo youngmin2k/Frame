@@ -1,4 +1,7 @@
 {
+  "2.9.17": [
+    "The canvas leaves the upper-right corner free for references. Add media and Add link are available on an empty canvas and in the board menu."
+  ],
   "2.9.16": [
     "Library searches your local Frame boards by title, source, tag, note text, and OCR. Preview results, open their cards, or reuse a reference in the current board.",
     "Board Health jumps to missing media and relinks matching filenames in a chosen folder. Downloadable image and video originals can be embedded while retaining their source links.",

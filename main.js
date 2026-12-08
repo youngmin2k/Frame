@@ -389,6 +389,7 @@ function start() {
         divider, command('Undo', 'undo', { enabled: options.canUndo === true }),
         command('Redo', 'redo', { enabled: options.canRedo === true }),
         divider, command('Save board', 'save'), command('Save board as…', 'save-as'),
+        divider, command('Add media…', 'media'), command('Add link…', 'link'),
         divider, command('Organize board…', 'organize'), command('Board Health…', 'board-health'),
         command('Keyboard shortcuts…', 'help'),
       ];
