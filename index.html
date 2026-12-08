@@ -53,6 +53,12 @@
         <span class="resize-handle resize-se" data-selection-corner="se"></span>
       </div>
     </div>
+    <div id="shape-corner-handles" role="group" aria-label="Rectangle corner radius" hidden>
+      <button class="shape-corner-handle" type="button" role="slider" data-radius-corner="nw" aria-label="Corner radius, top left" aria-valuemin="0"></button>
+      <button class="shape-corner-handle" type="button" role="slider" data-radius-corner="ne" aria-label="Corner radius, top right" aria-valuemin="0" tabindex="-1"></button>
+      <button class="shape-corner-handle" type="button" role="slider" data-radius-corner="sw" aria-label="Corner radius, bottom left" aria-valuemin="0" tabindex="-1"></button>
+      <button class="shape-corner-handle" type="button" role="slider" data-radius-corner="se" aria-label="Corner radius, bottom right" aria-valuemin="0" tabindex="-1"></button>
+    </div>
     <button class="ui-btn ui-btn--sm ui-btn--default" id="exit-isolation" type="button" data-action="isolate" title="Show all references (Esc)" hidden>Show all</button>
     <div id="empty">
       <div class="motion-stack" aria-hidden="true">
@@ -119,9 +125,6 @@
         <button class="ui-btn ui-btn--sm ui-btn--ghost" type="button" id="selected-shape-picker" data-action="shape-picker" aria-haspopup="dialog" aria-label="Change shape" title="Change shape"><i data-icon="rectangle"></i><i data-icon="chevron"></i></button>
         <button class="tool-color" type="button" id="selected-shape-fill" aria-label="Shape fill color" aria-haspopup="dialog" title="Shape fill color"></button>
         <button class="tool-color" type="button" id="selected-shape-outline" aria-label="Shape outline color" aria-haspopup="dialog" title="Shape outline color"></button>
-        <label class="ui-input-group shape-corner-field" id="selected-shape-corner-field" title="Corner radius" hidden>
-          <i data-icon="shape-corner" aria-hidden="true"></i><input id="selected-shape-corner" type="number" min="0" max="4096" step="any" aria-label="Corner radius in pixels">
-        </label>
         <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" type="button" data-action="shape-edit" aria-label="Edit shape style" title="Edit shape style"><i data-icon="shape-style"></i></button>
         <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" type="button" id="selected-shape-label" data-action="note-edit" aria-label="Edit shape label" title="Edit shape label"><i data-icon="note"></i></button>
       </div>
@@ -153,10 +156,12 @@
           <button type="button" class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" data-action="eraser" aria-pressed="false" aria-label="Eraser" title="Eraser (E)"><i data-icon="eraser"></i></button>
         </div>
         <div class="tool-options-group">
-          <label class="ui-input-group ui-input--sm ink-width-field" title="Stroke width (0.5–64 px)">
-            <input id="ink-width" type="number" min="0.5" max="64" step="any" value="3" inputmode="decimal" aria-label="Stroke width in pixels">
-            <span class="ui-input-group-text" aria-hidden="true">px</span>
-          </label>
+          <div class="ink-width-control">
+            <div class="ink-width-track">
+              <input class="ui-range" id="ink-width" type="range" min="0.5" max="64" step="0.5" value="3" aria-label="Stroke width in pixels">
+            </div>
+            <output class="ui-mono" id="ink-width-value" for="ink-width" aria-hidden="true">3 px</output>
+          </div>
         </div>
         <div class="tool-options-group ink-colors" role="group" aria-label="Drawing color">
           <button type="button" class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost ink-swatch" data-action="color" data-color="#d8fa75" aria-pressed="true" aria-label="Lime" title="Lime"></button>
@@ -190,6 +195,7 @@
       <div class="ui-popup status-menu" id="selection-menu" popover data-side="top" role="group" aria-label="Selection actions">
         <section class="selection-menu-group" id="image-actions" aria-label="Image" hidden>
           <div class="ui-menu-label">Image</div>
+          <button class="ui-menu-item" type="button" id="remove-background-action" data-action="remove-background" aria-haspopup="dialog" hidden><i data-icon="remove-background"></i>Remove Background…</button>
           <button class="ui-menu-item" type="button" data-action="image-rotate"><i data-icon="reload"></i>Rotate right</button>
           <button class="ui-menu-item" type="button" data-action="image-flip-x"><i data-icon="flip-x"></i>Flip horizontally</button>
           <button class="ui-menu-item" type="button" data-action="image-flip-y"><i data-icon="flip-y"></i>Flip vertically</button>
@@ -438,6 +444,21 @@
       <button class="ui-btn ui-btn--sm ui-btn--ghost" id="palette-refresh" type="button">Extract again</button>
     </footer>
   </dialog>
+  <dialog class="ui-dialog reference-dialog" id="remove-background-dialog" aria-labelledby="remove-background-title" aria-describedby="remove-background-description">
+    <form id="remove-background-form">
+      <header class="ui-dialog-header"><h2 class="ui-dialog-title" id="remove-background-title">Remove Background</h2><button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" type="button" data-action="dialog-close" aria-label="Close Remove Background"><i data-icon="close"></i></button></header>
+      <p class="ui-small ui-muted" id="remove-background-description">Create a transparent PNG beside the original. Frame processes your image on this device.</p>
+      <label class="ui-field">
+        <span class="ui-label">Mode</span>
+        <select class="ui-input" id="remove-background-mode" aria-describedby="remove-background-hint" autofocus>
+          <option value="fast">Fast</option>
+          <option value="detailed">Detailed</option>
+        </select>
+        <span class="ui-small ui-muted" id="remove-background-hint"></span>
+      </label>
+      <div class="editor-actions"><button class="ui-btn ui-btn--sm ui-btn--outline" type="button" data-action="dialog-close">Cancel</button><button class="ui-btn ui-btn--sm ui-btn--primary" type="submit">Remove background</button></div>
+    </form>
+  </dialog>
   <dialog class="ui-dialog" id="compression-dialog" aria-labelledby="compression-title">
     <form id="compression-form">
       <header><h2 id="compression-title">Compress video</h2></header>
@@ -480,13 +501,15 @@
       </div>
       <div class="shape-style-row">
         <label for="shape-stroke-width">Outline width</label>
-        <input class="ui-input" type="number" id="shape-stroke-width" min="0.5" max="64" step="any" required>
+        <div class="ui-input-group shape-style-number">
+          <input type="number" id="shape-stroke-width" min="0.5" max="64" step="any" required><span class="ui-input-group-text">px</span>
+        </div>
       </div>
       <div class="shape-style-row" id="shape-corner-row" hidden>
         <label for="shape-corner-radius">Corner radius</label>
-        <label class="ui-input-group shape-corner-field">
-          <i data-icon="shape-corner" aria-hidden="true"></i><input id="shape-corner-radius" type="number" min="0" max="4096" step="any" disabled><span class="ui-input-group-text">px</span>
-        </label>
+        <div class="ui-input-group shape-style-number">
+          <input id="shape-corner-radius" type="number" min="0" max="4096" step="any" disabled><span class="ui-input-group-text">px</span>
+        </div>
       </div>
       <p id="shape-style-error" role="alert" hidden>Turn on Fill or Outline to show the shape.</p>
       <div class="editor-actions">

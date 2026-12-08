@@ -105,6 +105,10 @@
       return result;
     },
     importImage: (blob, name) => transferMedia(blob, name, id => call('transfer-finish', { id })),
+    removeBackground: (source, name, mode, job) => typeof source === 'string' ?
+      call('remove-background', { path: source, name, mode, job }) :
+      transferMedia(source, name, id => call('remove-background', { id, name, mode, job })),
+    onBackgroundProgress: callback => event.listen('frame-background-progress', ({ payload }) => callback(payload)),
     importMediaStream: async (stream, name, limit) => {
       const id = await request('transfer-begin', { name });
       const reader = stream.getReader();

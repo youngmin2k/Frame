@@ -29,16 +29,17 @@ fn remove(transfer: Transfer) {
     let _ = path.parent().map(fs::remove_dir);
 }
 
+fn valid_media_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.chars().any(|ch| ch.is_control() || "/\\:*?\"<>|".contains(ch))
+        && !name.ends_with('.')
+        && scene::media_kind(name).is_some()
+}
+
 pub fn begin(state: &Runtime, value: &Value) -> Result<Value, String> {
     let id = Uuid::new_v4();
     let name = input(value, "name").trim();
-    if name.is_empty()
-        || name
-            .chars()
-            .any(|ch| ch.is_control() || "/\\:*?\"<>|".contains(ch))
-        || name.ends_with('.')
-        || scene::media_kind(name).is_none()
-    {
+    if !valid_media_name(name) {
         return Err("This file type could not be imported.".into());
     }
     let source = input(value, "source");
@@ -162,6 +163,38 @@ pub async fn export_image(
     let result = save_image(window, &mut transfer).await;
     remove(transfer);
     result
+}
+
+#[cfg(windows)]
+pub async fn remove_background(
+    window: &WebviewWindow,
+    state: &Runtime,
+    value: &Value,
+) -> Result<Value, String> {
+    use crate::remove_background::{MAX_INPUT_BYTES, Mode, remove as cutout};
+    let id = Uuid::parse_str(input(value, "job")).map_err(err)?;
+    let mode = Mode::parse(input(value, "mode"))?;
+    let name = input(value, "name").trim();
+    let is_png = |path: &Path| path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("png"));
+    if !valid_media_name(name) || !is_png(Path::new(name)) {
+        return Err("Choose a PNG name for the cutout.".into());
+    }
+    if !input(value, "id").is_empty() {
+        let transfer = take(state, value)?.ok_or("This transfer has ended.")?;
+        let result = match transfer.file.metadata().map(|data| data.len()) {
+            Ok(size) if transfer.expected_size == Some(size) && size > 0 && size <= MAX_INPUT_BYTES => {
+                cutout(window, state, id, transfer.path.clone(), name.to_owned(), mode).await
+            }
+            _ => Err("The image exceeds 160 MB or the transfer was incomplete.".into()),
+        };
+        remove(transfer);
+        return result;
+    }
+    let path = PathBuf::from(input(value, "path"));
+    if !is_png(&path) || !state.allowed.lock().map_err(err)?.contains(&path) {
+        return Err("Choose a local PNG from the board first.".into());
+    }
+    cutout(window, state, id, path, name.to_owned(), mode).await
 }
 
 pub async fn copy_image(state: &Runtime, value: &Value) -> Result<Value, String> {

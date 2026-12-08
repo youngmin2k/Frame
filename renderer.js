@@ -22,6 +22,8 @@ const shelfTools = element('shelf-tools');
 const canvasToggle = element('canvas-only');
 const selectionMenu = element('selection-menu');
 const selectionStyle = element('selection-style');
+const cornerHandles = element('shape-corner-handles');
+let cornerDrag;
 const shapePicker = element('shape-picker');
 const shapeSearch = element('shape-search');
 const loopPanel = element('loop-panel');
@@ -60,6 +62,7 @@ let shelfPosition;
 const inkColors = { pen: '#d8fa75', marker: '#d8fa75' };
 const inkWidths = { pen: 3, marker: 16 };
 const inkWidthInput = element('ink-width');
+const inkWidthValue = element('ink-width-value');
 const noteColors = {};
 const notePickers = { textColor: element('text-color'), noteFill: element('note-fill') };
 const defaultNoteColors = Object.fromEntries(Object.entries(notePickers).map(([field, picker]) => [field, picker.value]));
@@ -214,6 +217,7 @@ function refreshStatus() {
   element('compress-video').hidden = !canCompress(single);
   element('crop-image').hidden = single?.type !== 'image';
   element('image-actions').hidden = single?.type !== 'image';
+  element('remove-background-action').hidden = !api.removeBackground;
   element('reset-image').hidden = !single?.imageView;
   element('video-actions').hidden = !isVideo(single);
   element('export-actions').hidden = !api.exportImage && !canCopyMediaImage(single);
@@ -260,7 +264,8 @@ function refreshInkOptions() {
   setToolSwatch(picker, current);
   picker.disabled = erasing;
   inkWidthInput.disabled = erasing;
-  inkWidthInput.value = inkWidths[inkTool] ?? '';
+  if (!erasing) inkWidthInput.value = inkWidths[inkTool];
+  inkWidthValue.value = erasing ? '—' : inkWidths[inkTool] + ' px';
   for (const button of element('ink-modes').querySelectorAll('button')) {
     button.setAttribute('aria-pressed', String(button.dataset.action === inkTool));
   }
@@ -662,18 +667,133 @@ function styledSelection() {
   return item.type === 'text' || Object.hasOwn(shapeNames, item.shape) ? item : null;
 }
 
+function shapeCornerGeometry(item) {
+  if (item?.shape !== 'rectangle' || item.node.hidden || editingNote) return null;
+  const [first, , second] = item.points;
+  if (!first || !second) return null;
+  const width = Math.abs(second[0] - first[0]) * item.width * view.scale;
+  const height = Math.abs(second[1] - first[1]) * item.height * view.scale;
+  if (Math.min(width, height) < 60) return null;
+  const left = view.x + (item.x + Math.min(first[0], second[0]) * item.width) * view.scale;
+  const top = view.y + (item.y + Math.min(first[1], second[1]) * item.height) * view.scale;
+  return { left, top, width, height, max: Math.floor(Math.min(4096, Math.min(width, height) / view.scale / 2)) };
+}
+
+function positionShapeCorners(item) {
+  const geometry = shapeCornerGeometry(item);
+  cornerHandles.hidden = !geometry;
+  if (!geometry) return;
+  const { left, top, width, height, max } = geometry;
+  const radius = Math.min(item.cornerRadius || 0, max);
+  const inset = Math.min(13 + radius * view.scale, Math.min(width, height) / 2 - 14);
+  for (const handle of cornerHandles.children) {
+    const [vertical, horizontal] = handle.dataset.radiusCorner;
+    handle.style.left = left + (horizontal === 'w' ? inset : width - inset) + 'px';
+    handle.style.top = top + (vertical === 'n' ? inset : height - inset) + 'px';
+    handle.setAttribute('aria-valuemax', max);
+    handle.setAttribute('aria-valuenow', radius);
+    handle.setAttribute('aria-valuetext', radius + ' pixels');
+  }
+}
+
+function renderShapeCornerRadius(item, radius) {
+  item.cornerRadius = radius;
+  paintDrawing(item);
+  positionShapeCorners(item);
+}
+
+function finishCornerDrag(commit) {
+  if (!cornerDrag) return;
+  const { item, handle, pointer, before, original, value, frame } = cornerDrag;
+  cornerDrag = undefined;
+  cancelAnimationFrame(frame);
+  handle.removeAttribute('data-dragging');
+  if (handle.hasPointerCapture(pointer)) handle.releasePointerCapture(pointer);
+  if (!items.includes(item)) return;
+  const radius = commit ? value : original;
+  if (item.cornerRadius !== radius) renderShapeCornerRadius(item, radius);
+  if (commit && value !== original) changed(before);
+}
+
+cornerHandles.addEventListener('pointerdown', event => {
+  const handle = event.target.closest('[data-radius-corner]');
+  const item = styledSelection();
+  const geometry = shapeCornerGeometry(item);
+  if (event.button !== 0 || !handle || !geometry || gesture || cornerDrag || space) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const [vertical, horizontal] = handle.dataset.radiusCorner;
+  handle.focus({ preventScroll: true });
+  handle.setPointerCapture(event.pointerId);
+  handle.setAttribute('data-dragging', '');
+  cornerDrag = { item, handle, pointer: event.pointerId, original: item.cornerRadius, value: item.cornerRadius,
+    max: geometry.max, scale: view.scale, start: screenPoint(event), before: historyState(),
+    xSign: horizontal === 'w' ? 1 : -1, ySign: vertical === 'n' ? 1 : -1, frame: 0 };
+});
+document.addEventListener('pointermove', event => {
+  const drag = cornerDrag;
+  if (drag?.pointer !== event.pointerId) return;
+  if (event.pointerType === 'mouse' && !(event.buttons & 1)) {
+    finishCornerDrag(false);
+    return;
+  }
+  const point = screenPoint(event);
+  const dx = point.x - drag.start.x;
+  const dy = point.y - drag.start.y;
+  if (!drag.moved && Math.hypot(dx, dy) < 2) return;
+  drag.moved = true;
+  const start = Math.min(drag.original || 0, drag.max);
+  const value = clamp(Math.round(start + (dx * drag.xSign + dy * drag.ySign) / (2 * drag.scale)), 0, drag.max);
+  drag.value = value || (drag.original === undefined ? undefined : 0);
+  if (!drag.frame) drag.frame = requestAnimationFrame(() => {
+    drag.frame = 0;
+    if (drag.item.cornerRadius !== drag.value) renderShapeCornerRadius(drag.item, drag.value);
+  });
+}, true);
+for (const type of ['pointerup', 'pointercancel']) document.addEventListener(type, event => {
+  if (cornerDrag?.pointer !== event.pointerId) return;
+  event.stopPropagation();
+  finishCornerDrag(event.type === 'pointerup');
+}, true);
+window.addEventListener('blur', () => finishCornerDrag(false));
+cornerHandles.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && cornerDrag) {
+    event.stopPropagation();
+    finishCornerDrag(false);
+    return;
+  }
+  const item = styledSelection();
+  const geometry = shapeCornerGeometry(item);
+  if (!geometry || cornerDrag) return;
+  const delta = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[event.key];
+  if (!delta && !['Home', 'End'].includes(event.key)) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const old = Math.min(item.cornerRadius || 0, geometry.max);
+  const radius = event.key === 'Home' ? 0 : event.key === 'End' ? geometry.max :
+    clamp(Math.round(old + delta * (event.shiftKey ? 5 : 1)), 0, geometry.max);
+  if (radius === (item.cornerRadius || 0)) return;
+  const before = historyState();
+  renderShapeCornerRadius(item, radius);
+  changed(before);
+});
+
 function positionSelectionStyle() {
   if (stylePositionFrame) return;
   stylePositionFrame = requestAnimationFrame(() => {
     stylePositionFrame = 0;
     const item = styledSelection();
-    if (!item) return;
+    if (!item) {
+      cornerHandles.hidden = true;
+      return;
+    }
     const edge = 8;
     const left = view.x + item.x * view.scale;
     const top = view.y + item.y * view.scale;
     const right = left + item.width * view.scale;
     const bottom = top + item.height * view.scale;
     selectionStyle.hidden = item.node.hidden || right <= 0 || bottom <= 0 || left >= board.clientWidth || top >= board.clientHeight;
+    positionShapeCorners(selectionStyle.hidden ? null : item);
     if (selectionStyle.hidden) return;
     const width = selectionStyle.offsetWidth;
     const height = selectionStyle.offsetHeight;
@@ -686,8 +806,10 @@ function positionSelectionStyle() {
 
 function refreshSelectionStyle() {
   const item = styledSelection();
+  if (cornerDrag && cornerDrag.item !== item) finishCornerDrag(false);
   if (!item) {
     selectionStyle.hidden = true;
+    cornerHandles.hidden = true;
     return;
   }
   const shaped = item.type === 'drawing';
@@ -698,10 +820,6 @@ function refreshSelectionStyle() {
     setIcon(element('selected-shape-picker').firstElementChild, item.shape);
     element('selected-shape-label').hidden = !labelShape(item);
     element('selected-shape-fill').hidden = item.shape === 'line';
-    element('selected-shape-corner-field').hidden = item.shape !== 'rectangle';
-    if (document.activeElement !== element('selected-shape-corner')) {
-      element('selected-shape-corner').value = item.cornerRadius || 0;
-    }
     setSelectionSwatch(element('selected-shape-fill'), item.fill);
     setSelectionSwatch(element('selected-shape-outline'), item.outline === false ? null : item.stroke);
   }
@@ -834,7 +952,7 @@ shelfTools.addEventListener('focusin', event => {
   if (shelfButtons.includes(event.target)) updateShelfTabStop(event.target);
 });
 shelf.addEventListener('keydown', event => {
-  if (event.target === inkWidthInput) return;
+  if (event.target === inkWidthInput && event.key !== 'Escape') return;
   const inOptions = event.target.closest('.tool-options');
   const below = shelf.hasAttribute('data-options-below');
   const towardsOptions = below ? 'ArrowDown' : 'ArrowUp';
@@ -1174,10 +1292,14 @@ function legacyShape(points) {
 function paintDrawing(item) {
   const canvas = item.media;
   canvas.style.opacity = item.opacity ?? 1;
-  canvas.width = Math.max(1, Math.min(3072, Math.ceil(item.width * 2)));
-  canvas.height = Math.max(1, Math.min(3072, Math.ceil(item.height * 2)));
+  const width = Math.max(1, Math.min(3072, Math.ceil(item.width * 2)));
+  const height = Math.max(1, Math.min(3072, Math.ceil(item.height * 2)));
+  if (canvas.width !== width) canvas.width = width;
+  if (canvas.height !== height) canvas.height = height;
   const context = canvas.getContext('2d');
-  context.scale(canvas.width / item.width, canvas.height / item.height);
+  context.resetTransform();
+  context.clearRect(0, 0, width, height);
+  context.scale(width / item.width, height / item.height);
   item.drawingPath = drawPath(context, item.points.map(([x, y]) => [x * item.width, y * item.height]), {
     stroke: item.stroke, width: item.lineWidth * item.width, fill: item.fill, outline: item.outline, shape: item.shape,
     cornerRadius: item.cornerRadius,
@@ -2944,7 +3066,7 @@ for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) board.a
 board.addEventListener('wheel', event => {
   if (event.target.closest('#loop-panel, .tool-shelf, .selection-style, .model-canvas.orbiting, .model-actions, .video-card-controls, .video-note-popover')) return;
   event.preventDefault();
-  if (gesture) return;
+  if (gesture || cornerDrag) return;
   const delta = event.deltaY * (event.deltaMode ? 14 : 1);
   zoom(view.scale * Math.exp(-delta * (event.ctrlKey ? 0.011 : 0.0018)), screenPoint(event));
 }, { passive: false });
@@ -3235,13 +3357,7 @@ async function captureVideoFrame(item) {
     if (!media) throw new Error('The captured frame could not be added to the board.');
     const before = historyState();
     const scale = Math.min(item.width / width, item.height / height, 1);
-    const gap = 14 / view.scale;
-    let x = item.x + item.width + gap;
-    for (const other of items.filter(other => other.y < item.y + height * scale &&
-      other.y + other.height > item.y).sort((a, b) => a.x - b.x)) {
-      if (x < other.x + other.width && x + width * scale > other.x) x = other.x + other.width + gap;
-    }
-    const snapshot = addItem({ ...media, x, y: item.y, width: width * scale, height: height * scale });
+    const snapshot = addItem({ ...media, ...besideCard(item, width * scale, height * scale) });
     organization.assignPosition(snapshot);
     changed(before);
     toast(`Frame captured · ${width} × ${height}`);
@@ -3252,6 +3368,16 @@ async function captureVideoFrame(item) {
     item.videoCardSnapshot.disabled = item.videoFailed;
     if (loopItem) element('loop-snapshot').disabled = loopItem.videoFailed;
   }
+}
+
+function besideCard(item, width, height) {
+  const gap = 14 / view.scale;
+  let x = item.x + item.width + gap;
+  for (const other of items.filter(other => other.y < item.y + height &&
+    other.y + other.height > item.y).sort((a, b) => a.x - b.x)) {
+    if (x < other.x + other.width && x + width > other.x) x = other.x + other.width + gap;
+  }
+  return { x, y: item.y, width, height };
 }
 
 async function exportImage(item, format) {
@@ -4233,6 +4359,85 @@ function fileSize(bytes) {
   return bytes >= 1024 ** 2 ? (bytes / 1024 ** 2).toFixed(1) + ' MB' : Math.max(1, Math.round(bytes / 1024)) + ' KB';
 }
 
+const backgroundDialog = element('remove-background-dialog');
+const backgroundMode = element('remove-background-mode');
+let backgroundItem;
+let backgroundJob;
+
+function showBackgroundRemoval(item) {
+  if (!api.removeBackground || item?.type !== 'image') return;
+  if (backgroundJob) return toast('Frame is already removing a background.');
+  backgroundItem = item;
+  backgroundDialog.showModal();
+}
+
+function updateBackgroundHint() {
+  element('remove-background-hint').textContent = backgroundMode.value === 'detailed' ?
+    'Helps with hair, fur and fine edges. The first model download is 224 MB.' :
+    'For a quick cutout. The first model download is 5 MB.';
+}
+
+function backgroundProgress(job, message) {
+  job.message = message;
+  if (items.includes(job.item)) toast(message, 0);
+}
+
+backgroundMode.addEventListener('change', updateBackgroundHint);
+updateBackgroundHint();
+backgroundDialog.addEventListener('close', () => {
+  if (!backgroundDialog.open) backgroundItem = undefined;
+});
+api.onBackgroundProgress?.(({ id, phase, percent }) => {
+  if (backgroundJob?.id !== id) return;
+  const message = phase === 'processing' ? 'Removing background…' :
+    `Downloading ${phase === 'runtime' ? 'the local image engine' : 'the background removal model'}… ${percent}%`;
+  backgroundProgress(backgroundJob, message);
+}).catch(() => {});
+
+element('remove-background-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const item = backgroundItem;
+  if (backgroundJob || !items.includes(item) || busy) return;
+  const mode = backgroundMode.value;
+  const job = { id: crypto.randomUUID(), item };
+  backgroundJob = job;
+  backgroundDialog.close();
+  backgroundProgress(job, 'Preparing image…');
+  const imageView = item.imageView;
+  const stillCurrent = () => items.includes(item) && item.imageView === imageView;
+  try {
+    let source = item.path;
+    const localPng = !imageView && /^(?:[a-z]:[\\/]|\\\\).*\.png$/i.test(source) && !item.previewPath;
+    if (!localPng) {
+      const probe = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+      const image = await exportCardSource(item, selectionVideoFrame, probe);
+      if (!image) throw new Error('Frame could not read this image. Try adding the image file to the board.');
+      const { width, height } = imageViewGeometry(image.naturalWidth, image.naturalHeight, imageView);
+      if (width * height > 32_000_000 || Math.max(width, height) > 16384) {
+        throw new Error('Background removal supports up to 32 megapixels and 16,384 pixels per side.');
+      }
+      source = await encodeReferenceImage(image, imageView, 'png');
+    }
+    if (!stillCurrent()) return;
+    const name = imageFilename(item.name, ' - Cutout', 'png');
+    const media = await api.removeBackground(source, name, mode, job.id);
+    if (!stillCurrent()) return;
+    if (!media) throw new Error('Frame could not add the cutout.');
+    const before = historyState();
+    const cutout = addItem({
+      ...media, ...besideCard(item, item.width, item.height), sourceUrl: originalReferenceLink(item) || undefined,
+    });
+    organization.assignPosition(cutout);
+    changed(before);
+    toast('Cutout added to the board');
+  } catch (error) {
+    if (stillCurrent()) toast(String(error.message || error));
+  } finally {
+    backgroundJob = undefined;
+    if (element('toast').textContent === job.message) element('toast').hidden = true;
+  }
+});
+
 const compressionDialog = element('compression-dialog');
 let compressionItem;
 let cancelCompression;
@@ -4522,25 +4727,6 @@ for (const [id, field, title] of [
 element('selected-text-size').addEventListener('change', event => {
   const item = styledSelection();
   if (item) setTextFormat(item, 'textSize', Math.max(1, item.width * textSizes[event.target.value]));
-});
-const selectedCorner = element('selected-shape-corner');
-selectedCorner.addEventListener('change', () => {
-  const item = styledSelection();
-  if (item?.shape !== 'rectangle') return;
-  const radius = clamp(selectedCorner.valueAsNumber || 0, 0, 4096);
-  selectedCorner.value = radius;
-  if (radius === (item.cornerRadius || 0)) return;
-  const before = historyState();
-  item.cornerRadius = radius;
-  paintDrawing(item);
-  changed(before);
-});
-selectedCorner.addEventListener('keydown', event => {
-  if (!['Enter', 'Escape'].includes(event.key)) return;
-  event.preventDefault();
-  event.stopPropagation();
-  if (event.key === 'Escape') selectedCorner.value = styledSelection()?.cornerRadius || 0;
-  selectedCorner.blur();
 });
 for (const button of selectionStyle.querySelectorAll('[data-align]')) {
   button.addEventListener('click', () => setTextFormat(styledSelection(), 'textAlign', button.dataset.align));
@@ -4933,6 +5119,7 @@ async function run(action, value) {
         break;
       }
       case 'palette': if (single?.type === 'image') await showPalette(single); break;
+      case 'remove-background': showBackgroundRemoval(single); break;
       case 'image-export-png': await exportImage(single, 'png'); break;
       case 'image-export-jpg': await exportImage(single, 'jpg'); break;
       case 'image-crop': case 'image-reset': case 'image-rotate': case 'image-flip-x': case 'image-flip-y':
@@ -5038,20 +5225,10 @@ async function run(action, value) {
 for (const button of document.querySelectorAll('[data-color]')) {
   button.style.setProperty('--swatch', button.dataset.color);
 }
-inkWidthInput.addEventListener('blur', () => {
+inkWidthInput.addEventListener('input', () => {
   if (inkWidthInput.disabled) return;
-  const width = inkWidthInput.valueAsNumber;
-  if (Number.isFinite(width)) {
-    inkWidths[inkTool] = clamp(width, Number(inkWidthInput.min), Number(inkWidthInput.max));
-  }
-  inkWidthInput.value = inkWidths[inkTool];
-});
-inkWidthInput.addEventListener('keydown', event => {
-  if (event.key !== 'Enter' && event.key !== 'Escape') return;
-  event.preventDefault();
-  event.stopPropagation();
-  if (event.key === 'Escape') inkWidthInput.value = inkWidths[inkTool];
-  board.focus({ preventScroll: true });
+  inkWidths[inkTool] = inkWidthInput.valueAsNumber;
+  inkWidthValue.value = inkWidthInput.value + ' px';
 });
 element('ink-color').addEventListener('click', event => {
   const picker = event.currentTarget;
@@ -5123,6 +5300,11 @@ for (const menu of document.querySelectorAll('.status-menu')) {
 document.addEventListener('keydown', event => {
   if (event.defaultPrevented || event.isComposing) return;
   const key = event.key.toLowerCase();
+  if (cornerDrag) {
+    event.preventDefault();
+    if (key === 'escape') finishCornerDrag(false);
+    return;
+  }
   const action = shortcuts.action(event);
   const typing = event.target.closest('[contenteditable], input, textarea, select');
   const canInterruptTyping = event.ctrlKey || event.altKey || event.metaKey || /^F\d+$/.test(event.key);

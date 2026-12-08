@@ -1,4 +1,9 @@
 {
+  "2.9.20": [
+    "Drag the interior corner handles on a selected rectangle to round all four corners. Shape style keeps a compact field for exact values.",
+    "Pen and Marker have a rounded stroke-width slider with a live pixel readout and independent widths.",
+    "Remove Background creates a full-resolution transparent PNG beside the original. Choose Fast or Detailed for fine edges. Models are downloaded once and run locally."
+  ],
   "2.9.19": [
     "Adjust rectangle corner radius from the selection toolbar or Shape style.",
     "The color picker has hue and opacity sliders, HEX and opacity fields, and recent colors. The color area shrinks to keep the controls visible in short windows.",

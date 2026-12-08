@@ -11,6 +11,8 @@ mod model_assets;
 mod pinterest;
 mod pur_import;
 mod recovery;
+#[cfg(windows)]
+mod remove_background;
 mod scene;
 mod transfers;
 #[cfg(windows)]
@@ -51,6 +53,8 @@ struct Runtime {
     library: Arc<Mutex<library::Library>>,
     package_cache: PathBuf,
     transfers: Mutex<HashMap<Uuid, transfers::Transfer>>,
+    #[cfg(windows)]
+    background_removal: remove_background::BackgroundRemoval,
     client: reqwest::Client,
     recovery: Option<Arc<recovery::Recovery>>,
     #[cfg(windows)]
@@ -628,6 +632,10 @@ fn popup(window: &WebviewWindow, state: &Runtime, value: &Value) -> Result<(), S
                 .text("image-flip-x", "Flip horizontally")
                 .text("image-flip-y", "Flip vertically")
                 .text("palette", "Extract color palette…");
+            #[cfg(windows)]
+            {
+                edit = edit.text("remove-background", "Remove Background…");
+            }
             if options["imageEdited"].as_bool() == Some(true) {
                 edit = edit.separator().text("image-reset", "Reset image edits");
             }
@@ -1082,6 +1090,8 @@ async fn frame_request(
         "transfer-begin" => transfers::begin(state, &payload),
         "transfer-finish" => transfers::finish(app, state, &payload),
         "transfer-cancel" => transfers::cancel(state, &payload),
+        #[cfg(windows)]
+        "remove-background" => transfers::remove_background(&window, state, &payload).await,
         "image-export" => transfers::export_image(&window, state, &payload).await,
         "clipboard-image" => transfers::copy_image(state, &payload).await,
         #[cfg(windows)]
@@ -1241,6 +1251,8 @@ fn main() {
                 profile,
                 package_cache: cache_path,
                 transfers: Mutex::default(),
+                #[cfg(windows)]
+                background_removal: remove_background::BackgroundRemoval::default(),
                 recovery,
                 #[cfg(windows)]
                 startup_board: Mutex::new(startup_board),
