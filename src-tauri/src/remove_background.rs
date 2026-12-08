@@ -38,6 +38,10 @@ const RUNTIME: Asset = Asset {
 };
 const DLL_BYTES: u64 = 22_668_640;
 const DLL_SHA256: &str = "e9feebaed867b76f741c14ae64e056a3da64a153a61994f1fb48eadc7f9b3ba8";
+const LEGACY_DETAIL_FILE: &str = "birefnet-lite.onnx";
+const LEGACY_DETAIL_BYTES: u64 = 224_005_088;
+const LEGACY_DETAIL_SHA256: &str =
+    "5600024376f572a557870a5eb0afb1e5961636bef4e1e22132025467d0f03333";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -72,11 +76,11 @@ impl Mode {
                 },
             ),
             Self::Detailed => (
-                "birefnet-lite.onnx",
+                "birefnet-lite-fp16.onnx",
                 Asset {
-                    url: "https://github.com/danielgatis/rembg/releases/download/v0.0.0/BiRefNet-general-bb_swin_v1_tiny-epoch_232.onnx",
-                    bytes: 224_005_088,
-                    sha256: "5600024376f572a557870a5eb0afb1e5961636bef4e1e22132025467d0f03333",
+                    url: "https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/resolve/de15b22ba131738a16dff04aab8bdf8dc32e3ac1/onnx/model_fp16.onnx",
+                    bytes: 114_538_221,
+                    sha256: "d39b897ceb16ae654c1731f3dba0cf9b368d9cae74b5a57459b455cc8bfec402",
                 },
             ),
         }
@@ -128,7 +132,8 @@ pub async fn remove(
     let cache = state.profile.join("background-removal");
     let runtime = cache.join("onnxruntime-1.32.0").join("onnxruntime.dll");
     let (filename, asset) = mode.weights();
-    let weights = cache.join(filename);
+    let mut weights = cache.join(filename);
+    let legacy_weights = cache.join(LEGACY_DETAIL_FILE);
     let (has_environment, has_model) = {
         let engine = removal.engine.lock().map_err(err)?;
         (
@@ -163,11 +168,28 @@ pub async fn remove(
                 .map_err(err)??;
         }
         if !has_model && !verified(weights.clone(), asset.bytes, asset.sha256).await? {
-            let file = download(&client, &cache, &asset, |percent| {
+            match download(&client, &cache, &asset, |percent| {
                 progress("model", Some(percent))
             })
-            .await?;
-            file.persist(&weights).map_err(err)?;
+            .await
+            {
+                Ok(file) => {
+                    file.persist(&weights).map_err(err)?;
+                }
+                Err(error) => {
+                    if mode != Mode::Detailed
+                        || !verified(
+                            legacy_weights.clone(),
+                            LEGACY_DETAIL_BYTES,
+                            LEGACY_DETAIL_SHA256,
+                        )
+                        .await?
+                    {
+                        return Err(error);
+                    }
+                    weights = legacy_weights.clone();
+                }
+            }
         }
     }
     progress("processing", None);
@@ -177,7 +199,12 @@ pub async fn remove(
         let mut engine = engine.lock().map_err(err)?;
         let output = segment(&mut engine, &runtime, &weights, mode, pixels)?;
         let folder = tempfile::tempdir_in(package_cache).map_err(err)?;
-        save_output(folder, &name, output, color_profile)
+        let path = save_output(folder, &name, output, color_profile)?;
+        if !has_model && mode == Mode::Detailed && weights != legacy_weights {
+            // A successful cutout confirms the smaller model can replace the old cache.
+            let _ = fs::remove_file(legacy_weights);
+        }
+        Ok::<_, String>(path)
     })
     .await
     .map_err(err)??;

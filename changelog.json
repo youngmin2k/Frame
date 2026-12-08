@@ -1,4 +1,7 @@
 {
+  "2.9.21": [
+    "The Detailed background removal model now downloads about 115 MB. Frame replaces the older model cache after the first successful cutout with the smaller model."
+  ],
   "2.9.20": [
     "Drag the interior corner handles on a selected rectangle to round all four corners. Shape style keeps a compact field for exact values.",
     "Pen and Marker have a rounded stroke-width slider with a live pixel readout and independent widths.",

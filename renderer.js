@@ -4373,7 +4373,7 @@ function showBackgroundRemoval(item) {
 
 function updateBackgroundHint() {
   element('remove-background-hint').textContent = backgroundMode.value === 'detailed' ?
-    'Helps with hair, fur and fine edges. The first model download is 224 MB.' :
+    'Helps with hair, fur and fine edges. The model download is 115 MB.' :
     'For a quick cutout. The first model download is 5 MB.';
 }
 
