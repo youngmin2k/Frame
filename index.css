@@ -434,10 +434,10 @@ body.canvas-only { grid-template-rows: minmax(0, 1fr); }
 .reference[data-shape="triangle"] .shape-label { inset: 47% 23% 12%; }
 .shape-label[contenteditable] { pointer-events: auto; cursor: text; user-select: text; touch-action: auto; outline: none; }
 .shape-label[contenteditable]:empty::before { content: attr(data-placeholder); opacity: .6; }
-.shape-label[contenteditable]::selection { background: var(--ui-primary); color: var(--ui-primary-fg); }
+.shape-label[contenteditable]::selection,
+.note-body[contenteditable]::selection { background: var(--ui-primary); color: var(--ui-on-primary); }
 .reference.selected:not(.single, .editing) > .note-body { background: color-mix(in oklab, var(--note-background), var(--ui-primary) 22%); }
 .note-body[contenteditable] { cursor: text; user-select: text; touch-action: auto; outline: none; }
-.note-body[contenteditable]::selection { background: light-dark(var(--ui-info), var(--ui-info-text)); color: var(--ui-bg); }
 .note-body[contenteditable]:empty::before { content: attr(data-placeholder); color: var(--ui-fg-muted); }
 .resize-handle { display: none; position: absolute; width: calc(12px / var(--scale)); height: calc(12px / var(--scale)); }
 .reference:where(.selected.single:not(.editing, [data-locked])) .resize-handle { display: block; }

@@ -44,7 +44,8 @@ const redoStack = [];
 let tool = 'select';
 let inkTool = 'pen';
 let shape = 'rectangle';
-let shapeStyle = { stroke: '#d8fa75', width: 3, fill: null, outline: true, cornerRadius: 0 };
+const defaultInkColor = element('ink-color').value;
+let shapeStyle = { stroke: defaultInkColor, width: 3, fill: null, outline: true, cornerRadius: 0 };
 const shapeNames = { rectangle: 'Rectangle', ellipse: 'Ellipse', diamond: 'Diamond', triangle: 'Triangle', line: 'Line', arrow: 'Arrow' };
 const textSizes = { small: 0.05, medium: 1 / 14, large: 0.10 };
 const noteMinimum = { width: 64, height: 32, text: 10 };
@@ -59,7 +60,7 @@ let editedVideoNote;
 let shelfOptions;
 let shelfDrag;
 let shelfPosition;
-const inkColors = { pen: '#d8fa75', marker: '#d8fa75' };
+const inkColors = { pen: defaultInkColor, marker: defaultInkColor };
 const inkWidths = { pen: 3, marker: 16 };
 const inkWidthInput = element('ink-width');
 const inkWidthValue = element('ink-width-value');
@@ -67,7 +68,7 @@ const noteColors = {};
 const notePickers = { textColor: element('text-color'), noteFill: element('note-fill') };
 const defaultNoteColors = Object.fromEntries(Object.entries(notePickers).map(([field, picker]) => [field, picker.value]));
 const colorPicker = createFrameColorPicker(element('color-dialog'),
-  color => api.copyColor ? api.copyColor(color) : navigator.clipboard.writeText(color), api.pickScreenColor);
+  color => api.copyColor ? api.copyColor(color) : navigator.clipboard.writeText(color), api.pickScreenColor, defaultInkColor);
 let noteColorPreview;
 let gesture;
 const dragReleases = new WeakSet();
@@ -4768,7 +4769,7 @@ for (const [id, field, title] of [
     const item = styledSelection();
     if (!item) return;
     const shaped = field === 'stroke' || field === 'fill';
-    const previous = item[field] || defaultNoteColors[field] || '#d8fa75';
+    const previous = item[field] || defaultNoteColors[field] || defaultInkColor;
     anchor.value = previous;
     colorPicker.open({
       anchor, title,
@@ -4828,7 +4829,7 @@ function showShapeStyle(item = null) {
   element('shape-fill-on').checked = !line && Boolean(style.fill);
   element('shape-fill-on').disabled = line;
   element('shape-fill-color').disabled = line;
-  setToolSwatch(element('shape-fill-color'), style.fill || '#d8fa75');
+  setToolSwatch(element('shape-fill-color'), style.fill || defaultInkColor);
   element('shape-outline-on').checked = line || style.outline;
   element('shape-outline-on').disabled = line;
   setToolSwatch(element('shape-stroke-color'), style.stroke);

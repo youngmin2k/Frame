@@ -1230,7 +1230,7 @@ fn main() {
     #[cfg(windows)]
     let (startup_board, previous_version) = updater::startup();
     #[cfg(windows)]
-    document_association::repair_default_icon();
+    document_association::repair_default_icon(previous_version.is_some());
     #[cfg(windows)]
     let restart = Arc::new(Mutex::new(None));
     #[cfg(windows)]

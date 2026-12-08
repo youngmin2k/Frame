@@ -145,7 +145,7 @@ function readDrawing(item) {
     type: 'drawing',
     name: 'Drawing',
     points,
-    stroke: /^#(?:[\da-f]{6}|[\da-f]{8})$/i.test(item.stroke || '') ? item.stroke : '#d8fa75',
+    stroke: /^#(?:[\da-f]{6}|[\da-f]{8})$/i.test(item.stroke || '') ? item.stroke : '#9f73ff',
     lineWidth: Number.isFinite(item.lineWidth) && item.lineWidth > 0 ? Math.min(1, item.lineWidth) : 0.02,
     opacity: Number.isFinite(item.opacity) ? Math.max(0, Math.min(1, item.opacity)) : 1,
     shape: item.shape === null || ['rectangle', 'ellipse', 'diamond', 'triangle', 'line', 'arrow'].includes(item.shape) ? item.shape : undefined,

@@ -1,4 +1,8 @@
 {
+  "2.9.23": [
+    "Frame uses a violet Supply UI theme for the canvas, controls and default drawing colors.",
+    "The app icon and the .frame file icon match the violet theme. The empty canvas shows the new pattern artwork."
+  ],
   "2.9.22": [
     "Remove Background shows the download size and waits for you to choose Download model. Frame installs without the background removal models or engine."
   ],

@@ -73,7 +73,7 @@ function start() {
       height: 760,
       minWidth: 520,
       minHeight: 440,
-      backgroundColor: '#141512',
+      backgroundColor: '#161616',
       frame: false,
       show: false,
       alwaysOnTop: store.get('alwaysOnTop'),

@@ -1,14 +1,15 @@
-:root[data-ui-theme="sui2-bc2eb32-gn-ps-r12-d105-s175-ml-fd"] {
-  --ui-brand-l: 0.8804;
-  --ui-chroma: 0.2002;
-  --ui-hue: 122.1;
-  --ui-grey-hue: 122.1;
+:root[data-ui-theme="sui2-b8b5cf6-gn-pg-r16-d100-s150-md-fd"] {
+  --ui-brand-l: 0.6056;
+  --ui-chroma: 0.2189;
+  --ui-hue: 292.7;
+  --ui-grey-hue: 292.7;
   --ui-tint: 0;
-  --ui-shade: 0.7;
-  --ui-radius: 12px;
-  --ui-density: 1.05;
-  --ui-icon-stroke: 1.75;
+  --ui-shade: 1.5;
+  --ui-radius: 16px;
+  --ui-density: 1;
+  --ui-icon-stroke: 1.5;
   --ui-page-max: 1120px;
   --ui-font-sans: var(--ui-font-dm-sans);
   --ui-font-mono: var(--ui-font-courier-prime);
+  color-scheme: dark;
 }

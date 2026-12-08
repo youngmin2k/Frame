@@ -1,6 +1,8 @@
 # Frame
 
-Frame là bảng tham chiếu đa phương tiện cho Windows, chạy trên Rust, Tauri và WebView2. Giao diện dùng [Supply UI](https://supply.family/ui/) với mã gốc `sui2-bc2eb32-gn-ps-r12-d105-s175-ml-fd`, chế độ tối mặc định và [Lucide](https://lucide.dev/).
+Frame là bảng tham chiếu đa phương tiện cho Windows, chạy trên Rust, Tauri và WebView2. Theme tối dùng mã `sui2-b8b5cf6-gn-pg-r16-d100-s150-md-fd`. [Supply UI](https://supply.family/ui/) · [Lucide](https://lucide.dev/)
+
+Bộ ảnh trên canvas trống được tạo bằng [Supply UI Patterns](https://supply.family/ui/components/pattern.md).
 
 ## Trên canvas
 
@@ -18,7 +20,7 @@ Frame là bảng tham chiếu đa phương tiện cho Windows, chạy trên Rust
 - Kéo từ vùng trống để quét chọn. Giữ **Shift** để chọn thêm. **Ctrl+D** nhân bản vùng chọn. **Ctrl+Z** hoàn tác, **Ctrl+Shift+Z** làm lại.
 - Kéo góc khung chọn chung để scale nhiều thẻ cùng tỷ lệ quanh góc đối diện. Dùng **Ctrl+Shift+]** để đưa vùng chọn lên trên cùng hoặc **Ctrl+Shift+[** để đưa xuống dưới cùng. Chọn thẻ giữ nguyên thứ tự lớp.
 - Khi kéo thẻ, cụm thẻ hoặc Section đến gần thẻ khác, Frame hít theo mép hoặc tâm và hiện đường căn. Giữ **Alt** trong lúc kéo để di chuyển tự do.
-- Note đổi màu nền khi được chọn. Nhấp đúp vào note rồi kéo qua chữ để thấy vùng ký tự được bôi xanh. Kéo một cạnh để chỉnh riêng chiều rộng hoặc chiều cao của khung chữ, hoặc kéo góc để thu phóng cả note theo tỷ lệ.
+- Note đổi màu nền khi được chọn. Nhấp đúp vào note rồi kéo qua chữ để thấy vùng ký tự được bôi tím. Kéo một cạnh để chỉnh riêng chiều rộng hoặc chiều cao của khung chữ, hoặc kéo góc để thu phóng cả note theo tỷ lệ.
 - Nhấn **Ctrl+F** để tìm tên thẻ, tên file, URL, ghi chú và mốc video, có hoặc không dấu. Dùng **↑ / ↓** để duyệt và **Enter** để nhảy tới kết quả. Kết quả ghi chú video tạm dừng clip ở timestamp tương ứng.
 - Dùng **Ctrl+G** để gom vùng chọn thành một nhóm và **Ctrl+Shift+G** để tách. **Ctrl+click** chọn riêng một thẻ trong nhóm.
 - Chọn **Section** trên thanh công cụ hoặc nhấn **Shift+S**, rồi kéo một vùng trên canvas. Nhấp đúp tên để đổi tên, bấm chấm màu cạnh tên để đổi màu, kéo nhãn để di chuyển hoặc kéo cạnh để đổi kích thước. Kéo thẻ vào hoặc ra khỏi vùng để cập nhật thành viên. Mở **Organize board** để đi tới Section hoặc lưu góc nhìn trong **Saved views**. Dùng **Ctrl+Shift+I** để chỉ hiện vùng chọn và **Esc** để thoát.

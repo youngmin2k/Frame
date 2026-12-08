@@ -1,6 +1,7 @@
-use std::{env, ffi::OsString, fs, io, path::Path, ptr};
+use std::{env, ffi::OsString, fs, io, os::windows::ffi::OsStrExt, path::Path, ptr};
 use windows_sys::Win32::UI::Shell::{
-    SHCNE_ASSOCCHANGED, SHCNF_FLUSHNOWAIT, SHCNF_IDLIST, SHChangeNotify,
+    SHCNE_ASSOCCHANGED, SHCNE_UPDATEITEM, SHCNF_FLUSHNOWAIT, SHCNF_IDLIST, SHCNF_PATHW,
+    SHChangeNotify,
 };
 use winreg::{RegKey, enums::*};
 
@@ -200,17 +201,27 @@ fn register_current_user() -> io::Result<bool> {
     Ok(set_default || already_owned || alias.is_some())
 }
 
-pub fn repair_default_icon() {
+pub fn repair_default_icon(updated: bool) {
     let Ok(exe) = env::current_exe() else { return };
     let user = RegKey::predef(HKEY_CURRENT_USER);
-    let Some(alias) = owned_alias(current_handler(&user).as_deref(), &exe) else {
-        return;
-    };
-    if user
-        .create_subkey(r"Software\Classes")
-        .and_then(|(classes, _)| repair_alias_icon(&classes, &alias, &exe))
-        .unwrap_or(false)
-    {
+    let repaired = owned_alias(current_handler(&user).as_deref(), &exe).is_some_and(|alias| {
+        user.create_subkey(r"Software\Classes")
+            .and_then(|(classes, _)| repair_alias_icon(&classes, &alias, &exe))
+            .unwrap_or(false)
+    });
+    if updated {
+        // The icon resources can change when the executable keeps the same path.
+        let path: Vec<u16> = exe.as_os_str().encode_wide().chain(Some(0)).collect();
+        unsafe {
+            SHChangeNotify(
+                SHCNE_UPDATEITEM as i32,
+                SHCNF_PATHW | SHCNF_FLUSHNOWAIT,
+                path.as_ptr().cast(),
+                ptr::null(),
+            )
+        };
+    }
+    if repaired || updated {
         notify_shell();
     }
 }

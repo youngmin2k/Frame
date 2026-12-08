@@ -122,7 +122,7 @@ function createBoardOrganization({ panel, layer, exitButton, view, getItems, get
 
   function renderColor(marker, color) {
     const swatch = marker.querySelector('.section-color');
-    swatch.value = color || '#b9c39f';
+    swatch.value = color || '#aaaaaa';
     if (color) marker.style.setProperty('--section-color', color);
     else marker.style.removeProperty('--section-color');
   }

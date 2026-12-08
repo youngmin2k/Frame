@@ -1,6 +1,6 @@
 'use strict';
 
-function createFrameColorPicker(dialog, copyColor, pickScreenColor) {
+function createFrameColorPicker(dialog, copyColor, pickScreenColor, accent) {
   const form = dialog.querySelector('form');
   const title = dialog.querySelector('h2');
   const area = dialog.querySelector('#picker-area');
@@ -17,7 +17,7 @@ function createFrameColorPicker(dialog, copyColor, pickScreenColor) {
   const palette = dialog.querySelector('#picker-palette');
   const recent = dialog.querySelector('#picker-recent');
   const recentSection = dialog.querySelector('#picker-recent-section');
-  const presets = ['#121212', '#ffffff', '#d8fa75', '#5bcbb1', '#6997fb', '#bc8ff0', '#ff9880'];
+  const presets = ['#121212', '#ffffff', accent, '#5bcbb1', '#6997fb', '#bc8ff0', '#ff9880'];
   const recentKey = 'frame-recent-colors';
   eyedropper.hidden = !pickScreenColor && typeof window.EyeDropper !== 'function';
   let session;
