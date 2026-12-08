@@ -768,6 +768,8 @@ async fn frame_request(
         #[cfg(windows)]
         "check-update" => updater::check(input(&payload, "token").trim()).await,
         #[cfg(windows)]
+        "installed-release" => Ok(updater::installed_release()),
+        #[cfg(windows)]
         "install-update" => {
             if state.dirty.load(Ordering::Acquire) || state.closing.load(Ordering::Acquire) {
                 return Err("Save your board before updating Frame.".into());

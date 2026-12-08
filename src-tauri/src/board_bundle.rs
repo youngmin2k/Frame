@@ -393,6 +393,54 @@ mod tests {
     }
 
     #[test]
+    fn fbx_packages_existing_textures_when_another_texture_is_missing() {
+        let source = tempfile::tempdir().unwrap();
+        let output = tempfile::tempdir().unwrap();
+        let fbx = source.path().join("Pose.fbx");
+        let texture = source.path().join("valid.png");
+        let missing = "absent.png";
+        fs::write(&texture, b"linked texture").unwrap();
+        fs::write(
+            &fbx,
+            format!(
+                r#"; FBX 7.4.0 project file
+Objects: {{
+    Video: 1, "Video::Diffuse", "Clip" {{
+        RelativeFilename: "valid.png"
+    }}
+    Video: 2, "Video::Unavailable", "Clip" {{
+        RelativeFilename: "{missing}"
+    }}
+}}
+"#
+            ),
+        )
+        .unwrap();
+        let board = output.path().join("Model.frame");
+        let data = json!({"elements":[{"type":"model","path":fbx}]});
+        let allowed = HashSet::from([fbx]);
+        assert!(
+            health(&data, &allowed).unwrap()["missing"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        save(&board, data, &allowed).unwrap();
+        drop(source);
+
+        let (manifest, imported) = open(&board, output.path()).unwrap();
+        let model = imported
+            .unwrap()
+            .join(manifest["elements"][0]["path"].as_str().unwrap());
+        assert!(model.is_file());
+        assert_eq!(
+            fs::read(model.with_file_name("valid.png")).unwrap(),
+            b"linked texture"
+        );
+        assert!(!model.with_file_name(missing).exists());
+    }
+
+    #[test]
     fn failed_save_leaves_previous_board_intact() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("Board.frame");

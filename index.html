@@ -342,6 +342,10 @@
       <header><h2 id="updates-title">Frame updates</h2><button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="updates-close" type="button" data-action="dialog-close" aria-label="Close"><i data-icon="close"></i></button></header>
       <p id="updates-version" class="board-tool-hint" hidden></p>
       <p id="updates-status" role="status" aria-live="polite"></p>
+      <section id="updates-notes" aria-labelledby="updates-notes-title" hidden>
+        <h3 id="updates-notes-title"></h3>
+        <ul id="updates-note-list"></ul>
+      </section>
       <label id="updates-auth" hidden>GitHub read-only token<input class="ui-input" id="updates-token" type="password" autocomplete="new-password" spellcheck="false"></label>
       <progress id="updates-progress" aria-label="Update progress" hidden></progress>
       <div class="editor-actions">

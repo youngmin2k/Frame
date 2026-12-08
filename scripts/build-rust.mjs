@@ -10,6 +10,12 @@ const launcher = args.includes('--launch');
 if (process.platform !== 'win32') throw new Error('The portable build script targets Windows.');
 const root = path.resolve(import.meta.dirname, '..');
 const framePackage = JSON.parse(await readFile(path.join(root, 'src-tauri', 'tauri.conf.json'), 'utf8'));
+const changelog = JSON.parse(await readFile(path.join(root, 'changelog.json'), 'utf8'));
+const notes = changelog[framePackage.version];
+if (!launcher && (!Array.isArray(notes) || notes.length < 1 || notes.length > 10 ||
+    notes.some(note => typeof note !== 'string' || !note.trim() || Array.from(note).length > 300))) {
+  throw new Error('Add 1–10 changelog entries for Frame ' + framePackage.version + ' to changelog.json.');
+}
 const env = { ...process.env };
 const localToolchain = path.join(env.LOCALAPPDATA || '', 'FrameBuild');
 const localCargo = path.join(localToolchain, 'cargo', 'bin', 'cargo.exe');
@@ -48,10 +54,13 @@ if (launcher) {
     version: framePackage.version,
     bytes: archive.length,
     sha256: createHash('sha256').update(archive).digest('hex'),
+    notes,
   };
+  const manifestJSON = JSON.stringify(manifest) + '\n';
+  if (Buffer.byteLength(manifestJSON) > 4096) throw new Error('Frame update information exceeds 4096 bytes.');
   await Promise.all([
     writeFile(zip, archive),
-    writeFile(path.join(target, 'Frame-update.json'), JSON.stringify(manifest) + '\n'),
+    writeFile(path.join(target, 'Frame-update.json'), manifestJSON),
   ]);
   console.log(zip);
 

@@ -1,0 +1,11 @@
+{
+  "2.9.15": [
+    "FBX animations play on hover, when selected, or in Orbit. Frame plays one animated model at a time.",
+    "Missing textures use a gray preview. Frame can save an FBX board even when optional textures are missing.",
+    "Check Update shows what changed before you install. Open it after updating to see the notes for your installed version."
+  ],
+  "2.9.14": [
+    "Frame accepts up to 500 Pinterest pins when the public feed supplies them.",
+    "Pinterest imports show the actual count when the feed returns part of a board."
+  ]
+}

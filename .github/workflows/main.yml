@@ -50,6 +50,9 @@ jobs:
           test -s "$asset"
           test -s "$setup"
           test -s "$manifest"
+          notes="$(mktemp)"
+          jq -r '.notes[] | "- " + .' "$manifest" > "$notes"
+          test -s "$notes"
           if gh release view "$FRAME_TAG" --repo "$FRAME_REPO" >/dev/null 2>&1; then
             published="$(gh release view "$FRAME_TAG" --repo "$FRAME_REPO" --json assets)"
             names="$(jq -r '.assets[].name' <<< "$published")"
@@ -58,11 +61,13 @@ jobs:
               gh release upload "$FRAME_TAG" "$setup" --repo "$FRAME_REPO"
             fi
             if ! grep -Fxq "Frame-update.json" <<< "$names"; then
-              jq -ce --arg name "$(basename "$asset")" --arg version "${FRAME_TAG#v}" \
-                '.assets[] | select(.name == $name and (.digest // "" | test("^sha256:[a-fA-F0-9]{64}$"))) | {version: $version, bytes: .size, sha256: (.digest | ltrimstr("sha256:"))}' \
-                <<< "$published" > "$manifest"
+              verified="$(mktemp)"
+              jq -ce --slurpfile manifest "$manifest" --arg name "$(basename "$asset")" --arg version "${FRAME_TAG#v}" \
+                '.assets[] | select(.name == $name and (.digest // "" | test("^sha256:[a-fA-F0-9]{64}$"))) | {version: $version, bytes: .size, sha256: (.digest | ltrimstr("sha256:")), notes: $manifest[0].notes}' \
+                <<< "$published" > "$verified"
+              mv "$verified" "$manifest"
               gh release upload "$FRAME_TAG" "$manifest" --repo "$FRAME_REPO"
             fi
             exit 0
           fi
-          gh release create "$FRAME_TAG" "$asset" "$setup" "$manifest" --repo "$FRAME_REPO" --verify-tag --title "Frame ${FRAME_TAG#v}" --generate-notes
+          gh release create "$FRAME_TAG" "$asset" "$setup" "$manifest" --repo "$FRAME_REPO" --verify-tag --title "Frame ${FRAME_TAG#v}" --notes-file "$notes"

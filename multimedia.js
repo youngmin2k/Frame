@@ -10,10 +10,21 @@ import { ThreeMFLoader } from 'three/addons/loaders/3MFLoader.js';
 import { USDLoader } from 'three/addons/loaders/USDLoader.js';
 
 let renderer;
-const material = () => new MeshStandardMaterial({ color: 0xb5c99d, metalness: .12, roughness: .62 });
+const untexturedColor = 0xa0a0a0;
+const material = () => new MeshStandardMaterial({ color: untexturedColor, metalness: .12, roughness: .62 });
 
 async function loadModel(src, path, localAsset, extension) {
   const manager = new LoadingManager();
+  const resourcesReady = new Promise(resolve => { manager.onLoad = resolve; });
+  // Keep this manager open until parsing has queued textures, including shared FileLoader requests.
+  manager.itemStart(src);
+  const model = await parseModel(src, path, localAsset, extension, manager).finally(() => manager.itemEnd(src));
+  await resourcesReady;
+  repairModelMaterials(model, extension);
+  return model;
+}
+
+async function parseModel(src, path, localAsset, extension, manager) {
   const marker = 'frame-model-local:';
   const isLocal = /^([a-z]:[\\/]|\\\\)/i.test(path);
   if (isLocal) {
@@ -62,13 +73,7 @@ async function loadModel(src, path, localAsset, extension) {
   if (extension === 'fbx') {
     const loader = new FBXLoader(manager);
     if (isLocal) loader.setResourcePath(marker);
-    const texturesReady = new Promise(resolve => { manager.onLoad = resolve; });
-    // Track this parse even when FileLoader reuses another card's in-flight request.
-    manager.itemStart(src);
-    const model = await loader.loadAsync(src).finally(() => manager.itemEnd(src));
-    await texturesReady;
-    repairFbxMaterials(model);
-    return model;
+    return loader.loadAsync(src);
   }
   if (extension === '3mf') return new ThreeMFLoader(manager).loadAsync(src);
   if (extension === 'usdz') return new USDLoader(manager).loadAsync(src);
@@ -78,25 +83,30 @@ async function loadModel(src, path, localAsset, extension) {
   return new Mesh(geometry, material());
 }
 
-function repairFbxMaterials(model) {
+function repairModelMaterials(model, extension) {
   const materials = new Set();
   model.traverse(child => {
     for (const material of [child.material].flat()) {
       if (material) materials.add(material);
     }
   });
+  const failedTextures = new Set();
   for (const material of materials) {
-    // A black FBX diffuse tint masks even a successfully loaded color map.
-    if (material.map && material.color?.getHex() === 0) {
-      material.color.set(material.map.image ? 0xffffff : 0xa0a0a0);
-    }
     for (const [key, value] of Object.entries(material)) {
       if (value?.isTexture && !value.image) {
         material[key] = null;
-        value.dispose();
+        failedTextures.add(value);
       }
     }
+    if (material.map?.image) {
+      // FBX exports sometimes use a black diffuse tint that hides a valid map.
+      if (extension === 'fbx' && material.color?.getHex() === 0) material.color.set(0xffffff);
+    } else if (!material.emissiveMap?.image) {
+      material.color?.set(untexturedColor);
+      material.vertexColors = false;
+    }
   }
+  for (const texture of failedTextures) texture.dispose();
 }
 
 function disposeObject(object) {
@@ -135,8 +145,8 @@ export async function mountModel(canvas, src, path, localAsset) {
   root.position.copy(center).multiplyScalar(-scale);
   root.scale.setScalar(scale);
   const scene = new Scene();
-  scene.add(root, new AmbientLight(0xe9f1d9, 2.2));
-  const light = new DirectionalLight(0xfff2e0, 3.2);
+  scene.add(root, new AmbientLight(0xffffff, 2.2));
+  const light = new DirectionalLight(0xffffff, 3.2);
   light.position.set(4, 7, 5);
   scene.add(light);
   const camera = new PerspectiveCamera(38, 1, .1, 100);
@@ -186,8 +196,8 @@ export async function mountModel(canvas, src, path, localAsset) {
   controls.addEventListener('change', schedule);
   schedule();
   return {
-    setVisible: mixer && (visible => {
-      playing = visible;
+    setPlaying: mixer && (enabled => {
+      playing = enabled;
       if (playing) schedule();
       else lastFrame = undefined;
     }),

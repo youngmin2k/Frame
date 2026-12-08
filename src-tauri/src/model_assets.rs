@@ -334,15 +334,21 @@ fn fbx_assets(path: &Path) -> Result<Vec<Resource>, String> {
     for name in names {
         // FBXLoader resolves Windows texture references by basename.
         let relative = name.rsplit('\\').next().unwrap_or_default();
-        let Some(location) = relative_resource(path, relative, false)? else {
+        let Ok(Some(location)) = relative_resource(path, relative, false) else {
             continue;
         };
         let source = if location.is_file() {
             location.clone()
         } else {
-            relative_resource(path, &name, false)?.ok_or("Missing linked FBX texture.")?
+            // FBX can still be viewed with a gray material when an optional texture is absent.
+            let Ok(Some(source)) = relative_resource(path, &name, false) else {
+                continue;
+            };
+            if !source.is_file() {
+                continue;
+            }
+            source
         };
-        require_file(&source)?;
         resources.push((source, location));
     }
     Ok(resources)

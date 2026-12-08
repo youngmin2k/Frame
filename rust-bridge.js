@@ -108,6 +108,7 @@
     openWebsite: link => request('open-website', { link }),
     reportBug: () => request('report-bug'),
     checkUpdate: token => request('check-update', { token }),
+    installedRelease: () => request('installed-release'),
     associateBoards: () => request('associate-boards'),
     installUpdate: (version, token, board) => request('install-update', { version, token, board }),
     startupBoard: () => request('startup-board'),

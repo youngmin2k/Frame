@@ -51,6 +51,8 @@ let shapePickerTarget;
 let styledShape;
 let eraseContext;
 let orbitItem;
+let hoveredModel;
+let playingModel;
 let editedVideoNote;
 let shelfOptions;
 let shelfDrag;
@@ -424,6 +426,7 @@ function setSelection(next, sectionId = null) {
     playbackChanges.add(former).add(single);
   }
   playbackChanges.forEach(syncVideoPlayback);
+  syncModelPlayback();
   renderSelectionFrame();
   refreshShelfOptions(single);
   refreshStatus();
@@ -1453,7 +1456,7 @@ const mediaObserver = new IntersectionObserver(entries => {
         item.modelMounted = true;
         mountModelCard(item);
       }
-      item.setModelVisible?.(visible && !document.hidden);
+      syncModelPlayback();
       continue;
     }
     item.videoVisible = visible;
@@ -1582,14 +1585,17 @@ function syncNativeVideoSource(item, visible) {
 
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) parkedVideoPlayers.forEach((_, item) => closeVideoPlayer(item));
-  for (const item of items) {
-    item.setModelVisible?.(item.modelVisible && !document.hidden);
-    syncVideoPlayback(item);
-  }
+  syncModelPlayback();
+  items.forEach(syncVideoPlayback);
 });
 
 function removeReference(item) {
-  if (orbitItem === item) setModelOrbit(null);
+  if (item.type === 'model') {
+    item.modelVisible = false;
+    if (hoveredModel === item) hoveredModel = null;
+    if (orbitItem === item) setModelOrbit(null);
+    else syncModelPlayback();
+  }
   if (isVideo(item) || item.type === 'model' || item.type === 'website') mediaObserver.unobserve(item.node);
   if (item.type === 'website') websiteCards.remove(item);
   item.disposeMedia?.();
@@ -1764,6 +1770,15 @@ function addItem(data, position, id = ++nextID) {
     if (websiteCards.mount(item)) mediaObserver.observe(node);
   } else if (item.type === 'model') {
     media.className = 'model-canvas';
+    node.addEventListener('pointerenter', () => {
+      hoveredModel = item;
+      syncModelPlayback();
+    });
+    node.addEventListener('pointerleave', () => {
+      if (hoveredModel !== item) return;
+      hoveredModel = null;
+      syncModelPlayback();
+    });
     mediaObserver.observe(node);
   } else if (usesVideoCanvas(item)) {
     media.className = 'web-video-canvas';
@@ -2061,8 +2076,8 @@ function mountModelCard(item) {
     .then(model => {
       if (!model || !item.node.isConnected) { model?.dispose(); return; }
       item.disposeMedia = model.dispose;
-      item.setModelVisible = model.setVisible;
-      if (model.setVisible) model.setVisible(item.modelVisible && !document.hidden);
+      item.setModelPlaying = model.setPlaying;
+      if (model.setPlaying) syncModelPlayback();
       else mediaObserver.unobserve(item.node);
       item.setOrbit = enabled => {
         model.setOrbit(enabled);
@@ -2097,11 +2112,22 @@ function mountModelCard(item) {
     });
 }
 
+function syncModelPlayback() {
+  const single = selected.size === 1 ? selected.values().next().value : null;
+  const next = document.hidden ? null : [orbitItem, hoveredModel, single]
+    .find(item => item?.setModelPlaying && item.modelVisible && !item.node.hidden && item.node.isConnected);
+  if (playingModel === next) return;
+  playingModel?.setModelPlaying(false);
+  playingModel = next;
+  playingModel?.setModelPlaying(true);
+}
+
 function setModelOrbit(item) {
   if (orbitItem === item) return;
   orbitItem?.setOrbit(false);
   orbitItem = item;
   orbitItem?.setOrbit(true);
+  syncModelPlayback();
 }
 
 function sceneSnapshot() {
@@ -3683,6 +3709,7 @@ const updateToken = element('updates-token');
 const updatesAction = element('updates-action');
 const githubReleases = 'https://github.com/youngmin2k/Frame/releases';
 let offeredUpdate;
+let installedRelease;
 let updateCheck = 0;
 let installingUpdate = false;
 
@@ -3692,9 +3719,33 @@ async function openUpdates() {
   await checkForUpdates();
 }
 
+function showUpdateNotes(release) {
+  const section = element('updates-notes');
+  const notes = (release?.notes || []).map(note => {
+    const item = document.createElement('li');
+    item.textContent = note;
+    return item;
+  });
+  section.hidden = !notes.length;
+  element('updates-notes-title').textContent = notes.length ? "What’s new in " + release.version : '';
+  const list = element('updates-note-list');
+  list.replaceChildren(...notes);
+  list.scrollTop = 0;
+}
+
 async function checkForUpdates() {
   const check = ++updateCheck;
   offeredUpdate = null;
+  showUpdateNotes(installedRelease);
+  if (!installedRelease && api.installedRelease) {
+    void api.installedRelease().then(release => {
+      installedRelease = release;
+      if (!updatesDialog.open || check !== updateCheck || offeredUpdate) return;
+      element('updates-version').textContent = 'Installed version ' + release.version;
+      element('updates-version').hidden = false;
+      showUpdateNotes(release);
+    }).catch(() => {});
+  }
   updatesAction.disabled = true;
   updatesAction.textContent = 'Check again';
   element('updates-progress').hidden = false;
@@ -3707,6 +3758,7 @@ async function checkForUpdates() {
     element('updates-auth').hidden = result.status !== 'sign-in';
     offeredUpdate = result.update;
     if (offeredUpdate) {
+      showUpdateNotes(offeredUpdate);
       element('updates-status').textContent = 'Frame ' + offeredUpdate.version + ' is available · ' + fileSize(offeredUpdate.bytes);
       updatesAction.textContent = 'Update and restart';
     } else if (result.status === 'sign-in') {
@@ -3724,7 +3776,11 @@ async function checkForUpdates() {
   }
 }
 
-element('updates-releases').addEventListener('click', () => api.openWebsite(githubReleases).catch(error => toast(String(error))));
+element('updates-releases').addEventListener('click', () => {
+  const version = offeredUpdate?.version;
+  const page = version ? githubReleases + '/tag/v' + encodeURIComponent(version) : githubReleases;
+  api.openWebsite(page).catch(error => toast(String(error)));
+});
 updatesDialog.addEventListener('cancel', event => { if (installingUpdate) event.preventDefault(); });
 updatesDialog.addEventListener('close', () => { updateCheck++; updateToken.value = ''; });
 element('updates-form').addEventListener('submit', async event => {

@@ -470,6 +470,16 @@ dialog input { width: 100%; }
 #replace-video-options input { width: var(--ui-space-4); height: var(--ui-space-4); margin: 0; accent-color: var(--ui-primary); }
 #updates-dialog { width: min(28rem, calc(100vw - var(--ui-space-6))); }
 #updates-releases { margin-inline-end: auto; }
+#updates-notes {
+  display: grid; gap: var(--ui-space-2); padding: var(--ui-pad-sm);
+  border-radius: var(--ui-radius-sm); background: var(--ui-surface-2);
+}
+#updates-notes-title { margin: 0; font-size: var(--ui-text-sm); font-weight: var(--ui-weight-heading); }
+#updates-note-list {
+  display: grid; gap: var(--ui-space-1); overflow: auto; max-block-size: min(11rem, 29dvh);
+  margin: 0; padding-inline-start: var(--ui-space-5); padding-inline-end: var(--ui-space-1);
+  font-size: var(--ui-text-sm); color: var(--ui-fg-muted); overflow-wrap: anywhere;
+}
 #shape-style { width: min(24rem, calc(100vw - var(--ui-space-6))); }
 #shape-style .shape-style-row, #shape-style .shape-style-row > label:not(.tool-color) { display: flex; align-items: center; gap: var(--ui-space-2); }
 #shape-style .shape-style-row { justify-content: space-between; }

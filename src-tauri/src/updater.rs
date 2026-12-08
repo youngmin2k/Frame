@@ -36,6 +36,7 @@ struct Release {
     tag_name: String,
     draft: bool,
     prerelease: bool,
+    body: Option<String>,
     assets: Vec<Asset>,
 }
 
@@ -45,6 +46,8 @@ struct Asset {
     name: String,
     size: u64,
     digest: Option<String>,
+    #[serde(skip)]
+    notes: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -52,6 +55,8 @@ struct PublicManifest {
     version: String,
     bytes: u64,
     sha256: String,
+    #[serde(default)]
+    notes: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -298,6 +303,7 @@ fn manifest_candidate(manifest: PublicManifest) -> Option<(Version, Asset)> {
         name: format!("{WINDOWS_ASSET}{version}.zip"),
         size: manifest.bytes,
         digest: Some(format!("sha256:{}", manifest.sha256)),
+        notes: clean_notes(manifest.notes.iter().map(String::as_str)),
     };
     valid_asset(&asset).then_some((version, asset))
 }
@@ -306,7 +312,27 @@ fn valid_asset(asset: &Asset) -> bool {
     asset.size > 0 && asset.size <= MAX_DOWNLOAD && valid_digest(asset).is_some()
 }
 
-fn choose_update<'a>(releases: &'a [Release], current: &Version) -> Option<(Version, &'a Asset)> {
+fn clean_notes<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<String> {
+    lines
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .take(10)
+        .map(|line| line.chars().take(300).collect())
+        .collect()
+}
+
+pub fn installed_release() -> Value {
+    let changelog: Value =
+        serde_json::from_str(include_str!("../../changelog.json")).unwrap_or_default();
+    let notes = changelog[CURRENT]
+        .as_array()
+        .map_or_else(Vec::new, |items| {
+            clean_notes(items.iter().filter_map(Value::as_str))
+        });
+    json!({"version": CURRENT, "notes": notes})
+}
+
+fn choose_update(releases: &[Release], current: &Version) -> Option<(Version, Asset)> {
     releases
         .iter()
         .filter_map(|release| {
@@ -322,9 +348,24 @@ fn choose_update<'a>(releases: &'a [Release], current: &Version) -> Option<(Vers
                 .assets
                 .iter()
                 .find(|asset| asset.id.is_some() && asset.name == expected && valid_asset(asset))?;
-            Some((version, asset))
+            Some((version, asset, release))
         })
-        .max_by(|(a, _), (b, _)| a.cmp(b))
+        .max_by(|(a, _, _), (b, _, _)| a.cmp(b))
+        .map(|(version, asset, release)| {
+            let mut asset = asset.clone();
+            asset.notes = clean_notes(
+                release
+                    .body
+                    .as_deref()
+                    .unwrap_or_default()
+                    .lines()
+                    .filter_map(|line| {
+                        let line = line.trim();
+                        line.strip_prefix("- ").or_else(|| line.strip_prefix("* "))
+                    }),
+            );
+            (version, asset)
+        })
 }
 
 fn valid_digest(asset: &Asset) -> Option<&str> {
@@ -347,13 +388,13 @@ async fn update_candidate(
         }
     }
     let (source, list) = releases(token).await?;
-    Ok(choose_update(&list, &current).map(|(version, asset)| (source, version, asset.clone())))
+    Ok(choose_update(&list, &current).map(|(version, asset)| (source, version, asset)))
 }
 
 pub async fn check(token: &str) -> Result<Value, String> {
     let update = match update_candidate(token).await {
         Ok(value) => value
-            .map(|(_, version, asset)| json!({"version":version.to_string(),"bytes":asset.size})),
+            .map(|(_, version, asset)| json!({"version":version.to_string(),"bytes":asset.size,"notes":asset.notes})),
         Err(UpdateError::SignIn) => return Ok(json!({"current": CURRENT, "status": "sign-in"})),
         Err(error) => return Err(error.message()),
     };
@@ -743,11 +784,13 @@ mod tests {
             tag_name: format!("v{version}"),
             draft: false,
             prerelease: false,
+            body: None,
             assets: vec![Asset {
                 id: Some(123),
                 name: format!("{WINDOWS_ASSET}{version}.zip"),
                 size: 48,
                 digest,
+                notes: Vec::new(),
             }],
         }
     }
@@ -806,6 +849,7 @@ mod tests {
             name: "test.zip".into(),
             size,
             digest: Some(format!("sha256:{digest}")),
+            notes: Vec::new(),
         };
         assert!(
             verify_and_extract(corrupted, &asset, directory.path())
@@ -838,6 +882,7 @@ mod tests {
             version: version.into(),
             bytes,
             sha256: sha256.into(),
+            notes: Vec::new(),
         };
         let hash = "a".repeat(64);
         let (version, asset) = manifest_candidate(make("2.9.4", 4096, &hash)).unwrap();
@@ -850,6 +895,31 @@ mod tests {
         assert!(manifest_candidate(make("2.9.4", 0, &hash)).is_none());
         assert!(manifest_candidate(make("2.9.4", MAX_DOWNLOAD + 1, &hash)).is_none());
         assert!(manifest_candidate(make("2.9.4", 4096, &"z".repeat(64))).is_none());
+    }
+
+    #[test]
+    fn reads_release_notes_and_accepts_older_update_manifests() {
+        let old = json!({"version":"2.9.14","bytes":4096,"sha256":"a".repeat(64)});
+        let old_manifest: PublicManifest = serde_json::from_value(old.clone()).unwrap();
+        assert!(manifest_candidate(old_manifest).unwrap().1.notes.is_empty());
+        let mut new = old;
+        new["notes"] = json!(["", "  First change  ", "Second change"]);
+        let new_manifest: PublicManifest = serde_json::from_value(new).unwrap();
+        assert_eq!(
+            manifest_candidate(new_manifest).unwrap().1.notes,
+            ["First change", "Second change"]
+        );
+        let mut private = release("2.9.15", Some(format!("sha256:{}", "b".repeat(64))));
+        private.body = Some("## Changes\n\n- An update note\n".into());
+        assert_eq!(
+            choose_update(&[private], &Version::parse("2.9.14").unwrap())
+                .unwrap()
+                .1
+                .notes,
+            ["An update note"]
+        );
+        assert_eq!(installed_release()["version"], CURRENT);
+        assert!(!installed_release()["notes"].as_array().unwrap().is_empty());
     }
 
     #[test]
