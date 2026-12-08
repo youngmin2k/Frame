@@ -400,6 +400,11 @@ function start() {
         command('Add link…', 'link'),
         command('Replace with link…', 'replace-link', { visible: options.replace === true }),
         command('Open original in browser', 'open-original', { visible: options.openOriginal === true }),
+        { label: 'Edit image', visible: options.image === true, submenu: [
+          command('Crop…', 'image-crop'), command('Rotate right', 'image-rotate'),
+          command('Flip horizontally', 'image-flip-x'), command('Flip vertically', 'image-flip-y'),
+          command('Reset image edits', 'image-reset', { visible: options.imageEdited === true }),
+        ] },
         command('Arrange…', 'arrange-selection', { visible: options.canArrange === true }),
         command('Edit tags…', 'tag-selection', { visible: options.selected === true }),
         command(options.unlockSelection ? 'Unlock position' : 'Lock position', 'lock-selection', { visible: options.canLock === true }),

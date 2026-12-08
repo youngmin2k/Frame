@@ -137,6 +137,10 @@ async function drawSelection(selection, options, captureVideo, cancelled) {
         continue;
       }
       try {
+        if (item.type === 'image') {
+          drawImageView(context, source, item.imageView, width, height);
+          continue;
+        }
         if (item.type === 'model' || item.type === 'website') {
           context.fillStyle = item.type === 'website' ? getComputedStyle(item.websitePreview).backgroundColor : style.backgroundColor;
           context.fillRect(0, 0, width, height);

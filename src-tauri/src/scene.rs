@@ -23,6 +23,29 @@ pub(crate) fn offline_preview(value: &Value) -> Option<&str> {
         .then_some(url)
 }
 
+fn image_view(value: &Value) -> Option<Value> {
+    value.as_object()?;
+    let crop = &value["crop"];
+    let crop = match (
+        crop["x"].as_f64(), crop["y"].as_f64(), crop["w"].as_f64(), crop["h"].as_f64(),
+    ) {
+        (Some(x), Some(y), Some(w), Some(h))
+            if (0.0..1.0).contains(&x) && (0.0..1.0).contains(&y) && w > 0.0 && h > 0.0 &&
+               x + w <= 1.000001 && y + h <= 1.000001 =>
+        {
+            json!({"x": x, "y": y, "w": w.min(1.0 - x), "h": h.min(1.0 - y)})
+        }
+        _ => json!({"x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0}),
+    };
+    Some(json!({
+        "crop": crop,
+        "rotation": value["rotation"].as_f64().unwrap_or_default().rem_euclid(360.0),
+        "flipX": value["flipX"].as_bool() == Some(true),
+        "flipY": value["flipY"].as_bool() == Some(true),
+        "stretch": value["stretch"].as_f64().unwrap_or(1.0).clamp(0.01, 100.0),
+    }))
+}
+
 pub fn board_organization(data: &Value, key: &str) -> Vec<Value> {
     let Some(entries) = data[key].as_array() else {
         return Vec::new();
@@ -371,7 +394,8 @@ pub fn items(
     }
     Ok(entries
         .iter()
-        .filter_map(|entry| {
+        .enumerate()
+        .filter_map(|(index, entry)| {
             let kind = entry.get("type").and_then(Value::as_str);
             let provider = entry["path"].as_str().and_then(|path| {
                 crate::pinterest::saved_pin(entry, path)
@@ -403,6 +427,7 @@ pub fn items(
                 }
                 drawing
             };
+            result["sourceIndex"] = json!(index);
             if kind == Some("website") && !has_provider {
                 if let Some(name) = entry["name"].as_str().filter(|name| !name.is_empty()) {
                     result["name"] = json!(name.chars().take(200).collect::<String>());
@@ -460,6 +485,9 @@ pub fn items(
                 }
             }
             if result["type"] == "image" {
+                if let Some(view) = image_view(&entry["imageView"]) {
+                    result["imageView"] = view;
+                }
                 let colors: Vec<_> = entry["palette"]
                     .as_array()
                     .into_iter()

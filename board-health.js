@@ -1,9 +1,11 @@
 'use strict';
 
-function createBoardHealth(dialog, { inspect, getPath, snapshot, formatSize }) {
+function createBoardHealth(dialog, { inspect, getPath, snapshot, formatSize, goTo, relink }) {
   const status = dialog.querySelector('#health-status');
   const report = dialog.querySelector('#health-report');
+  const repair = dialog.querySelector('#health-relink');
   let request = 0;
+  let missing = [];
 
   function fillList(name, entries, format) {
     const section = report.querySelector('[data-health="' + name + '"]');
@@ -12,35 +14,63 @@ function createBoardHealth(dialog, { inspect, getPath, snapshot, formatSize }) {
     const list = section.querySelector('ul');
     list.replaceChildren(...entries.map(entry => {
       const row = document.createElement('li');
-      row.textContent = format(entry);
+      if (name === 'missing') {
+        const description = document.createElement('span');
+        description.textContent = format(entry);
+        const show = document.createElement('button');
+        show.type = 'button';
+        show.className = 'ui-btn ui-btn--sm ui-btn--ghost';
+        show.textContent = 'Go to card';
+        show.addEventListener('click', () => goTo(entry.path));
+        row.append(description, show);
+      } else row.textContent = format(entry);
       return row;
     }));
     section.hidden = !entries.length;
   }
 
-  return {
-    async open() {
-      const id = ++request;
-      status.textContent = 'Checking references…';
-      report.hidden = true;
-      dialog.showModal();
-      try {
-        const data = await inspect(getPath(), snapshot());
-        if (!dialog.open || id !== request) return;
-        report.querySelector('#health-estimate').textContent = formatSize(data.estimatedBytes);
-        report.querySelector('#health-saved-size').textContent = data.archiveBytes == null ? '—' : formatSize(data.archiveBytes);
-        fillList('local', data.local, entry => entry.path + ' · ' + formatSize(entry.bytes));
-        fillList('online', data.online, value => value);
-        fillList('offline', data.offline || [], entry => entry.path + ' · ' + formatSize(entry.bytes));
-        fillList('missing', data.missing, entry => entry.path + ' · ' + entry.reason);
-        report.querySelector('[data-health="missing"]').open = Boolean(data.missing.length);
-        report.hidden = false;
-        status.textContent = '';
-      } catch (error) {
-        if (dialog.open && id === request) status.textContent = String(error.message || error);
-      }
-    },
-  };
+  async function open(message = '') {
+    const id = ++request;
+    status.textContent = 'Checking references…';
+    report.hidden = true;
+    if (!dialog.open) dialog.showModal();
+    try {
+      const data = await inspect(getPath(), snapshot());
+      if (!dialog.open || id !== request) return;
+      report.querySelector('#health-estimate').textContent = formatSize(data.estimatedBytes);
+      report.querySelector('#health-saved-size').textContent = data.archiveBytes == null ? '—' : formatSize(data.archiveBytes);
+      fillList('local', data.local, entry => entry.path + ' · ' + formatSize(entry.bytes));
+      fillList('online', data.online, value => value);
+      fillList('offline', data.offline || [], entry => entry.path + ' · ' + formatSize(entry.bytes));
+      fillList('missing', data.missing, entry => entry.path + ' · ' + entry.reason);
+      missing = data.missing.map(entry => entry.path);
+      repair.hidden = !relink || !missing.length;
+      report.querySelector('[data-health="missing"]').open = Boolean(data.missing.length);
+      report.hidden = false;
+      status.textContent = message;
+    } catch (error) {
+      if (dialog.open && id === request) status.textContent = String(error.message || error);
+    }
+  }
+
+  repair.addEventListener('click', async () => {
+    if (!relink || repair.disabled) return;
+    const id = request;
+    repair.disabled = true;
+    status.textContent = 'Finding matching files…';
+    try {
+      const message = await relink(missing);
+      if (id !== request || !dialog.open) return;
+      if (message) await open(message);
+      else status.textContent = '';
+    } catch (error) {
+      if (id === request && dialog.open) status.textContent = String(error.message || error);
+    } finally {
+      repair.disabled = false;
+    }
+  });
+
+  return { open };
 }
 
 function createBoardRecovery(dialog, { api, getRevision, isDirty, snapshot, title, finishRestore, onError }) {

@@ -93,6 +93,9 @@ const websiteCards = createWebsiteCards({ api, setIcon, isPinterestLink, isXPost
 const boardSearch = createBoardSearch(searchDialog, { getItems: () => items, getSections: () => organization.getData().sections,
   getSource: originalReferenceLink, formatTime: timeLabel, onJump: jumpToSearchResult, setIcon,
   recognizeText: api.recognizeCardText, loadPinterestImage: api.pinterestSearchImage });
+const libraryDialog = element('board-library');
+const boardLibrary = createLibraryDialog(libraryDialog, { api, setIcon, goTo: goToLibraryReference,
+  add: addLibraryReference, notify: toast });
 const organizer = element('organizer');
 const organization = createBoardOrganization({
   panel: organizer, layer: element('section-layer'), exitButton: element('exit-isolation'),
@@ -103,6 +106,7 @@ const motionReview = createMotionReview(element('motion-review'), timeLabel);
 const healthDialog = element('board-health');
 const boardHealth = createBoardHealth(healthDialog, {
   inspect: api.inspectBoard, getPath: () => boardPath, snapshot: sceneSnapshot, formatSize: fileSize,
+  goTo: focusMissingReference, relink: api.relinkBoard && relinkMissingReferences,
 });
 const boardRecovery = createBoardRecovery(element('recovery-dialog'), {
   api, getRevision: () => revision, isDirty: () => revision !== savedRevision,
@@ -117,6 +121,24 @@ const selectionExporter = createFrameSelectionExporter(element('selection-export
   encodeCanvas,
   save: (blob, format) => api.exportImage(blob, imageFilename(boardName.textContent, ' - selection', format)),
   notify: toast,
+});
+const openImageCrop = createImageCrop(element('image-crop'), (item, crop) => updateImageView(item, { ...item.imageView, crop }));
+const dragOriginal = element('drag-original');
+dragOriginal.addEventListener('pointerdown', event => {
+  const paths = selectedOriginalPaths();
+  if (event.button !== 0 || !paths.length) return;
+  const { pointerId, clientX, clientY } = event;
+  const listeners = new AbortController();
+  const options = { signal: listeners.signal };
+  dragOriginal.setPointerCapture(pointerId);
+  dragOriginal.addEventListener('lostpointercapture', () => listeners.abort(), options);
+  dragOriginal.addEventListener('pointermove', move => {
+    if (move.pointerId !== pointerId || !(move.buttons & 1) ||
+      Math.hypot(move.clientX - clientX, move.clientY - clientY) < 5) return;
+    listeners.abort();
+    dragOriginal.releasePointerCapture(pointerId);
+    api.dragOriginalFiles(paths).catch(error => toast(String(error.message || error)));
+  }, options);
 });
 refreshShortcutHints();
 
@@ -190,6 +212,11 @@ function refreshStatus() {
   paletteButton.title = paletteButton.dataset.tip = paletteLabel;
   paletteButton.setAttribute('aria-label', paletteLabel);
   element('compress-video').hidden = !canCompress(single);
+  element('crop-image').hidden = single?.type !== 'image';
+  dragOriginal.hidden = !selectedOriginalPaths().length;
+  const copyMedia = element('copy-media-image');
+  copyMedia.hidden = !canCopyMediaImage(single);
+  copyMedia.querySelector('span').textContent = isVideo(single) ? 'Copy video frame' : 'Copy image';
   for (const id of ['export-image-png', 'export-image-jpg']) {
     element(id).hidden = !api.exportImage || single?.type !== 'image';
   }
@@ -200,6 +227,7 @@ function refreshStatus() {
   offlineButton.hidden = !canSaveOfflinePreview(single);
   offlineButton.disabled = savingOfflinePreview;
   offlineButton.querySelector('span').textContent = single?.offlinePreview ? 'Remove offline preview' : 'Save offline preview';
+  element('save-original-reference').hidden = !originalDownloadURL(single);
   const lockButton = element('lock-selection');
   lockButton.hidden = !canTogglePositionLock();
   const unlock = unlocksPosition();
@@ -1070,13 +1098,7 @@ function renderItem(item) {
   item.node.style.height = item.height + 'px';
   if (item.type === 'text') item.media.style.fontSize = noteTextSize(item) + 'px';
   if (item.labelNode) renderTextAppearance(item, item.labelNode);
-  if (item.type === 'image' && item.media.naturalHeight) {
-    const aspect = item.media.naturalWidth / item.media.naturalHeight;
-    const top = Math.max(0, (item.height - item.width / aspect) / 2);
-    const left = Math.max(0, (item.width - item.height * aspect) / 2);
-    item.media.style.clipPath = top > 0.01 || left > 0.01 ?
-      'inset(' + top + 'px ' + left + 'px round var(--reference-radius))' : '';
-  }
+  if (item.type === 'image') renderImageView(item);
   if (selected.size > 1 && selected.has(item) && !selectionFrameUpdate) {
     selectionFrameUpdate = requestAnimationFrame(() => {
       selectionFrameUpdate = 0;
@@ -1700,6 +1722,7 @@ function addItem(data, position, id = ++nextID) {
     tags: normalizeReferenceTags(data.tags).slice(0, referenceTagLimit),
     locked: data.locked === true,
     offlinePreview: validOfflinePreview(data.offlinePreview) ? data.offlinePreview : undefined,
+    imageView: data.type === 'image' ? normalizeImageView(data.imageView) : undefined,
     sectionId,
     sectionScale: sectionId && Number.isFinite(data.sectionScale) && data.sectionScale >= 0.000001 && data.sectionScale < 1 ? data.sectionScale : undefined,
     width: data.width || ({ text: 240, tiktok: 216, website: 400 }[data.type] || 320),
@@ -1736,7 +1759,12 @@ function addItem(data, position, id = ++nextID) {
   const tags = { image: 'img', video: 'video', text: 'div', drawing: 'canvas', youtube: 'iframe', audio: 'section', file: 'section', model: 'canvas', website: 'section' };
   const media = document.createElement(usesVideoCanvas(item) ? 'canvas' : tags[item.type]);
   item.media = media;
-  node.append(media);
+  if (item.type === 'image') {
+    item.imageWindow = document.createElement('div');
+    item.imageWindow.className = 'image-window';
+    item.imageWindow.append(media);
+    node.append(item.imageWindow);
+  } else node.append(media);
   for (const corner of ['nw', 'ne', 'sw', 'se']) {
     const handle = document.createElement('span');
     handle.className = 'resize-handle resize-' + corner;
@@ -1842,8 +1870,10 @@ function addItem(data, position, id = ++nextID) {
       if (api.webVideoCanvas && !/^https?:/i.test(item.path)) media.crossOrigin = 'anonymous';
       if (!item.autoSize) media.loading = 'lazy';
       media.addEventListener('load', () => {
-        if (item.autoSize) initialMediaSize(item, media.naturalWidth, media.naturalHeight);
-        else renderItem(item);
+        if (item.autoSize) {
+          const { width, height } = imageViewGeometry(media.naturalWidth, media.naturalHeight, item.imageView);
+          initialMediaSize(item, width, height);
+        } else renderItem(item);
       });
       media.src = item.offlinePreview || item.src;
     } else {
@@ -1944,12 +1974,12 @@ function addItem(data, position, id = ++nextID) {
 function referenceSnapshot(item) {
   const { type, path, x, y, width, height, points, stroke, lineWidth, opacity, shape, fill, outline,
     loopPairs, activeLoopPair, loopEnabled, videoNotes, textColor, textSize, noteFill, textBold, textAlign, shapeLabel, palette, groupId, sourceUrl,
-    tags, locked, offlinePreview, sectionScale } = item;
+    tags, locked, offlinePreview, sectionScale, imageView } = item;
   const sourcedMedia = type === 'image' ? isPinterestLink(path) :
     isVideo(item) && (isPinterestLink(path) || isXPostLink(path));
   return { type, path, x, y, width, height, points, stroke, lineWidth, opacity, shape, fill, outline,
     loopPairs, activeLoopPair, loopEnabled, videoNotes, textColor, textSize, noteFill, textBold, textAlign, shapeLabel, palette, groupId, sourceUrl,
-    tags: tags?.length ? tags : undefined, locked: locked === true || undefined, offlinePreview, sectionId: item.sectionId, sectionScale,
+    tags: tags?.length ? tags : undefined, locked: locked === true || undefined, offlinePreview, sectionId: item.sectionId, sectionScale, imageView,
     ...(type === 'website' && { name: item.name, thumbnail: item.thumbnail }),
     ...(sourcedMedia && { name: item.name, src: item.src, thumbnail: item.thumbnail }) };
 }
@@ -2253,6 +2283,15 @@ function loadBoard(result) {
   Object.assign(view, { x: scene.translate.translateX, y: scene.translate.translateY, scale: scene.currentScale });
   for (const item of scene.elements) addItem(item);
   renderView();
+  if (result.importedPureRef) {
+    fit(items);
+    revision = ++revisionCounter;
+    refreshDirty();
+    const skipped = scene.skipped;
+    toast('PureRef scene imported · Save it as a .frame board' +
+      (skipped ? ' · ' + skipped + ' linked or unsupported items skipped' : ''));
+    return;
+  }
   refreshDirty();
   if (scene.skipped) toast(scene.skipped + ' unsupported reference(s) could not be loaded.');
 }
@@ -2276,6 +2315,7 @@ async function recoverBoard(id) {
 
 async function save(saveAs = false) {
   const snapshotRevision = revision;
+  const savedItems = [...items];
   const message = 'Saving board…';
   toast(message, 0);
   let result;
@@ -2286,10 +2326,41 @@ async function save(saveAs = false) {
   }
   if (!result) return;
   boardPath = result;
+  savedItems.forEach((item, index) => { item.sourceIndex = index; });
   savedRevision = snapshotRevision;
   if (revision === savedRevision) boardRecovery.saved();
   refreshDirty();
   toast('Board saved');
+}
+
+function libraryBoardKey(path) {
+  return String(path || '').replace(/^\\\\\?\\/, '').replaceAll('\\', '/').toLowerCase();
+}
+
+async function goToLibraryReference(entry) {
+  if (busy) return false;
+  busy = true;
+  try {
+    await api.locateLibraryReference?.(entry);
+    if (libraryBoardKey(boardPath) !== libraryBoardKey(entry.board) && !await open(entry.board)) return false;
+    const item = items.find(item => item.sourceIndex === entry.index);
+    if (!item) throw new Error('This reference has changed. Refresh the library and try again.');
+    libraryDialog.close();
+    jumpToSearchResult({ item });
+    return true;
+  } finally { busy = false; }
+}
+
+async function addLibraryReference(entry) {
+  if (busy) return false;
+  busy = true;
+  try {
+    const item = await api.libraryReference(entry);
+    if (!item) return false;
+    addGroup([item]);
+    toast('Reference added');
+    return true;
+  } finally { busy = false; }
 }
 
 function deleteSelection() {
@@ -2909,11 +2980,13 @@ board.addEventListener('contextmenu', event => {
     x: event.clientX, y: event.clientY, selected: selected.size > 0, sectionSelected: Boolean(selectedSection),
     replace: Boolean(single),
     video: isVideo(single), snapshot: canCaptureFrame(single), note: single?.type === 'text',
-    image: single?.type === 'image', compress: canCompress(single), exportSelection: Boolean(api.exportImage && selected.size),
+    image: single?.type === 'image', imageEdited: Boolean(single?.imageView), compress: canCompress(single), exportSelection: Boolean(api.exportImage && selected.size),
+    copyImage: canCopyMediaImage(single),
     canArrange: (!selectedSection || Boolean(organization.sectionBox(selectedSection))) && [...selected].filter(item => !isPositionLocked(item)).length > 1,
     canLock: canTogglePositionLock(), unlockSelection: unlocksPosition(),
     offlineAvailable: canSaveOfflinePreview(contextReference), offlineSaved: Boolean(contextReference?.offlinePreview),
     openOriginal: Boolean(api.openWebsite && originalReferenceLink(contextReference)),
+    saveOriginal: Boolean(originalDownloadURL(contextReference)),
   });
 });
 const isVideo = item => ['video', 'youtube', 'tiktok', 'webvideo'].includes(item?.type);
@@ -2999,7 +3072,7 @@ function imageFilename(name, suffix, extension) {
   return (stem ? (reserved ? '_' : '') + stem : 'Image') + suffix + '.' + extension;
 }
 
-function encodeImage(source, width, height, format) {
+function encodeImage(source, width, height, format, imageView) {
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
@@ -3008,7 +3081,8 @@ function encodeImage(source, width, height, format) {
     context.fillStyle = '#ffffff';
     context.fillRect(0, 0, width, height);
   }
-  context.drawImage(source, 0, 0);
+  if (imageView) drawImageView(context, source, imageView, width, height);
+  else context.drawImage(source, 0, 0);
   return encodeCanvas(canvas, format);
 }
 
@@ -3085,6 +3159,38 @@ async function selectionVideoFrame(item) {
   return createImageBitmap(new Blob([bytes], { type: 'image/png' }));
 }
 
+function selectedOriginalPaths() {
+  if (!api.dragOriginalFiles || !selected.size) return [];
+  if ([...selected].some(item => !['image', 'video', 'model', 'audio', 'file'].includes(item.type) || item.node.querySelector('.error-panel'))) return [];
+  const paths = [...selected].map(item => item.path);
+  if (!paths.every(path => /^(?:[a-z]:[\\/]|\\\\)/i.test(path))) return [];
+  return [...new Set(paths)];
+}
+
+function canCopyMediaImage(item) {
+  return Boolean(api.copyImage && (item?.type === 'image' || canCaptureFrame(item)));
+}
+
+async function copyMediaImage(item) {
+  if (!canCopyMediaImage(item)) return;
+  let blob;
+  if (isVideo(item)) {
+    if (item.videoFailed) throw new Error('Load the video before copying a frame.');
+    flushVideoCardSeek(item);
+    blob = usesVideoCanvas(item) ?
+      new Blob([await api.captureVideoCanvas(item.canvasPlayerId ?? 0)], { type: 'image/png' }) :
+      (await captureNativeFrame(item)).blob;
+  } else {
+    const probe = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+    const source = await exportCardSource(item, selectionVideoFrame, probe);
+    if (!source) throw new Error('This image could not be read for copying.');
+    blob = await encodeReferenceImage(source, item.imageView, 'png');
+  }
+  if (!items.includes(item)) return;
+  await api.copyImage(blob);
+  toast(isVideo(item) ? 'Video frame copied' : 'Image copied');
+}
+
 async function captureVideoFrame(item) {
   if (!canCaptureFrame(item) || capturingFrame || item.videoFailed || busy) return;
   capturingFrame = true;
@@ -3133,7 +3239,7 @@ async function exportImage(item, format) {
     const src = new URL(item.src || item.offlinePreview, document.baseURI);
     const matching = format === 'png' ? /\.png$/i : /\.jpe?g$/i;
     let blob;
-    if (matching.test(src.pathname)) {
+    if (!item.imageView && matching.test(src.pathname)) {
       const response = await fetch(src, { signal: AbortSignal.timeout(10000) }).catch(() => null);
       if (response?.ok) {
         const original = await response.blob();
@@ -3151,14 +3257,14 @@ async function exportImage(item, format) {
       }
       try {
         await image.decode();
-        blob = await encodeImage(image, image.naturalWidth, image.naturalHeight, format);
+        blob = await encodeReferenceImage(image, item.imageView, format);
       } catch (error) {
         if (image === item.media) throw error;
         if (!item.offlinePreview || item.media.getAttribute('src') !== item.offlinePreview) {
           throw new Error('This image host restricts export. Add the original image file to export it.');
         }
         await item.media.decode();
-        blob = await encodeImage(item.media, item.media.naturalWidth, item.media.naturalHeight, format);
+        blob = await encodeReferenceImage(item.media, item.imageView, format);
       }
     }
     if (blob.size > 128 * 1024 * 1024) throw new Error('The image is too large to export.');
@@ -3167,6 +3273,47 @@ async function exportImage(item, format) {
   } finally {
     exportingImage = false;
   }
+}
+
+function encodeReferenceImage(source, imageView, format) {
+  const { width, height } = imageViewGeometry(source.naturalWidth, source.naturalHeight, imageView);
+  return encodeImage(source, Math.max(1, Math.round(width)), Math.max(1, Math.round(height)), format, imageView);
+}
+
+function updateImageView(item, next) {
+  if (!items.includes(item) || !item.media.naturalWidth) return;
+  const normalized = normalizeImageView(next);
+  if (JSON.stringify(item.imageView) === JSON.stringify(normalized)) return;
+  const before = historyState();
+  const { naturalWidth, naturalHeight } = item.media;
+  const previous = imageViewGeometry(naturalWidth, naturalHeight, item.imageView);
+  const geometry = imageViewGeometry(naturalWidth, naturalHeight, normalized);
+  const scale = Math.min(item.width / previous.width, item.height / previous.height);
+  const width = Math.max(1, geometry.width * scale);
+  const height = Math.max(1, geometry.height * scale);
+  if (!isPositionLocked(item)) {
+    item.x += (item.width - width) / 2;
+    item.y += (item.height - height) / 2;
+    item.width = width;
+    item.height = height;
+  }
+  item.imageView = normalized;
+  renderItem(item);
+  changed(before);
+}
+
+async function editImageView(item, action) {
+  if (item?.type !== 'image' || !items.includes(item)) return;
+  if (!item.media.naturalWidth) {
+    await item.media.decode().catch(() => {});
+    if (!item.media.naturalWidth || !items.includes(item)) throw new Error('The image must load before it can be edited.');
+  }
+  const current = item.imageView;
+  if (action === 'image-crop') openImageCrop(item);
+  else if (action === 'image-reset') updateImageView(item, undefined);
+  else if (action === 'image-rotate') updateImageView(item, { ...current, rotation: (current?.rotation || 0) + 90 });
+  else if (action === 'image-flip-x') updateImageView(item, { ...current, flipX: !current?.flipX });
+  else if (action === 'image-flip-y') updateImageView(item, { ...current, flipY: !current?.flipY });
 }
 
 function parseTime(input) {
@@ -4102,20 +4249,51 @@ async function compressVideo(item, profile, onProgress, signal) {
   }
 }
 
-function replaceReference(item, data, id) {
+function swapReference(item, data, id) {
   const index = items.indexOf(item);
   if (index < 0) throw new Error('The card is no longer on the canvas.');
-  const before = historyState();
   if (loopItem === item) closeLoop();
   removeReference(item);
   items.splice(index, 1);
   const replacement = addItem({ ...data, x: item.x, y: item.y, width: item.width, height: item.height,
-    sectionId: item.sectionId, groupId: item.groupId, autoSize: false, centerOnLoad: false }, undefined, id);
+    sectionId: item.sectionId, sectionScale: item.sectionScale, groupId: item.groupId, locked: item.locked,
+    sourceIndex: item.sourceIndex, autoSize: false, centerOnLoad: false }, undefined, id);
   items.pop();
   items.splice(index, 0, replacement);
-  items.forEach((entry, position) => { entry.node.style.zIndex = position; });
+  replacement.node.style.zIndex = index;
+  return replacement;
+}
+
+function replaceReference(item, data, id) {
+  const before = historyState();
+  const replacement = swapReference(item, data, id);
   setSelection([replacement]);
   changed(before);
+}
+
+function focusMissingReference(path) {
+  const item = items.find(entry => entry.path === path);
+  if (!item) return;
+  healthDialog.close();
+  jumpToSearchResult({ item });
+}
+
+async function relinkMissingReferences(paths) {
+  const candidates = items.filter(item => paths.includes(item.path));
+  const result = await api.relinkBoard(paths);
+  if (!result) return '';
+  const sources = new Map(result.matches.map(match => [match.old, match.media]));
+  const replacing = candidates.filter(item => items.includes(item) && sources.get(item.path)?.type === item.type);
+  if (replacing.length) {
+    const before = historyState();
+    const replacements = replacing.map(item => swapReference(item, { ...itemState(item), ...sources.get(item.path) }, item.id));
+    setSelection(replacements);
+    changed(before);
+  }
+  const counts = [replacing.length + (replacing.length === 1 ? ' card relinked' : ' cards relinked')];
+  if (result.ambiguous) counts.push(result.ambiguous + ' filenames matched multiple files');
+  if (result.unmatched) counts.push(result.unmatched + ' files not found');
+  return counts.join(' · ');
 }
 
 function replaceVideo(item, data) {
@@ -4666,6 +4844,11 @@ async function run(action, value) {
       case 'lock-selection': togglePositionLock(); break;
       case 'offline-reference': await toggleOfflinePreview(single); break;
       case 'context-offline-reference': await toggleOfflinePreview(contextReference); break;
+      case 'save-original-reference':
+        await saveOriginalReference(value instanceof HTMLButtonElement ? single : contextReference || single);
+        break;
+      case 'copy-media-image': await copyMediaImage(single); break;
+      case 'drag-error': toast(String(value)); break;
       case 'ungroup': ungroupSelection(); break;
       case 'layer-front': case 'layer-back':
         if (!gesture) moveSelectionLayer(action === 'layer-front');
@@ -4693,6 +4876,8 @@ async function run(action, value) {
       case 'palette': if (single?.type === 'image') await showPalette(single); break;
       case 'image-export-png': await exportImage(single, 'png'); break;
       case 'image-export-jpg': await exportImage(single, 'jpg'); break;
+      case 'image-crop': case 'image-reset': case 'image-rotate': case 'image-flip-x': case 'image-flip-y':
+        await editImageView(single, action); break;
       case 'export-selection':
         if (api.exportImage && selected.size) selectionExporter.open(items.filter(item => selected.has(item)), boundsOf(selected), view.scale);
         break;
@@ -4715,6 +4900,7 @@ async function run(action, value) {
         break;
       case 'fit': fit(); break;
       case 'find': boardSearch.open(); break;
+      case 'open-library': boardLibrary.open(); break;
       case 'motion-review': {
         const clips = items.filter(item => selected.has(item));
         if (!clips.length || clips.length > 2 || !clips.every(canReview)) {
@@ -4958,6 +5144,50 @@ function originalReferenceLink(item) {
 
 function canSaveOfflinePreview(item) {
   return Boolean(originalReferenceLink(item) && (item.type === 'image' || item.type === 'website' || isVideo(item)));
+}
+
+function originalDownloadURL(item) {
+  if (!api.importMediaStream || !['image', 'video'].includes(item?.type) || !referenceWebLink(item.path)) return null;
+  return referenceWebLink(item.src);
+}
+
+let downloadingOriginal = false;
+async function saveOriginalReference(item) {
+  const source = originalDownloadURL(item);
+  if (!source || downloadingOriginal || !items.includes(item)) return;
+  const limit = 512 * 1024 * 1024;
+  const formats = {
+    image: { png: 'png', jpeg: 'jpg', gif: 'gif', webp: 'webp', avif: 'avif', bmp: 'bmp', tiff: 'tiff', 'svg+xml': 'svg' },
+    video: { mp4: 'mp4', webm: 'webm', quicktime: 'mov', ogg: 'ogv', 'x-m4v': 'm4v' },
+  }[item.type];
+  downloadingOriginal = true;
+  const loading = 'Downloading original media…';
+  toast(loading, 0);
+  try {
+    const response = await fetch(source, { credentials: 'omit', signal: AbortSignal.timeout(120000) }).catch(() => null);
+    if (!response?.ok || !response.body) throw new Error('This source does not allow Frame to download the original file.');
+    const mime = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+    const pathname = new URL(response.url || source).pathname;
+    const extension = mime?.startsWith(item.type + '/') && formats[mime.slice(item.type.length + 1)] ||
+      ((!mime || mime === 'application/octet-stream') && /\.([a-z0-9]+)$/i.exec(pathname)?.[1].toLowerCase());
+    if (!extension || ![...Object.values(formats), ...(item.type === 'image' ? ['jpeg'] : [])].includes(extension)) {
+      await response.body.cancel();
+      throw new Error('This link did not return an original image or video file.');
+    }
+    if (Number(response.headers.get('content-length')) > limit) {
+      await response.body.cancel();
+      throw new Error('The original exceeds the 512 MB download limit.');
+    }
+    const name = imageFilename(item.name, '', extension);
+    const media = await api.importMediaStream(response.body, name, limit);
+    if (items.includes(item) && media?.type === item.type) {
+      replaceReference(item, { ...itemState(item), ...media, sourceUrl: originalReferenceLink(item), offlinePreview: undefined }, item.id);
+      toast('Original saved · Save the board to include the file');
+    }
+  } finally {
+    if (element('toast').textContent === loading) element('toast').hidden = true;
+    downloadingOriginal = false;
+  }
 }
 
 function syncOfflineVideoPoster(item) {

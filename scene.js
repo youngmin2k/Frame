@@ -98,6 +98,7 @@ function readScene(data, directory) {
     return [{
       ...media,
       ...(sourceUrl && { sourceUrl }),
+      ...(media.type === 'image' && item.imageView && { imageView: item.imageView }),
       ...(item.locked === true && { locked: true }),
       ...(offlinePreview && { offlinePreview }),
       ...(Array.isArray(item.tags) && { tags: item.tags.filter(tag => typeof tag === 'string') }),

@@ -2,12 +2,14 @@
 
 mod board_bundle;
 mod card_ocr;
+mod library;
 #[cfg(windows)]
 mod document_association;
 #[cfg(windows)]
 mod eyedropper;
 mod model_assets;
 mod pinterest;
+mod pur_import;
 mod recovery;
 mod scene;
 mod transfers;
@@ -46,6 +48,7 @@ struct Runtime {
     video_posters: Arc<video_posters::VideoPosters>,
     player_origin: String,
     profile: PathBuf,
+    library: Arc<Mutex<library::Library>>,
     package_cache: PathBuf,
     transfers: Mutex<HashMap<Uuid, transfers::Transfer>>,
     client: reqwest::Client,
@@ -184,6 +187,17 @@ fn board_items(
 }
 
 async fn open_board(app: &AppHandle, state: &Runtime, path: PathBuf) -> Result<Value, String> {
+    if scene::extension(&path.to_string_lossy()) == "pur" {
+        let cache = state.package_cache.clone();
+        let (data, directory, skipped) =
+            tauri::async_runtime::spawn_blocking(move || pur_import::import(&path, &cache))
+                .await
+                .map_err(err)??;
+        let mut result = board_response(app, state, &data, Some(&directory), None)?;
+        result["importedPureRef"] = json!(true);
+        result["scene"]["skipped"] = json!(skipped);
+        return Ok(result);
+    }
     if !is_board(&path) {
         return Err("Choose a .frame or .purgif board.".into());
     }
@@ -510,7 +524,7 @@ fn popup(window: &WebviewWindow, state: &Runtime, value: &Value) -> Result<(), S
     let options = &value["options"];
     let mut menu = MenuBuilder::new(window);
     if input(value, "kind") == "board" {
-        menu = menu.text("new", "New board").text("open", "Open board…");
+        menu = menu.text("new", "New board").text("open", "Open board…").text("open-library", "Library…");
         let recent = state.recent.lock().map_err(err)?;
         if !recent.is_empty() {
             let mut submenu = SubmenuBuilder::new(window, "Open recent");
@@ -573,6 +587,10 @@ fn popup(window: &WebviewWindow, state: &Runtime, value: &Value) -> Result<(), S
         if options["snapshot"].as_bool() == Some(true) {
             menu = menu.text("video-snapshot", "Capture frame");
         }
+        if options["copyImage"].as_bool() == Some(true) {
+            let label = if options["image"].as_bool() == Some(true) { "Copy image" } else { "Copy video frame" };
+            menu = menu.text("copy-media-image", label);
+        }
         if options["compress"].as_bool() == Some(true) {
             menu = menu.text("compress", "Compress video…");
         }
@@ -593,7 +611,19 @@ fn popup(window: &WebviewWindow, state: &Runtime, value: &Value) -> Result<(), S
             let label = if options["offlineSaved"].as_bool() == Some(true) { "Remove offline preview" } else { "Save offline preview" };
             menu = menu.text("context-offline-reference", label);
         }
+        if options["saveOriginal"].as_bool() == Some(true) {
+            menu = menu.text("save-original-reference", "Save original in board");
+        }
         if options["image"].as_bool() == Some(true) {
+            let mut edit = SubmenuBuilder::new(window, "Edit image")
+                .text("image-crop", "Crop…")
+                .text("image-rotate", "Rotate right")
+                .text("image-flip-x", "Flip horizontally")
+                .text("image-flip-y", "Flip vertically");
+            if options["imageEdited"].as_bool() == Some(true) {
+                edit = edit.separator().text("image-reset", "Reset image edits");
+            }
+            menu = menu.item(&edit.build().map_err(err)?);
             menu = menu.text("palette", "Extract color palette…").item(
                 &SubmenuBuilder::new(window, "Export image")
                     .text("image-export-png", "PNG…")
@@ -809,7 +839,8 @@ async fn frame_request(
         "select-board" => match AsyncFileDialog::new()
             .set_parent(&window)
             .set_title("Open board")
-            .add_filter("Frame and AnimRef boards", &["frame", "purgif"])
+            .add_filter("Reference boards", &["frame", "purgif", "pur"])
+            .add_filter("Legacy PureRef scenes", &["pur"])
             .pick_file()
             .await
         {
@@ -817,6 +848,59 @@ async fn frame_request(
             None => Ok(Value::Null),
         },
         "open-board" => open_board(app, state, PathBuf::from(input(&payload, "path"))).await,
+        "library-folder" => {
+            let Some(folder) = AsyncFileDialog::new().set_parent(&window).set_title("Choose a Frame library folder").pick_folder().await else {
+                return Ok(Value::Null);
+            };
+            let folder = folder.path().to_path_buf();
+            let library = state.library.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let mut library = library.lock().map_err(err)?;
+                library.set_root(&folder)?;
+                Ok(json!(library.scan()?))
+            }).await.map_err(err)?
+        }
+        "library-scan" => {
+            let library = state.library.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                Ok(json!(library.lock().map_err(err)?.scan()?))
+            }).await.map_err(err)?
+        }
+        "library-thumbnail" | "library-ocr" | "library-reference" | "library-locate" => {
+            let path = PathBuf::from(input(&payload, "board"));
+            let index = payload["index"].as_u64().and_then(|value| usize::try_from(value).ok()).ok_or("Invalid reference index.")?;
+            let library = state.library.clone();
+            if action == "library-locate" {
+                tauri::async_runtime::spawn_blocking(move || {
+                    library.lock().map_err(err)?.reference(&path, index)?;
+                    Ok(Value::Null)
+                }).await.map_err(err)?
+            } else if action == "library-reference" {
+                let cache = state.package_cache.clone();
+                let (data, extracted, board) = tauri::async_runtime::spawn_blocking(move || -> Result<_, String> {
+                    let board = library.lock().map_err(err)?.reference(&path, index)?;
+                    let (data, extracted) = board_bundle::open_items(&board, &cache, Some(index))?;
+                    Ok((data, extracted, board))
+                }).await.map_err(err)??;
+                if let Some(folder) = &extracted {
+                    app.asset_protocol_scope().allow_directory(folder, true).map_err(err)?;
+                }
+                let mut items = board_items(app, state, &data, extracted.as_deref().or_else(|| board.parent()))?;
+                let mut item = items.pop().ok_or("Frame could not open this reference.")?;
+                for key in ["x", "y", "sectionId", "sectionScale", "groupId", "locked", "sourceIndex"] {
+                    if let Some(fields) = item.as_object_mut() {
+                        fields.remove(key);
+                    }
+                }
+                Ok(item)
+            } else {
+                tauri::async_runtime::spawn_blocking(move || {
+                    let mut library = library.lock().map_err(err)?;
+                    let result = if action == "library-thumbnail" { library.thumbnail(&path, index) } else { library.recognize(&path, index) };
+                    Ok(json!(result?))
+                }).await.map_err(err)?
+            }
+        }
         "save-board" => save_board(&window, state, payload).await,
         "board-health" => {
             let allowed = state.allowed.lock().map_err(err)?.clone();
@@ -831,6 +915,23 @@ async fn frame_request(
             })
             .await
             .map_err(err)?
+        }
+        "board-relink" => {
+            let Some(folder) = AsyncFileDialog::new()
+                .set_parent(&window)
+                .set_title("Find missing media in folder")
+                .pick_folder().await else {
+                return Ok(Value::Null);
+            };
+            let folder = folder.path().to_path_buf();
+            let (found, ambiguous, unmatched) = tauri::async_runtime::spawn_blocking(move || {
+                board_bundle::relink(&folder, &payload["paths"])
+            }).await.map_err(err)??;
+            let matches: Vec<_> = found.into_iter().filter_map(|(old, path)| {
+                describe(&path.to_string_lossy(), None, None)
+                    .map(|media| json!({"old": old, "media": playable(app, state, media)}))
+            }).collect();
+            Ok(json!({"matches": matches, "ambiguous": ambiguous, "unmatched": unmatched}))
         }
         "recovery-write" | "recovery-clear" | "recovery-list" | "recovery-open"
         | "recovery-discard" => {
@@ -900,7 +1001,8 @@ async fn frame_request(
         "drop-files" => {
             let paths: Vec<PathBuf> =
                 serde_json::from_value(payload["paths"].clone()).unwrap_or_default();
-            let board = paths.iter().find(|path| is_board(path) && path.is_file());
+            let board = paths.iter().find(|path| (is_board(path) ||
+                scene::extension(&path.to_string_lossy()) == "pur") && path.is_file());
             let items = media_paths(app, state, &paths);
             Ok(
                 json!({"board":board,"skipped":paths.len().saturating_sub(items.len()+usize::from(board.is_some())),"items":items}),
@@ -959,6 +1061,9 @@ async fn frame_request(
         "transfer-finish" => transfers::finish(app, state, &payload),
         "transfer-cancel" => transfers::cancel(state, &payload),
         "image-export" => transfers::export_image(&window, state, &payload).await,
+        "clipboard-image" => transfers::copy_image(state, &payload).await,
+        #[cfg(windows)]
+        "drag-original-files" => transfers::drag_files(&window, state, &payload),
         "copy" => {
             copy_refs(&payload["elements"])?;
             Ok(Value::Null)
@@ -1108,6 +1213,7 @@ fn main() {
                 previews: Mutex::new(HashMap::new()),
                 video_posters: Arc::new(video_posters::VideoPosters::new(&profile)),
                 player_origin: origin,
+                library: Arc::new(Mutex::new(library::Library::new(&profile))),
                 profile,
                 package_cache: cache_path,
                 transfers: Mutex::default(),

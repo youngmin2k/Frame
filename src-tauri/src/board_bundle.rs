@@ -3,7 +3,7 @@ use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
     fs::{self, File},
-    io::{self, BufRead, BufReader, Seek},
+    io::{self, BufRead, BufReader, Read, Seek},
     path::{Path, PathBuf},
 };
 use tempfile::{Builder, NamedTempFile};
@@ -11,6 +11,7 @@ use uuid::Uuid;
 use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
 const MANIFEST: &str = "scene.json";
+const LIBRARY_MANIFEST_LIMIT: u64 = 64 * 1024 * 1024;
 
 fn elements_mut(data: &mut Value) -> Result<&mut Vec<Value>, String> {
     data.get_mut("elements")
@@ -186,6 +187,70 @@ pub(crate) fn health(data: &Value, allowed: &HashSet<PathBuf>) -> Result<Value, 
     )
 }
 
+pub(crate) fn relink(
+    root: &Path,
+    missing: &Value,
+) -> Result<(Vec<(String, PathBuf)>, usize, usize), String> {
+    fn key(path: &Path) -> Option<String> {
+        let name = path.file_name()?.to_str()?;
+        scene::media_kind(name)?;
+        Some(name.to_lowercase())
+    }
+
+    let paths = missing
+        .as_array()
+        .ok_or("Invalid list of missing references.")?;
+    let targets: Vec<_> = paths
+        .iter()
+        .filter_map(Value::as_str)
+        .filter_map(|path| Some((path, key(Path::new(path))?)))
+        .collect();
+    let mut matches = HashMap::new();
+    for (_, name) in &targets {
+        matches.insert(name.clone(), Vec::new());
+    }
+    let mut directories = vec![root.to_path_buf()];
+    let mut entries = 0;
+    while let Some(directory) = directories.pop() {
+        for entry in fs::read_dir(directory).map_err(err)? {
+            let entry = entry.map_err(err)?;
+            entries += 1;
+            if entries > 100_000 {
+                return Err("Choose a smaller folder to relink the missing references.".into());
+            }
+            let kind = entry.file_type().map_err(err)?;
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt;
+                if entry.metadata().map_err(err)?.file_attributes() & 0x400 != 0 {
+                    continue;
+                }
+            }
+            let path = entry.path();
+            if kind.is_dir() {
+                directories.push(path);
+            } else if kind.is_file() {
+                if let Some(candidates) = key(&path).and_then(|name| matches.get_mut(&name)) {
+                    if candidates.len() < 2 {
+                        candidates.push(path);
+                    }
+                }
+            }
+        }
+    }
+    let mut found = Vec::new();
+    let mut ambiguous = 0;
+    let mut unmatched = paths.len() - targets.len();
+    for (original, name) in targets {
+        match matches[&name].as_slice() {
+            [path] => found.push((original.to_owned(), path.clone())),
+            [] => unmatched += 1,
+            _ => ambiguous += 1,
+        }
+    }
+    Ok((found, ambiguous, unmatched))
+}
+
 pub fn save(path: &Path, mut data: Value, allowed: &HashSet<PathBuf>) -> Result<(), String> {
     let parent = path
         .parent()
@@ -240,9 +305,67 @@ pub fn save(path: &Path, mut data: Value, allowed: &HashSet<PathBuf>) -> Result<
 }
 
 pub fn open(path: &Path, cache: &Path) -> Result<(Value, Option<PathBuf>), String> {
+    open_items(path, cache, None)
+}
+
+pub(crate) fn manifest(path: &Path) -> Result<(Value, bool), String> {
     let mut input = BufReader::new(File::open(path).map_err(err)?);
     if !input.fill_buf().map_err(err)?.starts_with(b"PK\x03\x04") {
-        return Ok((serde_json::from_reader(input).map_err(err)?, None));
+        if input.get_ref().metadata().map_err(err)?.len() > LIBRARY_MANIFEST_LIMIT {
+            return Err("The board manifest is too large to index.".into());
+        }
+        return Ok((serde_json::from_reader(input).map_err(err)?, false));
+    }
+    let mut zip = ZipArchive::new(input).map_err(err)?;
+    let scene = zip.by_name(MANIFEST).map_err(err)?;
+    if scene.size() > LIBRARY_MANIFEST_LIMIT {
+        return Err("The board manifest is too large to index.".into());
+    }
+    let data: Value = serde_json::from_reader(scene).map_err(err)?;
+    if data["packageVersion"].as_u64() != Some(1) {
+        return Err("This packaged board requires a compatible version of Frame.".into());
+    }
+    Ok((data, true))
+}
+
+pub(crate) fn read_asset(path: &Path, name: &str, limit: u64) -> Result<Vec<u8>, String> {
+    asset_name(name)?;
+    let mut zip = ZipArchive::new(File::open(path).map_err(err)?).map_err(err)?;
+    let mut entry = zip.by_name(name).map_err(err)?;
+    if !entry.is_file()
+        || entry.is_symlink()
+        || entry.size() > limit
+        || entry.compression() != CompressionMethod::Stored
+    {
+        return Err("This packaged asset cannot be read for preview.".into());
+    }
+    let mut data = Vec::with_capacity(entry.size() as usize);
+    entry.read_to_end(&mut data).map_err(err)?;
+    Ok(data)
+}
+
+fn retain_item(data: &mut Value, index: Option<usize>) -> Result<(), String> {
+    if let Some(index) = index {
+        let items = elements_mut(data)?;
+        let item = items
+            .get(index)
+            .ok_or("This reference is no longer on the board.")?
+            .clone();
+        *items = vec![item];
+    }
+    Ok(())
+}
+
+pub(crate) fn open_items(
+    path: &Path,
+    cache: &Path,
+    index: Option<usize>,
+) -> Result<(Value, Option<PathBuf>), String> {
+    let mut input = BufReader::new(File::open(path).map_err(err)?);
+    if !input.fill_buf().map_err(err)?.starts_with(b"PK\x03\x04") {
+        let mut data = serde_json::from_reader(input).map_err(err)?;
+        retain_item(&mut data, index)?;
+        return Ok((data, None));
     }
     input.rewind().map_err(err)?;
     let mut zip = ZipArchive::new(input).map_err(err)?;
@@ -251,6 +374,23 @@ pub fn open(path: &Path, cache: &Path) -> Result<(Value, Option<PathBuf>), Strin
     if data["packageVersion"].as_u64() != Some(1) {
         return Err("This packaged board requires a compatible version of Frame.".into());
     }
+    retain_item(&mut data, index)?;
+    let prefix = if index.is_some() {
+        let item = &data["elements"][0];
+        if external_reference(item) {
+            return Ok((data, None));
+        }
+        let name = item["path"]
+            .as_str()
+            .ok_or("A board item is missing its packaged path.")?;
+        asset_name(name)?;
+        Some(format!(
+            "{}/",
+            name.split('/').take(2).collect::<Vec<_>>().join("/")
+        ))
+    } else {
+        None
+    };
 
     let folder = Builder::new()
         .prefix("board-")
@@ -263,6 +403,12 @@ pub fn open(path: &Path, cache: &Path) -> Result<(Value, Option<PathBuf>), Strin
             return Err(format!("Duplicate packaged path: {}", entry.name()));
         }
         if entry.name() == MANIFEST {
+            continue;
+        }
+        if prefix
+            .as_ref()
+            .is_some_and(|prefix| !entry.name().starts_with(prefix))
+        {
             continue;
         }
         if !entry.is_file()
@@ -284,7 +430,7 @@ pub fn open(path: &Path, cache: &Path) -> Result<(Value, Option<PathBuf>), Strin
             .as_str()
             .ok_or("A board item is missing its packaged path.")?;
         let asset = asset_name(name)?;
-        if !folder.path().join(asset).is_file() {
+        if index.is_some() && !folder.path().join(asset).is_file() {
             return Err(format!("The board is missing its packaged media: {name}"));
         }
     }
@@ -296,6 +442,51 @@ mod tests {
     use super::*;
     use serde_json::json;
     use std::io::Write;
+
+    #[test]
+    fn damaged_package_opens_and_reports_missing_media_for_relink() {
+        let directory = tempfile::tempdir().unwrap();
+        let board = directory.path().join("Damaged.frame");
+        let mut zip = ZipWriter::new(File::create(&board).unwrap());
+        zip.start_file(
+            MANIFEST,
+            SimpleFileOptions::default().compression_method(CompressionMethod::Stored),
+        )
+        .unwrap();
+        let path = "assets/id/Missing.png";
+        serde_json::to_writer(
+            &mut zip,
+            &json!({"packageVersion":1,"elements":[{"type":"image","path":path}]}),
+        )
+        .unwrap();
+        zip.finish().unwrap();
+        let (scene, extracted) = open(&board, directory.path()).unwrap();
+        let item = scene::items(&scene, extracted.as_deref())
+            .unwrap()
+            .remove(0)
+            .0;
+        assert_eq!(item["type"], "image");
+        let report = health(&json!({"elements":[item.clone()]}), &HashSet::new()).unwrap();
+        assert_eq!(report["missing"][0]["path"], item["path"]);
+        assert!(open_items(&board, directory.path(), Some(0)).is_err());
+    }
+
+    #[test]
+    fn relink_uses_unique_matching_names_and_reports_ambiguity() {
+        let directory = tempfile::tempdir().unwrap();
+        for folder in ["a", "b"] {
+            fs::create_dir(directory.path().join(folder)).unwrap();
+            fs::write(directory.path().join(folder).join("Duplicate.png"), b"file").unwrap();
+        }
+        fs::write(directory.path().join("Source.MP4"), b"video").unwrap();
+        let missing = json!(["old/duplicate.png", "old/source.mp4", "old/unknown.png"]);
+        let (found, ambiguous, unmatched) = relink(directory.path(), &missing).unwrap();
+        assert_eq!(
+            found,
+            vec![("old/source.mp4".into(), directory.path().join("Source.MP4"))]
+        );
+        assert_eq!((ambiguous, unmatched), (1, 1));
+    }
 
     #[test]
     fn package_reopens_without_originals_and_deduplicates_references() {

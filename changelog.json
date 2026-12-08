@@ -1,4 +1,11 @@
 {
+  "2.9.16": [
+    "Library searches your local Frame boards by title, source, tag, note text, and OCR. Preview results, open their cards, or reuse a reference in the current board.",
+    "Board Health jumps to missing media and relinks matching filenames in a chosen folder. Downloadable image and video originals can be embedded while retaining their source links.",
+    "Crop, rotate, flip, and reset images without changing the original file. Image and selection exports use the current crop.",
+    "Copy an image or video frame to the Windows clipboard. Drag original local files from the selection toolbar to Explorer or another app.",
+    "Open legacy PureRef 1.10 and 1.11 scenes to import embedded images with their layout and layer order, then save as a Frame board."
+  ],
   "2.9.15": [
     "FBX animations play on hover, when selected, or in Orbit. Frame plays one animated model at a time.",
     "Missing textures use a gray preview. Frame can save an FBX board even when optional textures are missing.",

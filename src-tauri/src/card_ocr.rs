@@ -49,7 +49,7 @@ pub async fn recognize_card_text(
 }
 
 #[cfg(windows)]
-fn recognize(image: &[u8], width: u32, height: u32) -> Result<Option<String>, String> {
+pub(crate) fn recognize(image: &[u8], width: u32, height: u32) -> Result<Option<String>, String> {
     use windows::{
         Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap},
         Media::Ocr::OcrEngine,

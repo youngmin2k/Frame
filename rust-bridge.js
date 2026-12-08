@@ -16,6 +16,7 @@
     if (Array.isArray(result)) return result.map(convert);
     if (result?.scene) result.scene.elements = result.scene.elements.map(convert);
     if (result?.items) result.items = result.items.map(convert);
+    if (result?.matches) result.matches.forEach(match => convert(match.media));
     return convert(result);
   };
   let frameCallback;
@@ -68,8 +69,15 @@
     getPlayerOrigin: () => request('origin'),
     selectBoard: () => call('select-board'),
     openBoard: path => call('open-board', { path }),
+    chooseLibraryFolder: () => request('library-folder'),
+    scanLibrary: () => request('library-scan'),
+    libraryThumbnail: ({ board, index }) => request('library-thumbnail', { board, index }),
+    libraryOcr: ({ board, index }) => request('library-ocr', { board, index }),
+    libraryReference: ({ board, index }) => call('library-reference', { board, index }),
+    locateLibraryReference: ({ board, index }) => request('library-locate', { board, index }),
     saveBoard: (path, scene, saveAs) => request('save-board', { path, scene, saveAs }),
     inspectBoard: (path, scene) => request('board-health', { path, scene }),
+    relinkBoard: paths => call('board-relink', { paths }),
     recognizeCardText: pixels => core.invoke('recognize_card_text', pixels),
     pinterestSearchImage: link => core.invoke('pinterest_search_image', { link }),
     importPinterestBoard: link => request('pinterest-board', { link }),
@@ -97,7 +105,33 @@
       return result;
     },
     importImage: (blob, name) => transferMedia(blob, name, id => call('transfer-finish', { id })),
+    importMediaStream: async (stream, name, limit) => {
+      const id = await request('transfer-begin', { name });
+      const reader = stream.getReader();
+      let position = 0;
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (position + value.byteLength > limit) throw new Error('The original exceeds the 512 MB download limit.');
+          for (let offset = 0; offset < value.byteLength; offset += 1024 * 1024) {
+            const data = value.slice(offset, offset + 1024 * 1024);
+            await writeMediaChunk(id, position, data.buffer);
+            position += data.byteLength;
+          }
+        }
+        return await call('transfer-finish', { id });
+      } catch (error) {
+        await reader.cancel().catch(() => {});
+        await request('transfer-cancel', { id }).catch(() => {});
+        throw error;
+      } finally {
+        reader.releaseLock();
+      }
+    },
     exportImage: (blob, name) => transferMedia(blob, name, id => request('image-export', { id })),
+    copyImage: blob => transferMedia(blob, 'Clipboard image.png', id => request('clipboard-image', { id })),
+    dragOriginalFiles: paths => request('drag-original-files', { paths }),
     captureVideoCanvas: id => core.invoke('capture_web_video_frame', { id }),
     captureRemoteVideoFrame: (link, time) => core.invoke('capture_remote_video_frame', { link, time }),
     resolveLink: (link, hint) => call('resolve-link', { link, hint }),

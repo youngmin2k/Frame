@@ -1,0 +1,404 @@
+//! Reader for the legacy Qt scene layout documented by FyorDev/PureRef-format.
+//! https://github.com/FyorDev/PureRef-format
+
+use serde_json::{Value, json};
+use std::{
+    collections::{HashMap, HashSet},
+    fs::File,
+    io::{self, BufReader, Read, Seek, SeekFrom},
+    path::{Path, PathBuf},
+};
+
+const HEADER: u64 = 224;
+const PNG: [u8; 8] = *b"\x89PNG\r\n\x1a\n";
+const INVALID: &str = "This PureRef scene is incomplete or uses an unsupported legacy layout.";
+const LEGACY: &str = "Export the board from PureRef using Save As → Legacy PureRef scene (.pur). Frame supports legacy 1.10 and 1.11 scenes.";
+
+type Result<T> = std::result::Result<T, String>;
+
+struct Reader {
+    file: BufReader<File>,
+    end: u64,
+}
+
+impl Reader {
+    fn position(&mut self) -> Result<u64> {
+        self.file.stream_position().map_err(crate::err)
+    }
+
+    fn seek(&mut self, position: u64) -> Result<()> {
+        if position > self.end {
+            return Err(INVALID.into());
+        }
+        self.file
+            .seek(SeekFrom::Start(position))
+            .map_err(crate::err)?;
+        Ok(())
+    }
+
+    fn skip(&mut self, size: u64) -> Result<()> {
+        let position = self.position()?;
+        self.seek(position.checked_add(size).ok_or(INVALID)?)
+    }
+
+    fn bytes<const N: usize>(&mut self) -> Result<[u8; N]> {
+        let mut bytes = [0; N];
+        self.file.read_exact(&mut bytes).map_err(|_| INVALID)?;
+        Ok(bytes)
+    }
+
+    fn u16(&mut self) -> Result<u16> {
+        Ok(u16::from_be_bytes(self.bytes()?))
+    }
+
+    fn u32(&mut self) -> Result<u32> {
+        Ok(u32::from_be_bytes(self.bytes()?))
+    }
+
+    fn u64(&mut self) -> Result<u64> {
+        Ok(u64::from_be_bytes(self.bytes()?))
+    }
+
+    fn f64(&mut self) -> Result<f64> {
+        Ok(f64::from_bits(self.u64()?))
+    }
+
+    fn string(&mut self) -> Result<String> {
+        let size = self.u32()?;
+        self.string_body(size)
+    }
+
+    fn string_body(&mut self, size: u32) -> Result<String> {
+        if size == u32::MAX {
+            return Ok(String::new());
+        }
+        if size > 256 * 1024 || size % 2 != 0 {
+            return Err(INVALID.into());
+        }
+        let mut words = Vec::with_capacity(size as usize / 2);
+        for _ in 0..size / 2 {
+            words.push(self.u16()?);
+        }
+        Ok(String::from_utf16_lossy(&words))
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Asset {
+    Png {
+        start: u64,
+        end: u64,
+        width: u32,
+        height: u32,
+    },
+    Duplicate(u32),
+    Linked,
+}
+
+fn read_asset(reader: &mut Reader) -> Result<Asset> {
+    let start = reader.position()?;
+    if reader.bytes::<8>()? != PNG {
+        reader.seek(start)?;
+        return Ok(match reader.u32()? {
+            u32::MAX => Asset::Linked,
+            target => Asset::Duplicate(target),
+        });
+    }
+    if reader.u32()? != 13 || reader.bytes::<4>()? != *b"IHDR" {
+        return Err(INVALID.into());
+    }
+    let width = reader.u32()?;
+    let height = reader.u32()?;
+    if width == 0 || height == 0 || width > 65_535 || height > 65_535 {
+        return Err(INVALID.into());
+    }
+    reader.skip(9)?;
+    loop {
+        let length = reader.u32()? as u64;
+        let kind = reader.bytes::<4>()?;
+        reader.skip(length + 4)?;
+        let end = reader.position()?;
+        if end - start > 512 * 1024 * 1024 {
+            return Err("An embedded PureRef image exceeds 512 MB.".into());
+        }
+        if kind == *b"IEND" && length == 0 {
+            return Ok(Asset::Png {
+                start,
+                end,
+                width,
+                height,
+            });
+        }
+    }
+}
+
+struct ImageItem {
+    id: u32,
+    z: f64,
+    name: String,
+    source: String,
+    matrix: [f64; 6],
+    crop: Option<[f64; 4]>,
+}
+
+fn read_image(reader: &mut Reader, end: u64) -> Result<ImageItem> {
+    let size = reader.u32()?;
+    let (source, name) = if size == 0 {
+        (reader.string()?, String::new())
+    } else {
+        (reader.string_body(size)?, reader.string()?)
+    };
+    reader.skip(8)?;
+    let a = reader.f64()?;
+    let b = reader.f64()?;
+    reader.skip(8)?;
+    let c = reader.f64()?;
+    let d = reader.f64()?;
+    reader.skip(8)?;
+    let x = reader.f64()?;
+    let y = reader.f64()?;
+    reader.skip(8)?;
+    let id = reader.u32()?;
+    let z = reader.f64()?;
+    reader.skip(72)?;
+    let points = reader.u32()?;
+    if points > 4096 || reader.position()? + u64::from(points) * 20 > end {
+        return Err(INVALID.into());
+    }
+    let mut bounds = [
+        f64::INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NEG_INFINITY,
+    ];
+    for _ in 0..points {
+        reader.skip(4)?;
+        let x = reader.f64()?;
+        let y = reader.f64()?;
+        bounds = [
+            bounds[0].min(x),
+            bounds[1].min(y),
+            bounds[2].max(x),
+            bounds[3].max(y),
+        ];
+    }
+    Ok(ImageItem {
+        id,
+        z,
+        name,
+        source,
+        matrix: [a, b, c, d, x, y],
+        crop: (points > 0).then_some(bounds),
+    })
+}
+
+fn resolve(id: u32, assets: &HashMap<u32, Asset>) -> Option<Asset> {
+    let mut next = id;
+    let mut seen = HashSet::new();
+    while seen.insert(next) {
+        match *assets.get(&next)? {
+            image @ Asset::Png { .. } => return Some(image),
+            Asset::Duplicate(id) => next = id,
+            Asset::Linked => return None,
+        }
+    }
+    None
+}
+
+fn geometry(item: &ImageItem, width: u32, height: u32) -> Option<Value> {
+    let width = f64::from(width);
+    let height = f64::from(height);
+    let [a, b, c, d, x, y] = item.matrix;
+    if ![a, b, c, d, x, y, item.z].iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    let sx = a.hypot(b);
+    let sy = c.hypot(d);
+    let stretch = sx / sy;
+    if !(0.01..=100.0).contains(&stretch) || (a * c + b * d).abs() > 0.0001 * sx * sy {
+        return None;
+    }
+    let [left, top, right, bottom] = item
+        .crop
+        .filter(|bounds| bounds.iter().all(|v| v.is_finite()))
+        .map(|[l, t, r, b]| {
+            [
+                l.max(-width / 2.0),
+                t.max(-height / 2.0),
+                r.min(width / 2.0),
+                b.min(height / 2.0),
+            ]
+        })
+        .filter(|[l, t, r, b]| r > l && b > t)
+        .unwrap_or([-width / 2.0, -height / 2.0, width / 2.0, height / 2.0]);
+    let w = right - left;
+    let h = bottom - top;
+    let displayed_w = a.abs() * w + c.abs() * h;
+    let displayed_h = b.abs() * w + d.abs() * h;
+    let center_x = (left + right) / 2.0;
+    let center_y = (top + bottom) / 2.0;
+    let left_edge = x + a * center_x + c * center_y - displayed_w / 2.0;
+    let top_edge = y + b * center_x + d * center_y - displayed_h / 2.0;
+    if ![displayed_w, displayed_h, left_edge, top_edge]
+        .iter()
+        .all(|v| v.abs() <= 1e8)
+        || displayed_w <= 0.0
+        || displayed_h <= 0.0
+    {
+        return None;
+    }
+    Some(json!({
+        "type": "image", "x": left_edge, "y": top_edge, "width": displayed_w, "height": displayed_h,
+        "imageView": {
+            "crop": {"x": left / width + 0.5, "y": top / height + 0.5, "w": w / width, "h": h / height},
+            "rotation": b.atan2(a).to_degrees(), "flipY": a * d - b * c < 0.0, "stretch": stretch,
+        }
+    }))
+}
+
+fn filename(item: &ImageItem) -> String {
+    let raw = if item.name.is_empty() {
+        &item.source
+    } else {
+        &item.name
+    };
+    let name = raw.rsplit(['/', '\\']).next().unwrap_or_default();
+    let name = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+    let safe: String = name
+        .chars()
+        .map(|ch| {
+            if ch.is_control() || "\\/:*?\"<>|".contains(ch) {
+                ' '
+            } else {
+                ch
+            }
+        })
+        .take(80)
+        .collect();
+    let safe = safe.trim_matches(['.', ' ']);
+    if safe.is_empty() {
+        "Image.png".into()
+    } else {
+        format!("{safe}.png")
+    }
+}
+
+pub fn import(path: &Path, cache: &Path) -> Result<(Value, PathBuf, usize)> {
+    let file = File::open(path).map_err(crate::err)?;
+    let end = file.metadata().map_err(crate::err)?.len();
+    let mut reader = Reader {
+        file: BufReader::new(file),
+        end,
+    };
+    let version = reader.string().map_err(|_| LEGACY)?;
+    if !["1.10", "1.11"]
+        .iter()
+        .any(|old| version == *old || version.starts_with(&format!("{old}.")))
+    {
+        return Err(LEGACY.into());
+    }
+    reader.seek(12)?;
+    let record_count = usize::from(reader.u16()?);
+    let image_count = usize::from(reader.u16()?);
+    if image_count > 8192 {
+        return Err("Import a PureRef scene with 8,192 images or fewer.".into());
+    }
+    reader.seek(HEADER)?;
+    let mut indexed = HashMap::new();
+    for _ in 0..image_count {
+        let address = reader.position()?;
+        indexed.insert(address, read_asset(&mut reader)?);
+    }
+    let mut images = Vec::new();
+    let mut skipped = 0;
+    loop {
+        let start = reader.position()?;
+        if reader.end - start < 12 {
+            break;
+        }
+        let end = reader.u64()?;
+        let size = reader.u32()?;
+        if !(size == 34 || size == 32) || end <= start + 12 + u64::from(size) || end > reader.end {
+            reader.seek(start)?;
+            break;
+        }
+        match reader.string_body(size)?.as_str() {
+            "GraphicsImageItem" => images.push(read_image(&mut reader, end)?),
+            "GraphicsTextItem" => skipped += 1,
+            _ => return Err(INVALID.into()),
+        }
+        if images.len() > image_count || skipped > record_count + 8192 || reader.position()? > end {
+            return Err(INVALID.into());
+        }
+        reader.seek(end)?;
+    }
+    if images.len() != image_count {
+        return Err(INVALID.into());
+    }
+    reader.string()?; // Source folder metadata is never followed.
+    let mut assets = HashMap::new();
+    for _ in 0..image_count {
+        let id = reader.u32()?;
+        let start = reader.u64()?;
+        reader.u64()?; // Redundant end address. PNG ranges were validated above.
+        let asset = *indexed.get(&start).ok_or(INVALID)?;
+        if assets.insert(id, asset).is_some() {
+            return Err(INVALID.into());
+        }
+    }
+    images.sort_by(|left, right| left.z.total_cmp(&right.z));
+    let directory = tempfile::Builder::new()
+        .prefix("pur-")
+        .tempdir_in(cache)
+        .map_err(crate::err)?;
+    let mut extracted = HashMap::new();
+    let mut elements = Vec::new();
+    for image in images {
+        let Some(Asset::Png {
+            start,
+            end,
+            width,
+            height,
+        }) = resolve(image.id, &assets)
+        else {
+            skipped += 1;
+            continue;
+        };
+        let Some(mut entry) = geometry(&image, width, height) else {
+            skipped += 1;
+            continue;
+        };
+        let file = if let Some(file) = extracted.get(&start) {
+            file
+        } else {
+            let folder = directory.path().join(start.to_string());
+            std::fs::create_dir(&folder).map_err(crate::err)?;
+            // Keep the original display name while avoiding reserved Windows basenames.
+            let file = folder.join(format!("Ref - {}", filename(&image)));
+            reader.seek(start)?;
+            let length = end - start;
+            let written = io::copy(
+                &mut reader.file.by_ref().take(length),
+                &mut File::create_new(&file).map_err(crate::err)?,
+            )
+            .map_err(crate::err)?;
+            if written != length {
+                return Err(INVALID.into());
+            }
+            extracted.entry(start).or_insert(file)
+        };
+        entry["path"] = json!(file);
+        if let Some(source) = crate::scene::web_url(&image.source) {
+            entry["sourceUrl"] = json!(source.as_str());
+        }
+        elements.push(entry);
+    }
+    if elements.is_empty() {
+        return Err("There are no supported embedded images in this PureRef scene.".into());
+    }
+    Ok((
+        json!({"format":"frame", "version":1, "elements":elements}),
+        directory.keep(),
+        skipped,
+    ))
+}
