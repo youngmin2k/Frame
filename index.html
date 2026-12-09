@@ -141,6 +141,11 @@
           <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" type="button" data-align="right" aria-label="Align right" title="Align right" aria-pressed="false"><i data-icon="align-right"></i></button>
         </div>
       </div>
+      <div class="selection-style-group" id="selected-note-translate" role="group" aria-label="Translate note" hidden>
+        <span class="ui-small ui-muted" id="note-translate-label">Translate to</span>
+        <select class="ui-input ui-input--sm" id="note-translate-target" aria-labelledby="note-translate-label"></select>
+        <button class="ui-btn ui-btn--sm ui-btn--ghost" id="note-translate-run" type="button" title="Translate with MyMemory (the note text is sent to a third-party service)"><i data-icon="website"></i><span id="note-translate-run-label">Translate</span></button>
+      </div>
     </div>
     <nav id="tool-shelf" class="tool-shelf" aria-label="Canvas tools" tabindex="0" aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown Home">
       <div id="shelf-tools" class="ui-tabbar ui-tabbar--floating shelf-tools" role="toolbar" aria-label="Drawing and editing tools">

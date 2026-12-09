@@ -24,6 +24,9 @@ const shelfTools = element('shelf-tools');
 const canvasToggle = element('canvas-only');
 const selectionMenu = element('selection-menu');
 const selectionStyle = element('selection-style');
+const noteTranslateTarget = element('note-translate-target');
+const noteTranslateRun = element('note-translate-run');
+const noteTranslateRunLabel = element('note-translate-run-label');
 const cornerHandles = element('shape-corner-handles');
 let cornerDrag;
 const shapePicker = element('shape-picker');
@@ -861,11 +864,13 @@ function refreshSelectionStyle() {
   if (!item) {
     selectionStyle.hidden = true;
     cornerHandles.hidden = true;
+    element('selected-note-translate').hidden = true;
     return;
   }
   const shaped = item.type === 'drawing';
   element('selected-shape-style').hidden = !shaped;
   element('selected-text-style').hidden = shaped && !(labelShape(item) && (item.shapeLabel || editingNote?.item === item));
+  element('selected-note-translate').hidden = item.type !== 'text' || selectedSections.size > 0;
   element('selected-note-fill').hidden = shaped;
   if (shaped) {
     const picker = element('selected-shape-picker');
@@ -890,6 +895,72 @@ function refreshSelectionStyle() {
   }
   positionSelectionStyle();
 }
+
+const translationLanguages = [
+  ['vi', 'Vietnamese'], ['en', 'English'], ['ja', 'Japanese'],
+  ['zh-CN', 'Chinese (Simplified)'], ['zh-TW', 'Chinese (Traditional)'], ['ko', 'Korean'],
+  ['th', 'Thai'], ['fr', 'French'], ['de', 'German'], ['es', 'Spanish'],
+  ['it', 'Italian'], ['pt', 'Portuguese'], ['ru', 'Russian'], ['id', 'Indonesian'],
+  ['ms', 'Malay'], ['hi', 'Hindi'], ['ar', 'Arabic'], ['tr', 'Turkish'],
+  ['nl', 'Dutch'], ['pl', 'Polish'], ['sv', 'Swedish'], ['uk', 'Ukrainian'],
+  ['tl', 'Filipino'], ['cs', 'Czech'], ['da', 'Danish'], ['fi', 'Finnish'],
+  ['no', 'Norwegian'], ['el', 'Greek'], ['he', 'Hebrew'], ['hu', 'Hungarian'],
+  ['ro', 'Romanian'], ['sk', 'Slovak'], ['bg', 'Bulgarian'], ['hr', 'Croatian'],
+];
+
+function fillTranslationLanguages() {
+  if (noteTranslateTarget.options.length) return;
+  for (const [code, name] of translationLanguages) {
+    const option = document.createElement('option');
+    option.value = code;
+    option.textContent = name;
+    noteTranslateTarget.append(option);
+  }
+  const stored = localStorage.getItem('frame.translate.target');
+  noteTranslateTarget.value = translationLanguages.some(([code]) => code === stored) ? stored : 'vi';
+}
+fillTranslationLanguages();
+noteTranslateTarget.addEventListener('change', () => localStorage.setItem('frame.translate.target', noteTranslateTarget.value));
+
+async function translateSelectedNote() {
+  const item = styledSelection();
+  if (item?.type !== 'text' || !api.translateText) return;
+  const text = (editingNote?.item === item ? item.media.innerText : item.path).trim();
+  if (!text) {
+    toast('There is no text to translate');
+    return;
+  }
+  if ([...text].length > 5000) {
+    toast('This note is longer than 5,000 characters');
+    return;
+  }
+  const target = noteTranslateTarget.value;
+  localStorage.setItem('frame.translate.target', target);
+  noteTranslateRun.disabled = true;
+  noteTranslateRunLabel.textContent = 'Translating…';
+  try {
+    const translated = await api.translateText(text, target);
+    if (!items.includes(item)) return;
+    if (editingNote?.item === item) {
+      editingNote.note.textContent = translated;
+      resizeNote();
+      return;
+    }
+    const before = historyState();
+    item.path = translated;
+    item.media.textContent = translated;
+    item.height = Math.max(item.height, noteHeight(item, translated));
+    renderItem(item);
+    changed(before);
+  } catch (error) {
+    toast(String(error?.message || error));
+  } finally {
+    noteTranslateRun.disabled = false;
+    noteTranslateRunLabel.textContent = 'Translate';
+  }
+}
+
+noteTranslateRun.addEventListener('click', translateSelectedNote);
 
 function setSelectionSwatch(picker, color) {
   picker.toggleAttribute('data-unset', !color);

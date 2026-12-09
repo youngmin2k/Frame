@@ -152,6 +152,8 @@ i[data-icon] { display: inline-grid; place-items: center; flex: none; pointer-ev
 .shape-corner-handle:is(:hover, :focus-visible, [data-dragging])::before { background: var(--ui-primary); }
 .shape-corner-handle[data-dragging] { cursor: grabbing; }
 #selected-text-size { width: auto; min-width: 5.25rem; }
+#selected-note-translate { gap: var(--ui-space-1); }
+#note-translate-target { width: auto; min-inline-size: 8rem; }
 @media (max-width: 680px) {
   .selection-style, .selection-style-group, .selection-align { gap: calc(var(--ui-space-1) / 2); }
   #selected-text-size { min-width: 4.5rem; padding-inline: var(--ui-space-2); }
