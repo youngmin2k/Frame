@@ -813,6 +813,14 @@ async fn frame_request(
         )
         .await
         .map(Value::String),
+        "clear-translation-packs" => {
+            let profile = state.profile.clone();
+            let removed =
+                tauri::async_runtime::spawn_blocking(move || translation::clear_cache(&profile))
+                    .await
+                    .map_err(err)??;
+            Ok(json!({ "removed": removed }))
+        }
         #[cfg(windows)]
         "install-update" => {
             if state.dirty.load(Ordering::Acquire) || state.closing.load(Ordering::Acquire) {

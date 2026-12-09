@@ -51,6 +51,30 @@ pub async fn translate(
     Ok(parts.join("\n"))
 }
 
+pub fn clear_cache(profile: &Path) -> Result<bool, String> {
+    let folder = profile.join("browser-translation");
+    let meta = match std::fs::symlink_metadata(&folder) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(_) => {
+            return Err(
+                "Could not remove downloaded language packs. Close any running translation and try again."
+                    .into(),
+            )
+        }
+    };
+    let removed = if meta.file_type().is_symlink() || !meta.is_dir() {
+        std::fs::remove_file(&folder)
+    } else {
+        std::fs::remove_dir_all(&folder)
+    };
+    removed.map_err(|_| {
+        "Could not remove downloaded language packs. Close any running translation and try again."
+            .to_string()
+    })?;
+    Ok(true)
+}
+
 fn validate_text(text: &str) -> Result<&str, String> {
     let text = text.trim();
     if text.is_empty() {
@@ -481,6 +505,27 @@ mod tests {
         assert_eq!(browser_language("zh-CN"), "zh");
         assert_eq!(browser_language("zh-TW"), "zh-Hant");
         assert_eq!(browser_language("vi"), "vi");
+    }
+
+    #[test]
+    fn clears_only_the_browser_translation_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let profile = dir.path();
+        assert!(!clear_cache(profile).unwrap());
+
+        let cache = profile.join("browser-translation");
+        std::fs::create_dir_all(cache.join("EdgeTranslateKitLanguagePack")).unwrap();
+        std::fs::write(cache.join("EdgeTranslateKitLanguagePack").join("pack.bin"), b"123").unwrap();
+        let recent = profile.join("recent.json");
+        std::fs::write(&recent, b"[]").unwrap();
+        let recovery = profile.join("recovery");
+        std::fs::create_dir_all(&recovery).unwrap();
+        std::fs::write(recovery.join("draft.json"), b"{}").unwrap();
+
+        assert!(clear_cache(profile).unwrap());
+        assert!(!cache.exists());
+        assert!(recent.is_file());
+        assert!(recovery.join("draft.json").is_file());
     }
 
 }

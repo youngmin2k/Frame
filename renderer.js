@@ -27,6 +27,9 @@ const selectionStyle = element('selection-style');
 const noteTranslateTarget = element('note-translate-target');
 const noteTranslateRun = element('note-translate-run');
 const noteTranslateRunLabel = element('note-translate-run-label');
+const noteTranslateClear = element('note-translate-clear');
+const translateClearDialog = element('translate-clear-dialog');
+const translateClearConfirm = element('translate-clear-confirm');
 const cornerHandles = element('shape-corner-handles');
 let cornerDrag;
 const shapePicker = element('shape-picker');
@@ -938,6 +941,7 @@ async function translateSelectedNote() {
   localStorage.setItem('frame.translate.target', target);
   noteTranslateRun.disabled = true;
   noteTranslateTarget.disabled = true;
+  noteTranslateClear.disabled = true;
   noteTranslateRunLabel.textContent = 'Translating…';
   try {
     const translated = await api.translateText(text, target);
@@ -963,11 +967,30 @@ async function translateSelectedNote() {
   } finally {
     noteTranslateRun.disabled = false;
     noteTranslateTarget.disabled = false;
+    noteTranslateClear.disabled = false;
     noteTranslateRunLabel.textContent = 'Translate';
   }
 }
 
 noteTranslateRun.addEventListener('click', translateSelectedNote);
+noteTranslateClear.hidden = !api.clearTranslationPacks;
+noteTranslateClear.addEventListener('click', () => {
+  if (!api.clearTranslationPacks || noteTranslateClear.disabled) return;
+  translateClearDialog.showModal();
+});
+translateClearConfirm.addEventListener('click', async () => {
+  if (!api.clearTranslationPacks || translateClearConfirm.disabled) return;
+  translateClearConfirm.disabled = true;
+  try {
+    const result = await api.clearTranslationPacks();
+    translateClearDialog.close();
+    toast(result?.removed ? 'Downloaded language packs removed' : 'No downloaded language packs to remove');
+  } catch (error) {
+    toast(String(error?.message || error));
+  } finally {
+    translateClearConfirm.disabled = false;
+  }
+});
 
 function setSelectionSwatch(picker, color) {
   picker.toggleAttribute('data-unset', !color);

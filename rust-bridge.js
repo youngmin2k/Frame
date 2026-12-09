@@ -80,6 +80,7 @@
     relinkBoard: paths => call('board-relink', { paths }),
     recognizeCardText: pixels => core.invoke('recognize_card_text', pixels),
     translateText: (text, target) => request('translate-text', { text, target }),
+    clearTranslationPacks: () => request('clear-translation-packs'),
     pinterestSearchImage: link => core.invoke('pinterest_search_image', { link }),
     importPinterestBoard: link => request('pinterest-board', { link }),
     writeRecovery: (title, scene) => request('recovery-write', { title, scene }),
