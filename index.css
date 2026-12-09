@@ -142,11 +142,11 @@ i[data-icon] { display: inline-grid; place-items: center; flex: none; pointer-ev
 .board.space #shape-corner-handles, .canvas-only #shape-corner-handles { display: none; }
 .shape-corner-handle {
   position: absolute; translate: -50% -50%; display: grid; place-items: center;
-  inline-size: 24px; block-size: 24px; padding: 0; border: 0; border-radius: 50%;
+  inline-size: 24px; block-size: 24px; padding: 0; border: 0; border-radius: var(--ui-radius-full);
   background: transparent; cursor: grab; pointer-events: auto; touch-action: none;
 }
 .shape-corner-handle::before {
-  content: ""; inline-size: 8px; block-size: 8px; border-radius: 50%; box-sizing: border-box;
+  content: ""; inline-size: 8px; block-size: 8px; border-radius: var(--ui-radius-full); box-sizing: border-box;
   border: 1.5px solid var(--ui-primary); background: var(--ui-surface);
 }
 .shape-corner-handle:is(:hover, :focus-visible, [data-dragging])::before { background: var(--ui-primary); }
