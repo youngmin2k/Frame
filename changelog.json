@@ -1,4 +1,7 @@
 {
+  "2.9.24": [
+    "The paste shortcut on the empty canvas has more padding around the key label."
+  ],
   "2.9.23": [
     "Frame uses a violet Supply UI theme for the canvas, controls and default drawing colors.",
     "The app icon and the .frame file icon match the violet theme. The empty canvas shows the new pattern artwork."

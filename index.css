@@ -206,6 +206,12 @@ i[data-icon] { display: inline-grid; place-items: center; flex: none; pointer-ev
 .center-print { inset-inline-start: 29%; inset-block-start: 0; width: 42%; background-position: center; transform: rotate(-2deg); }
 #empty h1 { font-size: var(--ui-text-2xl); letter-spacing: -.025em; font-weight: var(--ui-weight-heading); line-height: var(--ui-leading-tight); --ui-icon-weight: var(--ui-icon-medium); }
 .empty-hint { display: flex; align-items: center; gap: var(--ui-space-2); color: var(--ui-fg-muted); font-size: var(--ui-text-xs); }
+#paste-key {
+  block-size: auto;
+  min-block-size: var(--ui-space-5);
+  padding: calc(var(--ui-space-1) / 2) var(--ui-space-2);
+  white-space: nowrap;
+}
 .empty-actions { display: flex; gap: var(--ui-space-2); }
 .empty-actions button { pointer-events: auto; }
 .statusbar {
