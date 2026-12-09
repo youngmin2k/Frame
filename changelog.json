@@ -1,4 +1,8 @@
 {
+  "2.9.34": [
+    "The note translation language picker now shows which language packs are already downloaded, with buttons to download or remove individual packs or clear the translation cache.",
+    "Uninstalling Frame removes only its browser translation cache while keeping your boards and recovery data intact."
+  ],
   "2.9.33": [
     "Translate a selected text note in place with Edge or Chrome: choose the target language once, press Translate, and the note text updates immediately. Frame remembers your last language and Undo restores the original.",
     "The unsaved-board dialog now names its actions clearly instead of OK and Cancel.",
