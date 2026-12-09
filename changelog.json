@@ -1,4 +1,7 @@
 {
+  "2.9.31": [
+    "Canvas cards, section frames, and selection outlines have subtler corners when you zoom out."
+  ],
   "2.9.30": [
     "Frame zooms in just enough to read a small collapsed section. Expanding restores your previous view if you have not moved the canvas.",
     "Drag a selection box across collapsed section cards or enclose expanded sections to select them alongside references and move them together.",

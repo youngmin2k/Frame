@@ -93,6 +93,8 @@ async function drawSelection(selection, options, captureVideo, cancelled) {
   const probe = document.createElement('canvas');
   probe.width = probe.height = 1;
   const test = probe.getContext('2d', { willReadFrequently: true });
+  // Export at board size. Only undo the radius cap used when zoomed past 100%.
+  const radiusScale = Math.max(1, selection.scale);
   let placeholders = 0;
   for (const card of selection.cards) {
     if (cancelled()) break;
@@ -100,7 +102,7 @@ async function drawSelection(selection, options, captureVideo, cancelled) {
     const x = options.padding + card.x - selection.bounds.left;
     const y = options.padding + card.y - selection.bounds.top;
     const style = getComputedStyle(item.media);
-    const radius = item.type === 'drawing' ? 0 : (parseFloat(getComputedStyle(item.node).borderTopLeftRadius) || 0) * selection.scale;
+    const radius = item.type === 'drawing' ? 0 : (parseFloat(getComputedStyle(item.node).borderTopLeftRadius) || 0) * radiusScale;
     context.save();
     try {
       context.translate(x, y);
