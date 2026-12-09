@@ -3791,7 +3791,7 @@ function mountVideoControls(item, overlay) {
   scrub.step = '0.01';
   scrub.setAttribute('aria-label', 'Video timeline');
   const output = document.createElement('output');
-  output.className = 'video-card-time';
+  output.className = 'video-card-time timecode';
   const beginScrub = () => {
     setPlayback(item, false);
     selectVideoForControl(item);
@@ -3940,6 +3940,7 @@ function openVideoNotes(item, notes) {
   const header = document.createElement('div');
   header.className = 'video-note-row';
   const title = document.createElement('strong');
+  title.classList.toggle('timecode', notes.length === 1);
   title.textContent = notes.length === 1 ? timeLabel(notes[0].time) : notes.length + ' notes';
   const close = document.createElement('button');
   close.type = 'button';

@@ -1,3 +1,11 @@
+@font-face {
+  font-family: "Allo";
+  src: url("node_modules/allo-font/fonts/webfonts/AlloVariableFriendly.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
 :root[data-ui-theme="sui2-b8b5cf6-gn-pg-r16-d100-s150-md-fd"] {
   --ui-brand-l: 0.6056;
   --ui-chroma: 0.2189;
@@ -9,7 +17,7 @@
   --ui-density: 1;
   --ui-icon-stroke: 1.5;
   --ui-page-max: 1120px;
-  --ui-font-sans: var(--ui-font-dm-sans);
+  --ui-font-sans: "Allo", ui-sans-serif, system-ui, sans-serif;
   --ui-font-mono: var(--ui-font-courier-prime);
   color-scheme: dark;
 }

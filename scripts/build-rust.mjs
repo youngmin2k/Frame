@@ -43,12 +43,14 @@ if (launcher) {
 } else {
   const zip = path.join(target, 'Frame-win32-x64-' + framePackage.version + '.zip');
   const license = await readFile(path.join(root, 'node_modules', 'mediabunny', 'LICENSE'));
+  const alloLicense = await readFile(path.join(root, 'node_modules', 'allo-font', 'OFL.txt'));
   const { version } = JSON.parse(await readFile(path.join(root, 'node_modules', 'mediabunny', 'package.json'), 'utf8'));
   const notice = new TextEncoder().encode(`Frame includes Mediabunny ${version} under the Mozilla Public License 2.0.\r\nSource: https://www.npmjs.com/package/mediabunny/v/${version}\r\n`);
   const archive = zipSync({
     'Frame.exe': await readFile(exe),
     'licenses/MEDIABUNNY-LICENSE.txt': license,
     'licenses/THIRD-PARTY.txt': notice,
+    'licenses/ALLO-OFL.txt': alloLicense,
   }, { level: 6 });
   const historyJSON = JSON.stringify(changelog) + '\n';
   if (Buffer.byteLength(historyJSON) > 256 * 1024) throw new Error('Frame changelog exceeds 256 KiB.');
@@ -74,6 +76,7 @@ if (launcher) {
     await Promise.all([
       writeFile(path.join(licenses, 'MEDIABUNNY-LICENSE.txt'), license),
       writeFile(path.join(licenses, 'THIRD-PARTY.txt'), notice),
+      writeFile(path.join(licenses, 'ALLO-OFL.txt'), alloLicense),
     ]);
     const cli = path.join(root, 'node_modules', '@tauri-apps', 'cli', 'tauri.js');
     run(process.execPath, [cli, 'bundle', '--bundles', 'nsis', '--ci', '--no-binary-patching',

@@ -8,7 +8,7 @@
   <title>Frame</title>
   <link rel="stylesheet" href="node_modules/nouislider/dist/nouislider.css">
   <link rel="stylesheet" href="supply-ui.css">
-  <link rel="stylesheet" href="node_modules/@fontsource-variable/dm-sans/index.css">
+  <link rel="preload" href="node_modules/allo-font/fonts/webfonts/AlloVariableFriendly.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="node_modules/@fontsource/courier-prime/400.css">
   <link rel="stylesheet" href="node_modules/@fontsource/courier-prime/700.css">
   <link rel="stylesheet" href="theme.css">
@@ -86,11 +86,11 @@
       </div>
       <div class="loop-timeline" id="loop-timeline">
         <div class="loop-track">
-          <div class="loop-row"><span>Loop range</span><output class="ui-mono" id="loop-duration"></output></div>
+          <div class="loop-row"><span>Loop range</span><output class="timecode" id="loop-duration"></output></div>
           <div id="loop-slider" aria-label="Loop start and end"></div>
         </div>
         <div class="loop-track">
-          <div class="loop-row"><label for="loop-scrub">Playhead</label><output class="ui-mono" id="loop-label" for="loop-scrub"></output></div>
+          <div class="loop-row"><label for="loop-scrub">Playhead</label><output class="timecode" id="loop-label" for="loop-scrub"></output></div>
           <input class="ui-range media-range" id="loop-scrub" type="range" min="0" max="100" step="0.01" value="0">
         </div>
       </div>
@@ -98,14 +98,14 @@
         <div class="loop-point">
           <label for="loop-start">Start</label>
           <div class="ui-toolbar loop-point-controls">
-            <input class="ui-input ui-input--sm" id="loop-start" autocomplete="off" inputmode="decimal" placeholder="0:00.0">
+            <input class="ui-input ui-input--sm timecode" id="loop-start" autocomplete="off" inputmode="decimal" placeholder="0:00.0">
             <button class="ui-btn ui-btn--sm ui-btn--ghost" data-action="loop-set-start" title="Set start to the playhead" aria-label="Set start to the playhead">Set</button>
           </div>
         </div>
         <div class="loop-point">
           <label for="loop-end">End</label>
           <div class="ui-toolbar loop-point-controls">
-            <input class="ui-input ui-input--sm" id="loop-end" autocomplete="off" inputmode="decimal" placeholder="0:00.0">
+            <input class="ui-input ui-input--sm timecode" id="loop-end" autocomplete="off" inputmode="decimal" placeholder="0:00.0">
             <button class="ui-btn ui-btn--sm ui-btn--ghost" data-action="loop-set-end" title="Set end to the playhead" aria-label="Set end to the playhead">Set</button>
           </div>
         </div>
@@ -283,7 +283,7 @@
     <div class="motion-review-clips"></div>
     <div class="motion-review-timeline">
       <input class="ui-range" id="review-position" type="range" min="0" max="0" step="0.001" aria-label="Shared playhead">
-      <output class="ui-mono" id="review-time" for="review-position"></output>
+      <output class="timecode" id="review-time" for="review-position"></output>
     </div>
     <div class="ui-toolbar motion-review-controls" aria-label="Review playback">
       <button class="ui-btn ui-btn--sm ui-btn--primary" id="review-play" type="button">Play</button>
@@ -295,7 +295,7 @@
       <button class="ui-btn ui-btn--sm ui-btn--ghost" id="review-loop" type="button" aria-controls="review-loop-tools" aria-pressed="false"><i data-icon="repeat"></i>Loop</button>
     </div>
     <div class="ui-toolbar motion-review-controls review-loop-tools" id="review-loop-tools" aria-label="Review loop range" hidden>
-      <output class="ui-mono" id="review-range"></output>
+      <output class="timecode" id="review-range"></output>
       <button class="ui-btn ui-btn--sm ui-btn--ghost" id="review-in" type="button">Set in</button>
       <button class="ui-btn ui-btn--sm ui-btn--ghost" id="review-out" type="button">Set out</button>
       <button class="ui-btn ui-btn--sm ui-btn--ghost" id="review-reset" type="button">Reset range</button>
@@ -597,7 +597,7 @@
         <h2 id="video-note-title">Video note</h2>
         <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" type="button" data-action="dialog-close" aria-label="Close"><i data-icon="close"></i></button>
       </header>
-      <label>Time <input class="ui-input" id="video-note-time" inputmode="decimal" placeholder="0:00.0" required></label>
+      <label>Time <input class="ui-input timecode" id="video-note-time" inputmode="decimal" placeholder="0:00.0" required></label>
       <label>Note <textarea class="ui-input" id="video-note-text" rows="4" maxlength="1000" required></textarea></label>
       <p id="video-note-error" role="alert" hidden></p>
       <div class="editor-actions">

@@ -158,7 +158,7 @@ function createMotionReview(dialog, formatTime) {
     const controls = document.createElement('div');
     controls.className = 'motion-review-track';
     const stamp = document.createElement('output');
-    stamp.className = 'ui-mono';
+    stamp.className = 'timecode';
     const slider = document.createElement('input');
     slider.className = 'ui-range';
     slider.type = 'range';
@@ -167,7 +167,7 @@ function createMotionReview(dialog, formatTime) {
     slider.max = 0;
     slider.setAttribute('aria-label', 'Seek clip ' + letter);
     const anchorLabel = document.createElement('span');
-    anchorLabel.className = 'ui-mono';
+    anchorLabel.className = 'timecode';
     const sync = textButton('Set sync point', 'ui-btn--outline');
     const sound = textButton('Sound');
     sound.setAttribute('aria-pressed', 'false');

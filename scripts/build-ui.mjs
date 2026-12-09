@@ -23,7 +23,11 @@ for (const file of ['index.css', 'theme.css', 'supply-ui.css', 'renderer.js', 'c
   await mkdir(path.dirname(target), { recursive: true });
   await cp(file, target);
 }
-for (const dependency of ['nouislider/dist/nouislider.js', 'nouislider/dist/nouislider.css', '@fontsource-variable/dm-sans','@fontsource/courier-prime']) {
+for (const dependency of [
+  'nouislider/dist/nouislider.js', 'nouislider/dist/nouislider.css',
+  '@fontsource/courier-prime',
+  'allo-font/fonts/webfonts/AlloVariableFriendly.woff2',
+]) {
   const target = path.join(destination, 'node_modules', dependency);
   await mkdir(path.dirname(target), { recursive: true });
   await cp(path.join('node_modules', dependency), target, { recursive: true });

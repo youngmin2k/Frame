@@ -1,4 +1,7 @@
 {
+  "2.9.29": [
+    "Frame uses Allo for interface text and canvas notes, including Vietnamese accents. Video timecodes use evenly spaced digits for steady playback readouts."
+  ],
   "2.9.28": [
     "Collapse a section to a canvas card with up to three thumbnails, its name, and its reference count. Expanded section controls share a single toolbar.",
     "Move collapsed sections as a group and expand them to recover the original layout. Frame saves the open or collapsed state in the board.",
