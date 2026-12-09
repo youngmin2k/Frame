@@ -144,11 +144,20 @@ pub(crate) fn parse_response(value: &Value, http_status: u16) -> Result<String, 
         .to_string();
     if http_status != 200 || response_status != 200 {
         let details = value["responseDetails"].as_str().unwrap_or("");
-        return Err(if has_quota_warning(details) || has_quota_warning(&translated) {
-            QUOTA_ERROR.into()
-        } else {
-            "The translation service returned an error".into()
-        });
+        let lower = details.to_ascii_lowercase();
+        return Err(
+            if lower.contains("distinct languages") || has_quota_warning(details) {
+                if lower.contains("distinct languages") {
+                    "The note is already in the selected language".into()
+                } else {
+                    QUOTA_ERROR.into()
+                }
+            } else if has_quota_warning(&translated) {
+                QUOTA_ERROR.into()
+            } else {
+                "The translation service returned an error".into()
+            },
+        );
     }
     if translated.is_empty() {
         return Err("The translation service returned an empty result".into());
@@ -443,6 +452,19 @@ mod tests {
         assert_eq!(
             validate_text(&too_long).unwrap_err(),
             format!("This note is longer than {MAX_CHARS} characters")
+        );
+    }
+
+    #[test]
+    fn maps_the_distinct_languages_error() {
+        let value = json!({
+            "responseData": { "translatedText": "PLEASE SELECT TWO DISTINCT LANGUAGES" },
+            "responseStatus": 403,
+            "responseDetails": "PLEASE SELECT TWO DISTINCT LANGUAGES"
+        });
+        assert_eq!(
+            parse_response(&value, 200).unwrap_err(),
+            "The note is already in the selected language"
         );
     }
 
