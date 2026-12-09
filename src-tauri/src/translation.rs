@@ -3,13 +3,23 @@ use std::time::Duration;
 
 const ENDPOINT: &str = "https://api.mymemory.translated.net/get";
 const MAX_CHARS: usize = 5_000;
-const CHUNK_CHARS: usize = 480;
+const CHUNK_BYTES: usize = 480;
 
 pub async fn translate(
     client: &reqwest::Client,
     text: &str,
     target: &str,
 ) -> Result<String, String> {
+    let text = validate_text(text)?;
+    let target = valid_target(target)?;
+    let mut parts = Vec::new();
+    for chunk in chunk_text(text, CHUNK_BYTES) {
+        parts.push(translate_chunk(client, &chunk, target).await?);
+    }
+    Ok(parts.join("\n"))
+}
+
+fn validate_text(text: &str) -> Result<&str, String> {
     let text = text.trim();
     if text.is_empty() {
         return Err("There is no text to translate".into());
@@ -17,12 +27,7 @@ pub async fn translate(
     if text.chars().count() > MAX_CHARS {
         return Err(format!("This note is longer than {MAX_CHARS} characters"));
     }
-    let target = valid_target(target)?;
-    let mut parts = Vec::new();
-    for chunk in chunk_text(text, CHUNK_CHARS) {
-        parts.push(translate_chunk(client, &chunk, target).await?);
-    }
-    Ok(parts.join("\n"))
+    Ok(text)
 }
 
 fn valid_target(target: &str) -> Result<&str, String> {
@@ -38,23 +43,28 @@ fn valid_target(target: &str) -> Result<&str, String> {
     Ok(target)
 }
 
-pub(crate) fn chunk_text(text: &str, limit: usize) -> Vec<String> {
-    let limit = limit.max(1);
+pub(crate) fn chunk_text(text: &str, max_bytes: usize) -> Vec<String> {
+    let max_bytes = max_bytes.max(1);
     let mut chunks = Vec::new();
     for paragraph in text.split('\n') {
         let mut rest = paragraph.trim().to_string();
-        while rest.chars().count() > limit {
-            let head: String = rest.chars().take(limit).collect();
+        while rest.len() > max_bytes {
+            let mut head = String::new();
+            for c in rest.chars() {
+                if !head.is_empty() && head.len() + c.len_utf8() > max_bytes {
+                    break;
+                }
+                head.push(c);
+            }
             let cut = head
                 .char_indices()
                 .rev()
                 .find(|(_, c)| matches!(c, '.' | '!' | '?' | '。' | '！' | '？' | ';' | ','))
                 .map(|(index, c)| head[..index + c.len_utf8()].to_string())
                 .unwrap_or(head);
-            let used = cut.chars().count();
+            let used = cut.len();
             chunks.push(cut.trim().to_string());
-            rest = rest.chars().skip(used).collect::<String>();
-            rest = rest.trim_start().to_string();
+            rest = rest[used..].trim_start().to_string();
         }
         if !rest.is_empty() {
             chunks.push(rest.to_string());
@@ -109,10 +119,8 @@ pub(crate) fn parse_response(value: &Value, http_status: u16) -> Result<String, 
         let lower = detail.to_ascii_lowercase();
         return Err(if lower.contains("free translations") || lower.contains("quota") {
             "The free translation limit for today has been reached. Try again tomorrow.".into()
-        } else if detail.is_empty() {
-            "The translation service returned an error".into()
         } else {
-            detail.to_string()
+            "The translation service returned an error".into()
         });
     }
     if translated.is_empty() {
@@ -130,8 +138,26 @@ mod tests {
     fn chunks_never_exceed_the_limit() {
         let text = "The quick brown fox. ".repeat(60);
         let chunks = chunk_text(&text, 120);
-        assert!(chunks.iter().all(|chunk| chunk.chars().count() <= 120));
+        assert!(chunks.iter().all(|chunk| chunk.len() <= 120));
         assert_eq!(chunks.join(" ").split_whitespace().collect::<Vec<_>>(), text.split_whitespace().collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn chunks_fit_the_byte_budget_without_splitting_characters() {
+        let cjk = "你好世界。".repeat(200);
+        let unpunctuated = "你好世界".repeat(200);
+        let accented = "Tiếng Việt có dấu. ".repeat(200);
+        for text in [cjk, unpunctuated, accented] {
+            let chunks = chunk_text(&text, CHUNK_BYTES);
+            assert!(chunks.iter().all(|chunk| chunk.len() <= CHUNK_BYTES));
+            let joined: String = chunks
+                .concat()
+                .chars()
+                .filter(|c| !c.is_whitespace())
+                .collect();
+            let original: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+            assert_eq!(joined, original);
+        }
     }
 
     #[test]
@@ -153,6 +179,52 @@ mod tests {
         });
         let error = parse_response(&value, 200).unwrap_err();
         assert!(error.contains("free translation limit"));
+    }
+
+    #[test]
+    fn maps_provider_failures_to_a_generic_error() {
+        let value = json!({
+            "responseData": { "translatedText": "" },
+            "responseStatus": 403,
+            "responseDetails": "QUERY LENGTH LIMIT EXCEEDED. MAX ALLOWED QUERY : 500 CHARS"
+        });
+        let error = parse_response(&value, 200).unwrap_err();
+        assert_eq!(error, "The translation service returned an error");
+        assert!(!error.ends_with('.'));
+        let http = json!({
+            "responseData": { "translatedText": "" },
+            "responseStatus": 200,
+            "responseDetails": ""
+        });
+        assert_eq!(
+            parse_response(&http, 502).unwrap_err(),
+            "The translation service returned an error"
+        );
+    }
+
+    #[test]
+    fn rejects_an_empty_translation() {
+        let value = json!({
+            "responseData": { "translatedText": "   " },
+            "responseStatus": 200,
+            "responseDetails": ""
+        });
+        assert_eq!(
+            parse_response(&value, 200).unwrap_err(),
+            "The translation service returned an empty result"
+        );
+    }
+
+    #[test]
+    fn rejects_empty_text_and_notes_past_the_character_cap() {
+        assert_eq!(validate_text("   ").unwrap_err(), "There is no text to translate");
+        let allowed = "a".repeat(MAX_CHARS);
+        assert_eq!(validate_text(&allowed).unwrap().chars().count(), MAX_CHARS);
+        let too_long = "a".repeat(MAX_CHARS + 1);
+        assert_eq!(
+            validate_text(&too_long).unwrap_err(),
+            format!("This note is longer than {MAX_CHARS} characters")
+        );
     }
 
     #[test]
