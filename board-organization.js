@@ -1,7 +1,7 @@
 'use strict';
 
-function createBoardOrganization({ panel, layer, viewport, exitButton, view, getItems, getSelection, getSelectedSection, select, fit, center,
-  renderView, history, changed, chooseColor, setIcon, visibilityChanged }) {
+function createBoardOrganization({ panel, layer, viewport, exitButton, view, getItems, getSelection, getSelectedSections, select, fit, center,
+  renderView, history, changed, chooseColor, setIcon, visibilityChanged, sectionViewChanged }) {
   const sectionList = panel.querySelector('#section-list');
   const viewList = panel.querySelector('#saved-view-list');
   let sections = [];
@@ -9,6 +9,7 @@ function createBoardOrganization({ panel, layer, viewport, exitButton, view, get
   let sectionColorPreview;
   let savedViews = [];
   let isolation = null;
+  let dropTarget;
   let frame = 0;
   let markerScale;
   const markers = new Map();
@@ -33,23 +34,50 @@ function createBoardOrganization({ panel, layer, viewport, exitButton, view, get
   function removeSection(id) {
     if (!sectionById(id)) return;
     const before = history();
-    sections = sections.filter(section => section.id !== id);
-    collapsedIds.delete(id);
+    detachSections(new Set([id]));
+    if (getSelectedSections().has(id)) select([]);
+    changed(before);
+    if (panel.open) renderLists();
+  }
+
+  function detachSections(ids) {
+    sections = sections.filter(section => !ids.has(section.id));
+    for (const id of ids) collapsedIds.delete(id);
     for (const item of getItems()) {
-      if (item.sectionId !== id) continue;
+      if (!ids.has(item.sectionId)) continue;
       item.sectionId = undefined;
       item.sectionScale = undefined;
       item.node.toggleAttribute('data-locked', item.locked === true);
     }
     updateVisibility();
-    if (getSelectedSection() === id) select([]);
-    changed(before);
-    if (panel.open) renderLists();
   }
 
   function updateSection(id, changes) {
     sections = sections.map(section => section.id === id ? { ...section, ...changes } : section);
     invalidate();
+  }
+
+  function copySections(ids, shift) {
+    const copies = new Map();
+    const names = new Set(sections.map(section => section.name));
+    const added = sections.filter(section => ids.has(section.id)).map(section => {
+      let suffix;
+      let name;
+      for (let number = 1; ; number++) {
+        suffix = number === 1 ? ' copy' : ' copy ' + number;
+        name = Array.from(section.name).slice(0, 80 - suffix.length).join('') + suffix;
+        if (!names.has(name)) break;
+      }
+      names.add(name);
+      const id = crypto.randomUUID();
+      copies.set(section.id, id);
+      if (section.collapsed) collapsedIds.add(id);
+      const box = section.box && { ...section.box, x: section.box.x + shift };
+      return { ...section, id, name, box };
+    });
+    sections = [...sections, ...added];
+    invalidate();
+    return copies;
   }
 
   function contains(box, item) {
@@ -59,11 +87,11 @@ function createBoardOrganization({ panel, layer, viewport, exitButton, view, get
     return x >= box.x && y >= box.y && x <= box.x + box.width && y <= box.y + box.height;
   }
 
-  function assignPosition(item) {
+  function assignPosition(item, { keepMembership = false } = {}) {
     let target;
     let area = Infinity;
     for (const section of sections) {
-      if (collapsedIds.has(section.id) || !contains(section.box, item)) continue;
+      if (collapsedIds.has(section.id) || (keepMembership && section.id !== item.sectionId) || !contains(section.box, item)) continue;
       const size = section.box.width * section.box.height;
       if (size > area) continue;
       target = section;
@@ -92,7 +120,10 @@ function createBoardOrganization({ panel, layer, viewport, exitButton, view, get
     else collapsedIds.delete(id);
     updateSection(id, { collapsed: collapsed || undefined });
     updateVisibility();
-    if (selectAfter) selectSection(id);
+    if (selectAfter) {
+      selectSection(id);
+      sectionViewChanged(id, collapsed);
+    }
     changed(before);
   }
 
@@ -185,8 +216,7 @@ function createBoardOrganization({ panel, layer, viewport, exitButton, view, get
     if (anchor) editColor(id, marker, anchor);
   }
 
-  function displayBox(section, bounds) {
-    const collapsed = collapsedIds.has(section.id);
+  function displayBox(section, bounds, collapsed = collapsedIds.has(section.id)) {
     const padding = collapsed ? 12 : 12 / view.scale;
     const box = section.box || (bounds && {
       x: bounds.left - padding, y: bounds.top - padding,
@@ -195,21 +225,43 @@ function createBoardOrganization({ panel, layer, viewport, exitButton, view, get
     return box && (collapsed ? { x: box.x, y: box.y, ...collapsedSize } : box);
   }
 
-  function sectionDisplayBox(id) {
+  function sectionGeometry(id, compact) {
     const section = sectionById(id);
     if (!section) return null;
     const group = section.box ? [] : members(id, collapsedIds.has(id));
-    return displayBox(section, group.length ? boundsOf(group) : null);
+    return displayBox(section, group.length ? boundsOf(group) : null, compact);
   }
+
+  const sectionDisplayBox = id => sectionGeometry(id, collapsedIds.has(id));
+  const sectionExpandedBox = id => sectionGeometry(id, false);
 
   function collapsedBoxes() {
     if (!collapsedIds.size) return [];
     return sections.flatMap(section => {
       if (!collapsedIds.has(section.id)) return [];
-      if (isolation && !members(section.id, true).some(visibleInIsolation)) return [];
+      if (!sectionVisible(section.id)) return [];
       const box = sectionDisplayBox(section.id);
       return box ? [box] : [];
     });
+  }
+
+  function sectionVisible(id) {
+    return !isolation || isolation.sections.has(id) || members(id, true).some(visibleInIsolation);
+  }
+
+  function sectionSelectionBoxes() {
+    return sections.flatMap(({ id }) => {
+      if (!sectionVisible(id)) return [];
+      const box = sectionDisplayBox(id);
+      return box ? [{ id, box, collapsed: collapsedIds.has(id) }] : [];
+    });
+  }
+
+  function showDropTarget(id) {
+    if (dropTarget === id) return;
+    markers.get(dropTarget)?.removeAttribute('data-drop-target');
+    dropTarget = id;
+    markers.get(id)?.setAttribute('data-drop-target', '');
   }
 
   function coverSource(item) {
@@ -245,7 +297,7 @@ function createBoardOrganization({ panel, layer, viewport, exitButton, view, get
 
   function renderSections() {
     frame = 0;
-    const selectedSection = getSelectedSection();
+    const selectedSections = getSelectedSections();
     const visibleGroups = new Map();
     const collapsedGroups = new Map();
     for (const item of getItems()) {
@@ -267,10 +319,10 @@ function createBoardOrganization({ panel, layer, viewport, exitButton, view, get
     const current = new Set();
     for (const section of sections) {
       const bounds = visibleGroups.get(section.id);
-      if (!bounds && (!section.box || isolation)) continue;
+      if (!bounds && (!section.box || isolation && !isolation.sections.has(section.id))) continue;
       const collapsed = collapsedIds.has(section.id);
       const group = collapsedGroups.get(section.id) || [];
-      if (collapsed && isolation && !group.some(visibleInIsolation)) continue;
+      if (collapsed && isolation && !isolation.sections.has(section.id) && !group.some(visibleInIsolation)) continue;
       current.add(section.id);
       let marker = markers.get(section.id);
       if (!marker) {
@@ -349,10 +401,11 @@ function createBoardOrganization({ panel, layer, viewport, exitButton, view, get
       toggle.setAttribute('aria-expanded', String(!collapsed));
       toggle.dataset.tip = toggleLabel;
       setIcon(toggle.firstElementChild, collapsed ? 'chevron' : 'up');
-      const selected = selectedSection === section.id;
+      const selected = selectedSections.has(section.id);
       marker.toggleAttribute('data-selected', selected);
       marker.toggleAttribute('data-locked', section.locked === true);
       marker.toggleAttribute('data-collapsed', collapsed);
+      marker.toggleAttribute('data-drop-target', dropTarget === section.id);
       handle.setAttribute('aria-pressed', String(selected));
       handle.title = section.locked ? 'Position locked · Double-click to rename' : 'Drag to move · Double-click to rename';
       renderColor(marker, sectionColorPreview?.id === section.id ? sectionColorPreview.color : section.color);
@@ -415,10 +468,14 @@ function createBoardOrganization({ panel, layer, viewport, exitButton, view, get
   function toggleIsolation() {
     if (exitIsolation()) return;
     const selected = getSelection();
-    if (!selected.size) return;
-    isolation = { camera: { ...view }, excluded: new Set(getItems().filter(item => !selected.has(item)).map(item => item.id)) };
+    const sections = new Set(getSelectedSections());
+    if (!selected.size && !sections.size) return;
+    isolation = {
+      camera: { ...view }, sections,
+      excluded: new Set(getItems().filter(item => !selected.has(item) && !sections.has(item.sectionId)).map(item => item.id)),
+    };
     updateVisibility();
-    fit([...selected]);
+    fit([...selected, ...[...sections].map(sectionDisplayBox).filter(Boolean)]);
   }
 
   function button(label, callback, extra = 'ui-btn--ghost') {
@@ -506,7 +563,7 @@ function createBoardOrganization({ panel, layer, viewport, exitButton, view, get
   return {
     open() {
       const isolate = panel.querySelector('#organizer-isolate');
-      isolate.disabled = !isolation && !getSelection().size;
+      isolate.disabled = !isolation && !getSelection().size && !getSelectedSections().size;
       isolate.textContent = isolation ? 'Show all' : 'Isolate selection';
       renderLists();
       panel.showModal();
@@ -530,8 +587,9 @@ function createBoardOrganization({ panel, layer, viewport, exitButton, view, get
     sectionLocked: id => Boolean(id && sectionById(id)?.locked),
     setSectionLocked: (id, locked) => updateSection(id, { locked: locked || undefined }),
     updateBox: (id, box) => updateSection(id, { box }),
-    createSection, editName, openSectionColor, assignPosition, refreshMembers, selectSection, removeSection, setCollapsed,
-    sectionDisplayBox, collapsedBoxes, previewSectionMove, isCollapsed: id => collapsedIds.has(id),
+    createSection, copySections, editName, openSectionColor, assignPosition, refreshMembers, selectSection, removeSection, detachSections, setCollapsed,
+    sectionDisplayBox, sectionExpandedBox, sectionSelectionBoxes, collapsedBoxes, previewSectionMove, showDropTarget,
+    isCollapsed: id => collapsedIds.has(id),
     cameraForSave: () => isolation?.camera || view,
     invalidate, members, exitIsolation, toggleIsolation,
   };

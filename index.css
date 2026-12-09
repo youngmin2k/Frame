@@ -206,6 +206,11 @@ i[data-icon] { display: inline-grid; place-items: center; flex: none; pointer-ev
   background: color-mix(in oklab, var(--ui-surface) 95%, var(--section-color, var(--ui-primary)));
   border-color: color-mix(in oklab, var(--section-color, var(--ui-primary)) 42%, var(--ui-border-solid));
 }
+.section-frame[data-drop-target],
+.section-frame[data-collapsed][data-drop-target] {
+  border-color: var(--ui-primary);
+  box-shadow: 0 0 0 calc(1px / var(--scale)) var(--ui-primary);
+}
 .section-frame[data-collapsed] .section-edge { display: none; }
 .section-frame[data-collapsed] .section-titlebar {
   position: static; transform: none;

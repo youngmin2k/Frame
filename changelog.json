@@ -1,4 +1,10 @@
 {
+  "2.9.30": [
+    "Frame zooms in just enough to read a small collapsed section. Expanding restores your previous view if you have not moved the canvas.",
+    "Drag a selection box across collapsed section cards or enclose expanded sections to select them alongside references and move them together.",
+    "Drop one or more references onto a section to add them together. Frame looks for nearby space before rearranging the section.",
+    "Ctrl+D duplicates selected sections with their references and layout. Copies open in a clear spot to the right."
+  ],
   "2.9.29": [
     "Frame uses Allo for interface text and canvas notes, including Vietnamese accents. Video timecodes use evenly spaced digits for steady playback readouts."
   ],
