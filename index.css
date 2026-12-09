@@ -212,8 +212,8 @@ i[data-icon] { display: inline-grid; place-items: center; flex: none; pointer-ev
   padding: calc(var(--ui-space-1) / 2) var(--ui-space-2);
   white-space: nowrap;
 }
-.empty-actions { display: flex; gap: var(--ui-space-2); }
-.empty-actions button { pointer-events: auto; }
+.empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--ui-space-2); }
+.empty-actions > button { pointer-events: auto; }
 .statusbar {
   --status-inset: var(--ui-space-3);
   display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);

@@ -36,6 +36,7 @@ let selectedSection = null;
 let selectionFrameUpdate = 0;
 let lastRepeatableEdit;
 let boardPath = null;
+let showCanvasWelcome = true;
 let revision = 0;
 let revisionCounter = 0;
 let savedRevision = 0;
@@ -249,7 +250,8 @@ function refreshStatus() {
   element('repeat-selection').hidden = !lastRepeatableEdit?.accepts(single);
   element('group-selection').hidden = !canGroup(selected);
   element('ungroup-selection').hidden = ![...selected].some(item => item.groupId);
-  empty.hidden = items.length > 0 || organization.hasFixedSections() || Boolean(drawingHint);
+  empty.hidden = !showCanvasWelcome || Boolean(boardPath) || items.length > 0 ||
+    organization.hasFixedSections() || Boolean(drawingHint);
   refreshSelectionStyle();
 }
 
@@ -5105,8 +5107,13 @@ async function run(action, value) {
   const single = selected.size === 1 ? [...selected][0] : null;
   try {
     switch (action) {
+      case 'start-canvas':
       case 'new':
-        if (await canReplace('Create new board')) clearBoard();
+        if (action === 'new' && !await canReplace('Create new board')) break;
+        showCanvasWelcome = false;
+        if (action === 'new') clearBoard();
+        else refreshStatus();
+        board.focus({ preventScroll: true });
         break;
       case 'open': await open(); break;
       case 'open-path': await open(value); break;

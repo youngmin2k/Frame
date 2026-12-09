@@ -1,4 +1,7 @@
 {
+  "2.9.25": [
+    "Choose Add media or Blank canvas on the welcome screen. You can also drop or paste references directly, or add a link from the board menu."
+  ],
   "2.9.24": [
     "The paste shortcut on the empty canvas has more padding around the key label."
   ],

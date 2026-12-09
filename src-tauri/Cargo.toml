@@ -1,6 +1,6 @@
 [package]
 name = "frame"
-version = "2.9.24"
+version = "2.9.25"
 description = "Desktop reference board for mixed media"
 edition = "2024"
 
