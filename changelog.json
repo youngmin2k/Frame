@@ -1,4 +1,9 @@
 {
+  "2.9.33": [
+    "Translate a selected text note in place with Edge or Chrome: choose the target language once, press Translate, and the note text updates immediately. Frame remembers your last language and Undo restores the original.",
+    "The unsaved-board dialog now names its actions clearly instead of OK and Cancel.",
+    "Keyboard shortcut keycaps stay visible and aligned in the shortcut list; the pencil appears only when you hover or focus a row."
+  ],
   "2.9.32": [
     "Resize a section without moving or scaling its references, notes, or drawings.",
     "Drop references into a section without disturbing its layout. If it needs more space, Frame previews the extra room before you drop."
