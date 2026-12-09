@@ -1,4 +1,10 @@
 {
+  "2.9.27": [
+    "Right-click empty canvas to paste, add media, or add a link at the pointer. Right-click a card or selected group for its actions.",
+    "Actions and the right-click menu share the same commands and groups. Export image lets you choose PNG or JPG in one dialog.",
+    "Shape tools show Fill, Stroke, and Style in the same order before drawing and when editing a shape.",
+    "The board menu shows the current Keyboard shortcuts key. Canvas Only names its restore control Show interface."
+  ],
   "2.9.26": [
     "The artwork on the welcome screen lifts a little when you hover over each print."
   ],

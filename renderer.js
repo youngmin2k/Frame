@@ -11,6 +11,7 @@ const [verticalGuide, horizontalGuide] = element('snap-guides').children;
 const inkPreview = element('ink-preview');
 const boardName = element('board-name');
 const dialog = element('editor');
+const imageExportDialog = element('image-export-dialog');
 const searchDialog = element('board-search');
 const shapeDialog = element('shape-style');
 const videoNoteDialog = element('video-note-editor');
@@ -75,11 +76,11 @@ let gesture;
 const dragReleases = new WeakSet();
 let windowGesture;
 let suppressContextMenu = false;
-let contextReference;
+let canvasContextPoint;
+let canvasContextSource;
 let space = false;
 let busy = false;
 let capturingFrame = false;
-let exportingImage = false;
 let savingOfflinePreview = false;
 let editingNote;
 let previewItem;
@@ -153,7 +154,7 @@ function setShortcutTip(button, label, action) {
 }
 
 function refreshShortcutHints() {
-  for (const [id, action] of [['paste', 'paste'], ['duplicate', 'duplicate'], ['group', 'group'],
+  for (const [id, action] of [['paste', 'paste'], ['copy', 'copy'], ['duplicate', 'duplicate'], ['group', 'group'],
     ['ungroup', 'ungroup'], ['layer-front', 'layer-front'], ['layer-back', 'layer-back'],
     ['repeat', 'repeat-action'], ['fit', 'fit'], ['section', 'section-tool']]) {
     const key = element(id + '-key');
@@ -172,7 +173,9 @@ function refreshShortcutHints() {
 }
 
 function refreshCanvasToggleHint() {
-  setShortcutTip(canvasToggle, document.body.classList.contains('canvas-only') ? 'Show interface' : 'Canvas only', 'canvas-only');
+  const label = document.body.classList.contains('canvas-only') ? 'Show interface' : 'Canvas only';
+  canvasToggle.setAttribute('aria-label', label);
+  setShortcutTip(canvasToggle, label, 'canvas-only');
 }
 
 function toast(message, timeout = 3900) {
@@ -201,46 +204,50 @@ function refreshStatus() {
   element('board-status').textContent = drawingHint || (selectedSection ? organization.sectionLocked(selectedSection) ? 'Section locked' : 'Section selected' :
     selected.size ? selected.size + ' selected' + (lockedCount ? ` · ${lockedCount} locked` : '') :
     items.length ? items.length + (items.length === 1 ? ' reference' : ' references') : '');
-  element('selection-delete-label').textContent = selectedSection ? 'Delete section' : 'Delete selection';
-  element('selection-actions').hidden = !selected.size;
-  if (!selected.size && selectionMenu.matches(':popover-open')) selectionMenu.hidePopover();
-  const single = selected.size === 1 ? selected.values().next().value : null;
-  element('open-loop').hidden = !isVideo(single);
+  const hasSelection = selected.size > 0;
+  const single = !selectedSection && selected.size === 1 ? selected.values().next().value : null;
+  const image = single?.type === 'image';
+  const reviewPair = selected.size === 2 && [...selected].every(canReview);
+  element('selection-delete-label').textContent = selectedSection ? 'Delete section' : single ? 'Delete reference' : 'Delete selection';
+  element('selection-actions').hidden = !hasSelection && !selectedSection;
+  if (element('selection-actions').hidden && selectionMenu.matches(':popover-open')) selectionMenu.hidePopover();
+  element('open-loop').hidden = element('menu-loop').hidden = !isVideo(single);
   element('add-video-note').hidden = !isVideo(single);
   element('capture-video-frame').hidden = !canCaptureFrame(single);
-  element('review-motion').hidden = selected.size !== 2 || ![...selected].every(canReview);
-  element('review-single-motion').hidden = !canReview(single);
-  element('edit-shape-style').hidden = !single?.shape;
+  element('review-motion').hidden = !reviewPair;
+  element('menu-motion-review').hidden = !reviewPair && !canReview(single);
+  const note = single?.type === 'text';
+  element('menu-edit-note').hidden = !note && !labelShape(single);
+  element('menu-edit-note').querySelector('span').textContent = note ? 'Edit note…' : 'Edit shape label…';
   const paletteButton = element('extract-palette');
-  paletteButton.hidden = single?.type !== 'image';
+  paletteButton.hidden = element('menu-palette').hidden = !image;
   const paletteLabel = single?.palette?.length ? 'Image palette' : 'Extract color palette';
   paletteButton.title = paletteButton.dataset.tip = paletteLabel;
   paletteButton.setAttribute('aria-label', paletteLabel);
+  element('menu-palette').querySelector('span').textContent = paletteLabel + '…';
   element('compress-video').hidden = !canCompress(single);
-  element('crop-image').hidden = single?.type !== 'image';
-  element('image-actions').hidden = single?.type !== 'image';
-  element('remove-background-action').hidden = !api.removeBackground;
+  element('crop-image').hidden = element('menu-crop').hidden = !image;
+  element('remove-background-action').hidden = !image || !api.removeBackground;
+  for (const button of selectionMenu.querySelectorAll('[data-action="image-rotate"], [data-action="image-flip-x"], [data-action="image-flip-y"]')) {
+    button.hidden = !image;
+  }
   element('reset-image').hidden = !single?.imageView;
-  element('video-actions').hidden = !isVideo(single);
-  element('export-actions').hidden = !api.exportImage && !canCopyMediaImage(single);
-  element('source-actions').hidden = !single;
-  element('open-original-selection').hidden = !api.openWebsite || !originalReferenceLink(single);
   element('open-library-button').hidden = !api.scanLibrary;
   dragOriginal.hidden = !selectedOriginalPaths().length;
   const copyMedia = element('copy-media-image');
   copyMedia.hidden = !canCopyMediaImage(single);
   copyMedia.querySelector('span').textContent = isVideo(single) ? 'Copy video frame' : 'Copy image';
-  for (const id of ['export-image-png', 'export-image-jpg']) {
-    element(id).hidden = !api.exportImage || single?.type !== 'image';
-  }
-  element('export-selection').hidden = !api.exportImage || !selected.size;
+  element('export-image').hidden = !api.exportImage || !image;
+  element('export-selection').hidden = !api.exportImage || !hasSelection;
   element('arrange-selection').hidden = movable.length < 2 || Boolean(selectedSection && !organization.sectionBox(selectedSection));
   element('tag-selection').hidden = !selected.size;
+  const source = sourceMenuState(single);
+  element('open-original-selection').hidden = source['open-original'].hidden;
   const offlineButton = element('offline-reference');
-  offlineButton.hidden = !canSaveOfflinePreview(single);
+  offlineButton.hidden = source['offline-reference'].hidden;
   offlineButton.disabled = savingOfflinePreview;
-  offlineButton.querySelector('span').textContent = single?.offlinePreview ? 'Remove offline preview' : 'Save offline preview';
-  element('save-original-reference').hidden = !originalDownloadURL(single);
+  offlineButton.querySelector('span').textContent = source['offline-reference'].label;
+  element('save-original-reference').hidden = source['save-original-reference'].hidden;
   const lockButton = element('lock-selection');
   lockButton.hidden = !canTogglePositionLock();
   const unlock = unlocksPosition();
@@ -250,6 +257,12 @@ function refreshStatus() {
   element('repeat-selection').hidden = !lastRepeatableEdit?.accepts(single);
   element('group-selection').hidden = !canGroup(selected);
   element('ungroup-selection').hidden = ![...selected].some(item => item.groupId);
+  for (const id of ['duplicate-selection', 'copy-selection', 'move-to-front', 'move-to-back', 'isolate-selection']) {
+    element(id).hidden = !hasSelection;
+  }
+  for (const group of selectionMenu.querySelectorAll('details')) {
+    group.hidden = !group.querySelector('button:not([hidden])');
+  }
   empty.hidden = !showCanvasWelcome || Boolean(boardPath) || items.length > 0 ||
     organization.hasFixedSections() || Boolean(drawingHint);
   refreshSelectionStyle();
@@ -639,6 +652,7 @@ function setTool(next) {
   const shapeButton = element('new-shape-picker');
   setIcon(shapeButton.firstElementChild, shape);
   shapeButton.querySelector('span').textContent = shapeNames[shape];
+  refreshShapeDefaults();
   for (const [button, active] of [[inkButton, tool === inkTool], [element('shape-tool'), tool === 'shape'],
     [element('text-tool'), tool === 'note'], [element('section-tool'), tool === 'section']]) {
     button.setAttribute('aria-pressed', String(active));
@@ -820,7 +834,9 @@ function refreshSelectionStyle() {
   element('selected-text-style').hidden = shaped && !(labelShape(item) && (item.shapeLabel || editingNote?.item === item));
   element('selected-note-fill').hidden = shaped;
   if (shaped) {
-    setIcon(element('selected-shape-picker').firstElementChild, item.shape);
+    const picker = element('selected-shape-picker');
+    setIcon(picker.firstElementChild, item.shape);
+    picker.querySelector('span').textContent = shapeNames[item.shape];
     element('selected-shape-label').hidden = !labelShape(item);
     element('selected-shape-fill').hidden = item.shape === 'line';
     setSelectionSwatch(element('selected-shape-fill'), item.fill);
@@ -844,6 +860,23 @@ function refreshSelectionStyle() {
 function setSelectionSwatch(picker, color) {
   picker.toggleAttribute('data-unset', !color);
   setToolSwatch(picker, color || defaultNoteColors.textColor);
+}
+
+function refreshShapeDefaults() {
+  const line = shape === 'line';
+  element('new-shape-fill').hidden = line;
+  setSelectionSwatch(element('new-shape-fill'), shapeStyle.fill);
+  setSelectionSwatch(element('new-shape-stroke'), line || shapeStyle.outline ? shapeStyle.stroke : null);
+}
+
+function previewShapeColors(item, fill, stroke, outline) {
+  const original = { fill: item.fill, stroke: item.stroke, outline: item.outline };
+  Object.assign(item, { fill, stroke, outline });
+  try {
+    paintDrawing(item);
+  } finally {
+    Object.assign(item, original);
+  }
 }
 
 function setTextFormat(item, field, value) {
@@ -960,7 +993,7 @@ shelf.addEventListener('keydown', event => {
   const below = shelf.hasAttribute('data-options-below');
   const towardsOptions = below ? 'ArrowDown' : 'ArrowUp';
   const towardsMain = below ? 'ArrowUp' : 'ArrowDown';
-  const controls = shelfOptions ? [...shelfOptions.querySelectorAll('button:enabled, input:enabled')] : [];
+  const controls = shelfOptions ? [...shelfOptions.querySelectorAll('button:enabled:not([hidden]), input:enabled:not([hidden])')] : [];
   const mainButton = shelfButtons.find(button => button.getAttribute('aria-controls') === shelfOptions?.id);
   if (inOptions && event.key === 'Escape') {
     event.preventDefault();
@@ -1077,6 +1110,10 @@ for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) board.a
 
 function worldPoint(point) {
   return { x: (point.x - view.x) / view.scale, y: (point.y - view.y) / view.scale };
+}
+
+function canvasInsertionPoint(point) {
+  return point && { x: view.x + point.x * view.scale, y: view.y + point.y * view.scale };
 }
 
 function boardCenter() {
@@ -2527,21 +2564,21 @@ function deleteSelection() {
   changed(before);
 }
 
-async function pasteReferences() {
+async function pasteReferences(point) {
   const input = await api.paste();
   if (!input) return;
   if (input.pinterestLink) {
-    if (!await importPinterestSection(input.pinterestLink)) {
+    if (!await importPinterestSection(input.pinterestLink, point)) {
       const media = await api.resolveLink(input.pinterestLink);
-      if (media) addGroup([media]);
+      if (media) addGroup([media], point);
     }
   } else if (input.items) {
     if (!input.items.length) return;
     const bounds = boundsOf(input.items);
     const visible = worldPoint({ x: 0, y: 0 });
     const far = worldPoint({ x: board.clientWidth, y: board.clientHeight });
-    if (bounds.right < visible.x || bounds.left > far.x || bounds.bottom < visible.y || bounds.top > far.y) {
-      const center = worldPoint(boardCenter());
+    if (point || bounds.right < visible.x || bounds.left > far.x || bounds.bottom < visible.y || bounds.top > far.y) {
+      const center = worldPoint(point || boardCenter());
       const dx = center.x - (bounds.left + bounds.right) / 2;
       const dy = center.y - (bounds.top + bounds.bottom) / 2;
       for (const item of input.items) {
@@ -2549,11 +2586,11 @@ async function pasteReferences() {
         item.y += dy;
       }
     }
-    clipboardOffset += 24;
+    clipboardOffset = point ? 0 : clipboardOffset + 24;
     cloneGroup(input.items, clipboardOffset);
   } else {
     clipboardOffset = 0;
-    addGroup([input]);
+    addGroup([input], point);
   }
 }
 
@@ -3108,33 +3145,66 @@ board.addEventListener('pointerup', event => {
   }
 });
 
+function sourceMenuState(item) {
+  return {
+    'open-original': { hidden: !api.openWebsite || !originalReferenceLink(item) },
+    'offline-reference': {
+      hidden: !canSaveOfflinePreview(item),
+      label: item?.offlinePreview ? 'Remove offline preview' : 'Save offline preview',
+    },
+    'save-original-reference': { hidden: !originalDownloadURL(item) },
+  };
+}
+
+function selectionMenuEntries(sourceItem) {
+  refreshIsolationLabel();
+  const source = sourceItem && sourceMenuState(sourceItem);
+  const entry = button => {
+    const action = button.dataset.action;
+    const scoped = source && Object.hasOwn(source, action) ? source[action] : null;
+    if (scoped?.hidden ?? button.hidden) return null;
+    const label = [...button.childNodes].filter(node => !node.matches?.('kbd')).map(node => node.textContent).join('').trim();
+    return {
+      action: scoped ? 'source:' + action : action,
+      label: scoped?.label ?? label,
+      shortcut: button.querySelector('kbd')?.textContent,
+      enabled: !button.disabled,
+    };
+  };
+  return [...selectionMenu.children].map(node => {
+    if (node.tagName === 'DETAILS') {
+      const items = [...node.querySelectorAll('button')].map(entry).filter(Boolean);
+      return items.length ? { label: node.querySelector('summary span').textContent, items } : null;
+    }
+    return node.tagName === 'HR' ? { separator: true } : entry(node);
+  }).filter(Boolean);
+}
+
+function openCanvasContext(x, y, forSelection, sourceItem) {
+  const position = { x, y };
+  canvasContextSource = sourceItem;
+  if (!forSelection) canvasContextPoint = worldPoint(screenPoint({ clientX: x, clientY: y }));
+  api.menu(forSelection ? 'selection' : 'canvas', forSelection ? { ...position, entries: selectionMenuEntries(sourceItem) } : position)
+    .catch(error => toast(String(error.message || error)));
+}
+
 board.addEventListener('contextmenu', event => {
   if (suppressContextMenu || windowGesture?.moved) {
     suppressContextMenu = false;
     event.preventDefault();
     return;
   }
-  if (event.target.closest('#loop-panel, [contenteditable], .model-canvas.orbiting, .model-actions, .video-card-controls, .video-note-popover')) return;
-  const item = event.target.closest('.reference')?.reference;
-  const section = event.target.closest('.section-handle, .section-edge')?.dataset.section;
+  const target = document.elementFromPoint(event.clientX, event.clientY) || event.target;
+  if (target.closest('#loop-panel, [contenteditable], .model-canvas.orbiting, .model-actions, .video-card-controls, .video-note-popover, .tool-shelf, .selection-style')) return;
+  const item = target.closest('.reference')?.reference;
+  const section = target.closest('.section-handle, .section-edge')?.dataset.section;
   if (section) organization.selectSection(section);
   else if (item && (selectedSection || !selected.has(item))) setSelection(includeGroups([item]));
-  const single = selected.size === 1 ? [...selected][0] : null;
-  contextReference = item || single;
   event.preventDefault();
-  api.menu('item', {
-    x: event.clientX, y: event.clientY, selected: selected.size > 0, sectionSelected: Boolean(selectedSection),
-    replace: Boolean(single),
-    video: isVideo(single), snapshot: canCaptureFrame(single), note: single?.type === 'text',
-    image: single?.type === 'image', imageEdited: Boolean(single?.imageView), compress: canCompress(single), exportSelection: Boolean(api.exportImage && selected.size),
-    copyImage: canCopyMediaImage(single),
-    canArrange: (!selectedSection || Boolean(organization.sectionBox(selectedSection))) && [...selected].filter(item => !isPositionLocked(item)).length > 1,
-    canLock: canTogglePositionLock(), unlockSelection: unlocksPosition(),
-    canGroup: canGroup(selected), canUngroup: [...selected].some(entry => entry.groupId),
-    offlineAvailable: canSaveOfflinePreview(contextReference), offlineSaved: Boolean(contextReference?.offlinePreview),
-    openOriginal: Boolean(api.openWebsite && originalReferenceLink(contextReference)),
-    saveOriginal: Boolean(originalDownloadURL(contextReference)),
-  });
+  const box = !selectionFrame.hidden && !document.body.classList.contains('canvas-only') && selectionFrame.getBoundingClientRect();
+  const inSelection = box && event.clientX >= box.left && event.clientX <= box.right &&
+    event.clientY >= box.top && event.clientY <= box.bottom;
+  openCanvasContext(event.clientX, event.clientY, Boolean(section || item || inSelection), selected.size > 1 ? item : null);
 });
 const isVideo = item => ['video', 'youtube', 'tiktok', 'webvideo'].includes(item?.type);
 const rangeOf = item => item.loopPairs[item.activeLoopPair];
@@ -3383,48 +3453,82 @@ function besideCard(item, width, height) {
   return { x, y: item.y, width, height };
 }
 
-async function exportImage(item, format) {
-  if (item?.type !== 'image' || !api.exportImage || exportingImage) return;
-  exportingImage = true;
-  try {
-    const src = new URL(item.src || item.offlinePreview, document.baseURI);
-    const matching = format === 'png' ? /\.png$/i : /\.jpe?g$/i;
-    let blob;
-    if (!item.imageView && matching.test(src.pathname)) {
-      const response = await fetch(src, { signal: AbortSignal.timeout(10000) }).catch(() => null);
-      if (response?.ok) {
-        const original = await response.blob();
-        const signature = new Uint8Array(await original.slice(0, 8).arrayBuffer());
-        const expected = format === 'png' ? [137, 80, 78, 71, 13, 10, 26, 10] : [255, 216, 255];
-        if (expected.every((value, index) => value === signature[index])) blob = original;
-      }
+async function exportImage(item, format, isCurrent) {
+  const src = new URL(item.src || item.offlinePreview, document.baseURI);
+  const matching = format === 'png' ? /\.png$/i : /\.jpe?g$/i;
+  let blob;
+  if (!item.imageView && matching.test(src.pathname)) {
+    const response = await fetch(src, { signal: AbortSignal.timeout(10000) }).catch(() => null);
+    if (response?.ok) {
+      const original = await response.blob();
+      const signature = new Uint8Array(await original.slice(0, 8).arrayBuffer());
+      const expected = format === 'png' ? [137, 80, 78, 71, 13, 10, 26, 10] : [255, 216, 255];
+      if (expected.every((value, index) => value === signature[index])) blob = original;
     }
-    if (!blob) {
-      let image = item.media;
-      if (/^https?:$/.test(src.protocol) && src.hostname !== 'asset.localhost') {
-        image = new Image();
-        image.crossOrigin = 'anonymous';
-        image.src = src.href;
-      }
-      try {
-        await image.decode();
-        blob = await encodeReferenceImage(image, item.imageView, format);
-      } catch (error) {
-        if (image === item.media) throw error;
-        if (!item.offlinePreview || item.media.getAttribute('src') !== item.offlinePreview) {
-          throw new Error('This image host restricts export. Add the original image file to export it.');
-        }
-        await item.media.decode();
-        blob = await encodeReferenceImage(item.media, item.imageView, format);
-      }
-    }
-    if (blob.size > 128 * 1024 * 1024) throw new Error('The image is too large to export.');
-    const path = await api.exportImage(blob, imageFilename(item.name, '', format));
-    if (path) toast(`Image exported as ${format.toUpperCase()}`);
-  } finally {
-    exportingImage = false;
   }
+  if (!blob) {
+    let image = item.media;
+    if (/^https?:$/.test(src.protocol) && src.hostname !== 'asset.localhost') {
+      image = new Image();
+      image.crossOrigin = 'anonymous';
+      image.src = src.href;
+    }
+    try {
+      await image.decode();
+      blob = await encodeReferenceImage(image, item.imageView, format);
+    } catch (error) {
+      if (image === item.media) throw error;
+      if (!item.offlinePreview || item.media.getAttribute('src') !== item.offlinePreview) {
+        throw new Error('This image host restricts export. Add the original image file to export it.');
+      }
+      await item.media.decode();
+      blob = await encodeReferenceImage(item.media, item.imageView, format);
+    }
+  }
+  if (blob.size > 128 * 1024 * 1024) throw new Error('The image is too large to export.');
+  if (isCurrent()) return api.exportImage(blob, imageFilename(item.name, '', format));
 }
+
+const imageExportForm = imageExportDialog.querySelector('form');
+let imageExportTarget;
+
+function openImageExport(item) {
+  const submit = imageExportForm.querySelector('[type="submit"]');
+  if (submit.disabled) return;
+  imageExportTarget = item;
+  imageExportForm.reset();
+  element('image-export-error').hidden = true;
+  imageExportDialog.showModal();
+}
+
+imageExportDialog.addEventListener('close', () => {
+  if (!imageExportDialog.open) imageExportTarget = null;
+});
+
+imageExportForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const item = imageExportTarget;
+  const submit = imageExportForm.querySelector('[type="submit"]');
+  if (!item || submit.disabled) return;
+  const format = imageExportForm.elements.namedItem('format').value;
+  const errorLabel = element('image-export-error');
+  const isCurrent = () => imageExportDialog.open && imageExportTarget === item && items.includes(item);
+  submit.disabled = true;
+  errorLabel.hidden = true;
+  try {
+    const path = await exportImage(item, format, isCurrent);
+    if (path && isCurrent()) {
+      imageExportDialog.close();
+      toast('Image exported as ' + format.toUpperCase());
+    }
+  } catch (error) {
+    if (!isCurrent()) return;
+    errorLabel.textContent = String(error.message || error);
+    errorLabel.hidden = false;
+  } finally {
+    submit.disabled = false;
+  }
+});
 
 function encodeReferenceImage(source, imageView, format) {
   const { width, height } = imageViewGeometry(source.naturalWidth, source.naturalHeight, imageView);
@@ -3980,9 +4084,11 @@ function syncVideoPlayback(item) {
 
 let linkRequest = 0;
 let linkReplacement;
-function showLinkEditor(replace) {
+let linkInsertionPoint;
+function showLinkEditor(replace, point) {
   linkRequest++;
   linkReplacement = replace;
+  linkInsertionPoint = point;
   element('editor-title').textContent = replace ? 'Replace with link' : 'Add a link';
   element('editor-submit').textContent = replace ? 'Replace card' : 'Add to board';
   element('editor-submit').disabled = false;
@@ -4764,7 +4870,7 @@ shapePicker.addEventListener('toggle', () => {
 
 for (const [id, field, title] of [
   ['selected-text-color', 'textColor', 'Text color'], ['selected-note-fill', 'noteFill', 'Box color'],
-  ['selected-shape-fill', 'fill', 'Shape fill'], ['selected-shape-outline', 'stroke', 'Shape outline'],
+  ['selected-shape-fill', 'fill', 'Shape fill'], ['selected-shape-outline', 'stroke', 'Shape stroke'],
 ]) {
   const anchor = element(id);
   anchor.addEventListener('click', () => {
@@ -4775,19 +4881,15 @@ for (const [id, field, title] of [
     anchor.value = previous;
     colorPicker.open({
       anchor, title,
-      none: shaped ? { reason: shapeNoneReason(field, item.shape) } : undefined,
+      none: shaped ? { reason: shapeNoneReason(field, item.shape, Boolean(item.fill), item.outline !== false) } : undefined,
       preview: color => {
         setSelectionSwatch(anchor, color);
         if (!shaped) {
           previewNoteColor(item, field, color);
           return;
         }
-        const value = item[field], outline = item.outline;
-        item[field] = color;
-        if (field === 'stroke') item.outline = true;
-        paintDrawing(item);
-        item[field] = value;
-        item.outline = outline;
+        previewShapeColors(item, field === 'fill' ? color : item.fill, field === 'stroke' ? color || item.stroke : item.stroke,
+          field === 'stroke' ? color !== null : item.outline);
       },
       cancel: () => {
         if (shaped) paintDrawing(item);
@@ -4808,6 +4910,27 @@ for (const [id, field, title] of [
           }
         }
         refreshSelectionStyle();
+      },
+    });
+  });
+}
+for (const [id, channel, title] of [['new-shape-fill', 'fill', 'Shape fill'], ['new-shape-stroke', 'stroke', 'Shape stroke']]) {
+  const anchor = element(id);
+  anchor.addEventListener('click', () => {
+    const line = shape === 'line';
+    anchor.value = shapeStyle[channel] || defaultInkColor;
+    colorPicker.open({
+      anchor, title,
+      none: { reason: shapeNoneReason(channel, shape, Boolean(shapeStyle.fill), line || shapeStyle.outline) },
+      preview: color => setSelectionSwatch(anchor, color),
+      cancel: refreshShapeDefaults,
+      apply: color => {
+        if (channel === 'fill') shapeStyle.fill = color;
+        else {
+          shapeStyle.outline = color !== null;
+          if (color) shapeStyle.stroke = color;
+        }
+        refreshShapeDefaults();
       },
     });
   });
@@ -4847,7 +4970,16 @@ function shapeNoneReason(channel, kind, hasFill, hasOutline) {
   return '';
 }
 
-for (const [channel, title] of [['fill', 'Fill color'], ['stroke', 'Outline color']]) {
+function previewShapeStyleColors(channel, color) {
+  if (!styledShape) return;
+  const fill = element('shape-fill-on').checked ? element('shape-fill-color').value : null;
+  const stroke = element('shape-stroke-color').value;
+  const outline = element('shape-outline-on').checked;
+  previewShapeColors(styledShape, channel === 'fill' ? color : fill,
+    channel === 'stroke' ? color || stroke : stroke, channel === 'stroke' ? color !== null : outline);
+}
+
+for (const [channel, title] of [['fill', 'Fill color'], ['stroke', 'Stroke color']]) {
   const picker = element(`shape-${channel}-color`);
   picker.addEventListener('click', () => {
     const previous = picker.value;
@@ -4856,15 +4988,25 @@ for (const [channel, title] of [['fill', 'Fill color'], ['stroke', 'Outline colo
     const toggle = channel === 'fill' ? fill : outline;
     colorPicker.open({
       anchor: picker, title,
-      none: { reason: styledShape ? shapeNoneReason(channel, styledShape.shape) : shapeNoneReason(channel, shape, fill.checked, outline.checked) },
-      preview: color => setToolSwatch(picker, color),
-      cancel: () => setToolSwatch(picker, previous),
+      none: { reason: shapeNoneReason(channel, styledShape?.shape || shape, fill.checked, outline.checked) },
+      preview: color => {
+        setToolSwatch(picker, color ?? previous);
+        previewShapeStyleColors(channel, color);
+      },
+      cancel: () => {
+        setToolSwatch(picker, previous);
+        previewShapeStyleColors();
+      },
       apply: color => {
         setToolSwatch(picker, color ?? previous);
         toggle.checked = color !== null;
+        previewShapeStyleColors();
       },
     });
   });
+}
+for (const id of ['shape-fill-on', 'shape-outline-on']) {
+  element(id).addEventListener('change', () => previewShapeStyleColors());
 }
 
 function setShapeStyle(item, style) {
@@ -4889,7 +5031,7 @@ element('shape-style-form').addEventListener('submit', event => {
     width: element('shape-stroke-width').valueAsNumber,
     cornerRadius: element('shape-corner-radius').valueAsNumber || 0,
   };
-  if (!styledShape && !style.fill && !style.outline) {
+  if (!style.fill && !style.outline) {
     element('shape-style-error').hidden = false;
     return;
   }
@@ -4902,7 +5044,11 @@ element('shape-style-form').addEventListener('submit', event => {
   }
   shapeDialog.close();
 });
-shapeDialog.addEventListener('close', () => { if (!shapeDialog.open) styledShape = null; });
+shapeDialog.addEventListener('close', () => {
+  if (shapeDialog.open) return;
+  if (styledShape) paintDrawing(styledShape);
+  styledShape = null;
+});
 
 function showVideoNoteEditor(item, note = null) {
   if (!hasDuration(item)) {
@@ -5066,6 +5212,7 @@ element('editor-form').addEventListener('submit', async event => {
   event.preventDefault();
   const token = ++linkRequest;
   const replacement = linkReplacement;
+  const point = canvasInsertionPoint(linkInsertionPoint);
   const settings = {
     url: element('link-value').value.trim(), hint: element('link-kind').value || undefined,
     keepNotes: element('replace-keep-notes').checked, keepLoop: element('replace-keep-loop').checked,
@@ -5074,7 +5221,7 @@ element('editor-form').addEventListener('submit', async event => {
   submit.disabled = true;
   element('editor-error').hidden = true;
   try {
-    if (!replacement && !settings.hint && await importPinterestSection(settings.url, boardCenter(), () => dialog.open && token === linkRequest)) {
+    if (!replacement && !settings.hint && await importPinterestSection(settings.url, point, () => dialog.open && token === linkRequest)) {
       if (dialog.open && token === linkRequest) dialog.close();
       return;
     }
@@ -5087,7 +5234,7 @@ element('editor-form').addEventListener('submit', async event => {
         if (gesture || editingNote || selected.size !== 1 || !selected.has(item) || !items.includes(item)) return;
         replaceWithLink(item, resolved, settings);
       });
-    } else addGroup([media]);
+    } else addGroup([media], canvasInsertionPoint(linkInsertionPoint));
     dialog.close();
   } catch (error) {
     if (!dialog.open || token !== linkRequest) return;
@@ -5104,7 +5251,7 @@ async function run(action, value) {
   if (editingNote && action !== 'note-edit') finishNote();
   const onBoard = ['new', 'open', 'open-path', 'save', 'save-as', 'media', 'drop', 'paste', 'repeat-action'];
   if (onBoard.includes(action)) busy = true;
-  const single = selected.size === 1 ? [...selected][0] : null;
+  const single = selected.size === 1 ? selected.values().next().value : null;
   try {
     switch (action) {
       case 'start-canvas':
@@ -5119,7 +5266,7 @@ async function run(action, value) {
       case 'open-path': await open(value); break;
       case 'save': await save(); break;
       case 'save-as': await save(true); break;
-      case 'media': addGroup(await api.selectMedia()); break;
+      case 'media': addGroup(await api.selectMedia(), canvasInsertionPoint(value?.point)); break;
       case 'drop': {
         const files = value.files;
         const links = value.links || [];
@@ -5150,7 +5297,7 @@ async function run(action, value) {
         }
         break;
       }
-      case 'link': showLinkEditor(); break;
+      case 'link': showLinkEditor(undefined, value?.point); break;
       case 'replace-link': if (single) showLinkEditor(single); break;
       case 'repeat-action':
         if (gesture) break;
@@ -5159,8 +5306,7 @@ async function run(action, value) {
         else await lastRepeatableEdit.apply(single);
         break;
       case 'open-original': {
-        const target = value instanceof HTMLButtonElement ? single : contextReference;
-        const url = items.includes(target) ? originalReferenceLink(target) : null;
+        const url = originalReferenceLink(value?.source || single);
         if (url && api.openWebsite) await api.openWebsite(url);
         break;
       }
@@ -5174,17 +5320,14 @@ async function run(action, value) {
           toast('Copied ' + selected.size + (selected.size === 1 ? ' reference' : ' references'));
         }
         break;
-      case 'paste': await pasteReferences(); break;
+      case 'paste': await pasteReferences(canvasInsertionPoint(value?.point)); break;
       case 'duplicate': cloneGroup(items.filter(item => selected.has(item)), 24); break;
       case 'group': groupSelection(); break;
       case 'arrange-selection': openArrangeDialog(); break;
       case 'tag-selection': openReferenceTags(); break;
       case 'lock-selection': togglePositionLock(); break;
-      case 'offline-reference': await toggleOfflinePreview(single); break;
-      case 'context-offline-reference': await toggleOfflinePreview(contextReference); break;
-      case 'save-original-reference':
-        await saveOriginalReference(value instanceof HTMLButtonElement ? single : contextReference || single);
-        break;
+      case 'offline-reference': await toggleOfflinePreview(value?.source || single); break;
+      case 'save-original-reference': await saveOriginalReference(value?.source || single); break;
       case 'copy-media-image': await copyMediaImage(single); break;
       case 'drag-error': toast(String(value)); break;
       case 'ungroup': ungroupSelection(); break;
@@ -5213,8 +5356,7 @@ async function run(action, value) {
       }
       case 'palette': if (single?.type === 'image') await showPalette(single); break;
       case 'remove-background': showBackgroundRemoval(single); break;
-      case 'image-export-png': await exportImage(single, 'png'); break;
-      case 'image-export-jpg': await exportImage(single, 'jpg'); break;
+      case 'image-export': if (single?.type === 'image' && api.exportImage) openImageExport(single); break;
       case 'image-crop': case 'image-reset': case 'image-rotate': case 'image-flip-x': case 'image-flip-y':
         await editImageView(single, action); break;
       case 'export-selection':
@@ -5301,7 +5443,7 @@ async function run(action, value) {
         break;
       case 'board-menu': {
         const bounds = element('board-title').getBoundingClientRect();
-        await api.menu('board', { x: bounds.left, y: bounds.bottom, canUndo: Boolean(undoStack.length), canRedo: Boolean(redoStack.length) });
+        await api.menu('board', { x: bounds.left, y: bounds.bottom, canUndo: Boolean(undoStack.length), canRedo: Boolean(redoStack.length), helpShortcut: shortcuts.label('help') });
         break;
       }
       case 'help': shortcuts.open(); break;
@@ -5364,12 +5506,18 @@ document.addEventListener('click', event => {
   if (menu && action !== 'zoom-in' && action !== 'zoom-out') menu.hidePopover();
   run(action, button.dataset.color || button.dataset.shape || button);
 });
+function refreshIsolationLabel() {
+  element('selection-isolation-label').textContent = element('exit-isolation').hidden ? 'Isolate selection' : 'Show all';
+}
+
 selectionMenu.addEventListener('beforetoggle', event => {
-  if (event.newState === 'open') element('selection-isolation-label').textContent =
-    element('exit-isolation').hidden ? 'Isolate selection' : 'Show all';
+  if (event.newState !== 'open') return;
+  refreshIsolationLabel();
+  for (const group of selectionMenu.querySelectorAll('details[open]')) group.open = false;
+  selectionMenu.scrollTop = 0;
 });
 for (const menu of document.querySelectorAll('.status-menu')) {
-  const entries = () => [...menu.querySelectorAll('button:not([hidden], :disabled)')];
+  const entries = () => [...menu.querySelectorAll('button:not([hidden], :disabled), summary')].filter(entry => entry.getClientRects().length);
   const trigger = document.querySelector(`button[popovertarget="${menu.id}"]`);
   menu.addEventListener('toggle', () => {
     const open = menu.matches(':popover-open');
@@ -5418,6 +5566,16 @@ document.addEventListener('keydown', event => {
       event.preventDefault();
       run(action);
     }
+    return;
+  }
+  if (event.target === board && (key === 'contextmenu' || key === 'f10' && event.shiftKey)) {
+    event.preventDefault();
+    if (event.repeat) return;
+    const rect = board.getBoundingClientRect();
+    const card = selected.values().next().value?.node.getBoundingClientRect();
+    const x = card ? clamp(card.left + 12, rect.left + 8, rect.right - 8) : rect.left + rect.width / 2;
+    const y = card ? clamp(card.top + 12, rect.top + 8, rect.bottom - 8) : rect.top + rect.height / 2;
+    openCanvasContext(x, y, Boolean(selected.size || selectedSection));
     return;
   }
   if (key === ' ' && !canInterruptTyping && event.target.tagName !== 'BUTTON') {
@@ -5672,7 +5830,17 @@ for (const button of document.querySelectorAll('button[title]')) {
   if (button.closest('.titlebar')) button.dataset.tipSide = 'bottom';
 }
 api.onWindowState(refreshWindow);
-api.onCommand(run);
+api.onCommand((action, value) => {
+  if (action.startsWith('canvas:')) {
+    const point = canvasContextPoint;
+    canvasContextPoint = undefined;
+    run(action.slice('canvas:'.length), { point });
+  } else if (action.startsWith('source:')) {
+    const source = canvasContextSource;
+    canvasContextSource = null;
+    if (items.includes(source)) run(action.slice('source:'.length), { source });
+  } else run(action, value);
+});
 api.onFilesDropped?.(({ paths, x, y }) => run('drop', { files: paths, point: screenPoint({ clientX: x, clientY: y }) }));
 api.getWindowState().then(refreshWindow).catch(error => toast(error.message));
 renderView();

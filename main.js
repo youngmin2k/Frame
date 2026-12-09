@@ -391,35 +391,22 @@ function start() {
         divider, command('Save board', 'save'), command('Save board as…', 'save-as'),
         divider, command('Add media…', 'media'), command('Add link…', 'link'),
         divider, command('Organize board…', 'organize'), command('Board Health…', 'board-health'),
-        command('Keyboard shortcuts…', 'help'),
+        divider, command(options.helpShortcut ? `Keyboard shortcuts…\t${options.helpShortcut}` : 'Keyboard shortcuts…', 'help'),
       ];
-      const itemMenu = [
-        command('Paste', 'paste'),
-        command('Copy references', 'copy', { enabled: options.selected === true }),
-        command('Duplicate references', 'duplicate', { enabled: options.selected === true }),
-        command('Add media…', 'media'),
-        command('Add link…', 'link'),
-        command('Replace with link…', 'replace-link', { visible: options.replace === true }),
-        command('Open original in browser', 'open-original', { visible: options.openOriginal === true }),
-        { label: 'Edit image', visible: options.image === true, submenu: [
-          command('Crop…', 'image-crop'), command('Rotate right', 'image-rotate'),
-          command('Flip horizontally', 'image-flip-x'), command('Flip vertically', 'image-flip-y'),
-          command('Reset image edits', 'image-reset', { visible: options.imageEdited === true }),
-        ] },
-        command('Arrange…', 'arrange-selection', { visible: options.canArrange === true }),
-        command('Edit tags…', 'tag-selection', { visible: options.selected === true }),
-        command(options.unlockSelection ? 'Unlock position' : 'Lock position', 'lock-selection', { visible: options.canLock === true }),
-        command(options.offlineSaved ? 'Remove offline preview' : 'Save offline preview', 'context-offline-reference', { visible: options.offlineAvailable === true }),
-        command('Add note…', 'note'),
-        divider,
-        command('Edit video loop…', 'trim', { visible: options.video === true }),
-        command('Edit note…', 'note-edit', { visible: options.note === true }),
-        command(options.sectionSelected ? 'Delete section' : 'Delete reference', 'delete', {
-          enabled: options.sectionSelected === true || options.selected === true,
-        }),
-        command('Fit board to window', 'fit'),
+      const canvasMenu = [
+        command('Paste', 'canvas:paste'),
+        command('Add media…', 'canvas:media'),
+        command('Add link…', 'canvas:link'),
       ];
-      Menu.buildFromTemplate(kind === 'board' ? boardMenu : itemMenu).popup({
+      const selectionItem = ({ action, label, shortcut, enabled }) =>
+        command(shortcut ? `${label}\t${shortcut}` : label, action, { enabled });
+      const selectionMenu = (options.entries || []).map(entry => {
+        if (entry.separator) return divider;
+        if (entry.items) return { label: entry.label, submenu: entry.items.map(selectionItem) };
+        return selectionItem(entry);
+      });
+      const menus = { board: boardMenu, canvas: canvasMenu, selection: selectionMenu };
+      Menu.buildFromTemplate(menus[kind]).popup({
         window: mainWindow, x: Math.round(options.x), y: Math.round(options.y),
       });
     });

@@ -526,6 +526,47 @@ fn window_state(window: &WebviewWindow) -> Value {
     json!({"pinned":window.is_always_on_top().unwrap_or(false), "maximized":window.is_maximized().unwrap_or(false)})
 }
 
+#[derive(serde::Deserialize)]
+struct SelectionMenuCommand {
+    action: String,
+    label: String,
+    shortcut: Option<String>,
+    enabled: bool,
+}
+
+impl SelectionMenuCommand {
+    fn build(self, window: &WebviewWindow) -> Result<tauri::menu::MenuItem<tauri::Wry>, String> {
+        MenuItemBuilder::with_id(
+            self.action,
+            native_menu_label(&self.label, self.shortcut.as_deref()),
+        )
+        .enabled(self.enabled)
+        .build(window)
+        .map_err(err)
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum SelectionMenuEntry {
+    Command(SelectionMenuCommand),
+    Group {
+        label: String,
+        items: Vec<SelectionMenuCommand>,
+    },
+    Separator {
+        separator: bool,
+    },
+}
+
+fn native_menu_label(label: &str, shortcut: Option<&str>) -> String {
+    let label = label.replace('&', "&&");
+    match shortcut.filter(|text| !text.is_empty()) {
+        Some(shortcut) => format!("{label}\t{shortcut}"),
+        None => label,
+    }
+}
+
 fn popup(window: &WebviewWindow, state: &Runtime, value: &Value) -> Result<(), String> {
     let options = &value["options"];
     let mut menu = MenuBuilder::new(window);
@@ -563,112 +604,46 @@ fn popup(window: &WebviewWindow, state: &Runtime, value: &Value) -> Result<(), S
             .separator()
             .text("organize", "Organize board…")
             .text("board-health", "Board Health…")
-            .text("help", "Keyboard shortcuts…");
+            .separator()
+            .text(
+                "help",
+                native_menu_label("Keyboard shortcuts…", options["helpShortcut"].as_str()),
+            );
         #[cfg(windows)]
         {
             menu = menu
                 .text("associate-boards", "Associate .frame files with Windows")
                 .text("check-updates", "Check for updates…");
         }
-    } else {
+    } else if input(value, "kind") == "canvas" {
         menu = menu
-            .text("paste", "Paste")
-            .text("media", "Add media…")
-            .text("link", "Add link…")
-            .text("note", "Add note…")
-            .separator();
-        if options["selected"].as_bool() == Some(true) {
-            menu = menu
-                .text("copy", "Copy references")
-                .text("duplicate", "Duplicate references");
+            .text("canvas:paste", "Paste")
+            .text("canvas:media", "Add media…")
+            .text("canvas:link", "Add link…");
+    } else if input(value, "kind") == "selection" {
+        let entries: Vec<SelectionMenuEntry> =
+            serde_json::from_value(options["entries"].clone()).map_err(err)?;
+        for entry in entries {
+            match entry {
+                SelectionMenuEntry::Command(command) => {
+                    menu = menu.item(&command.build(window)?);
+                }
+                SelectionMenuEntry::Group { label, items } => {
+                    let mut submenu = SubmenuBuilder::new(window, label.replace('&', "&&"));
+                    for command in items {
+                        submenu = submenu.item(&command.build(window)?);
+                    }
+                    menu = menu.item(&submenu.build().map_err(err)?);
+                }
+                SelectionMenuEntry::Separator { separator } => {
+                    if separator {
+                        menu = menu.separator();
+                    }
+                }
+            }
         }
-        if options["sectionSelected"].as_bool() == Some(true) {
-            menu = menu.text("delete", "Delete section");
-        } else if options["selected"].as_bool() == Some(true) {
-            menu = menu.text("delete", "Delete reference");
-        }
-        if options["video"].as_bool() == Some(true) {
-            menu = menu.text("trim", "Edit video loop…");
-            let mut video = SubmenuBuilder::new(window, "Video")
-                .text("video-note-new", "Add note at playhead…");
-            if options["snapshot"].as_bool() == Some(true) {
-                video = video.text("video-snapshot", "Capture frame");
-            }
-            if options["compress"].as_bool() == Some(true) {
-                video = video.text("compress", "Compress video…");
-            }
-            menu = menu.item(&video.build().map_err(err)?);
-        }
-        if options["copyImage"].as_bool() == Some(true) {
-            let label = if options["image"].as_bool() == Some(true) { "Copy image" } else { "Copy video frame" };
-            menu = menu.text("copy-media-image", label);
-        }
-        if options["exportSelection"].as_bool() == Some(true) {
-            menu = menu.text("export-selection", "Export selection…");
-        }
-        if options["selected"].as_bool() == Some(true) {
-            let mut organize = SubmenuBuilder::new(window, "Organize")
-                .text("layer-front", "Bring to front")
-                .text("layer-back", "Send to back")
-                .text("tag-selection", "Edit tags…");
-            if options["canArrange"].as_bool() == Some(true) {
-                organize = organize.text("arrange-selection", "Arrange…");
-            }
-            if options["canGroup"].as_bool() == Some(true) {
-                organize = organize.text("group", "Group");
-            }
-            if options["canUngroup"].as_bool() == Some(true) {
-                organize = organize.text("ungroup", "Ungroup");
-            }
-            if options["canLock"].as_bool() == Some(true) {
-                let label = if options["unlockSelection"].as_bool() == Some(true) { "Unlock position" } else { "Lock position" };
-                organize = organize.text("lock-selection", label);
-            }
-            menu = menu.item(&organize.build().map_err(err)?);
-        }
-        if options["image"].as_bool() == Some(true) {
-            let mut edit = SubmenuBuilder::new(window, "Image")
-                .text("image-rotate", "Rotate right")
-                .text("image-flip-x", "Flip horizontally")
-                .text("image-flip-y", "Flip vertically")
-                .text("palette", "Extract color palette…");
-            #[cfg(windows)]
-            {
-                edit = edit.text("remove-background", "Remove Background…");
-            }
-            if options["imageEdited"].as_bool() == Some(true) {
-                edit = edit.separator().text("image-reset", "Reset image edits");
-            }
-            menu = menu.text("image-crop", "Crop image…").item(&edit.build().map_err(err)?);
-            menu = menu.item(
-                &SubmenuBuilder::new(window, "Export image")
-                    .text("image-export-png", "PNG…")
-                    .text("image-export-jpg", "JPG…")
-                    .build()
-                    .map_err(err)?,
-            );
-        }
-        if options["openOriginal"].as_bool() == Some(true) {
-            menu = menu.text("open-original", "Open original in browser");
-        }
-        if options["replace"].as_bool() == Some(true) || options["offlineAvailable"].as_bool() == Some(true) {
-            let mut source = SubmenuBuilder::new(window, "Source");
-            if options["replace"].as_bool() == Some(true) {
-                source = source.text("replace-link", "Replace with link…");
-            }
-            if options["offlineAvailable"].as_bool() == Some(true) {
-                let label = if options["offlineSaved"].as_bool() == Some(true) { "Remove offline preview" } else { "Save offline preview" };
-                source = source.text("context-offline-reference", label);
-            }
-            if options["saveOriginal"].as_bool() == Some(true) {
-                source = source.text("save-original-reference", "Save original in board");
-            }
-            menu = menu.item(&source.build().map_err(err)?);
-        }
-        if options["note"].as_bool() == Some(true) {
-            menu = menu.text("note-edit", "Edit note…");
-        }
-        menu = menu.separator().text("fit", "Fit board to window");
+    } else {
+        return Err("Unknown Frame menu.".into());
     }
     let menu = menu.build().map_err(err)?;
     window

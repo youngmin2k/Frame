@@ -122,10 +122,10 @@
     </section>
     <div class="ui-toolbar ui-popup selection-style" id="selection-style" role="group" aria-label="Format selection" hidden>
       <div class="selection-style-group" id="selected-shape-style" role="group" aria-label="Shape style" hidden>
-        <button class="ui-btn ui-btn--sm ui-btn--ghost" type="button" id="selected-shape-picker" data-action="shape-picker" aria-haspopup="dialog" aria-label="Change shape" title="Change shape"><i data-icon="rectangle"></i><i data-icon="chevron"></i></button>
+        <button class="ui-btn ui-btn--sm ui-btn--ghost" type="button" id="selected-shape-picker" data-action="shape-picker" aria-haspopup="dialog" aria-label="Choose shape"><i data-icon="rectangle"></i><span>Rectangle</span><i data-icon="chevron"></i></button>
         <button class="tool-color" type="button" id="selected-shape-fill" aria-label="Shape fill color" aria-haspopup="dialog" title="Shape fill color"></button>
-        <button class="tool-color" type="button" id="selected-shape-outline" aria-label="Shape outline color" aria-haspopup="dialog" title="Shape outline color"></button>
-        <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" type="button" data-action="shape-edit" aria-label="Edit shape style" title="Edit shape style"><i data-icon="shape-style"></i></button>
+        <button class="tool-color" type="button" id="selected-shape-outline" aria-label="Shape stroke color" aria-haspopup="dialog" title="Shape stroke color"></button>
+        <button class="ui-btn ui-btn--sm ui-btn--ghost" type="button" data-action="shape-edit" aria-label="Shape style" aria-haspopup="dialog"><i data-icon="shape-style"></i>Style</button>
         <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" type="button" id="selected-shape-label" data-action="note-edit" aria-label="Edit shape label" title="Edit shape label"><i data-icon="note"></i></button>
       </div>
       <div class="selection-style-group" id="selected-text-style" role="group" aria-label="Text style" hidden>
@@ -174,7 +174,9 @@
       </div>
       <div id="shape-options" class="ui-toolbar ui-popup tool-options" role="group" aria-label="Shape options" hidden>
         <button type="button" class="ui-btn ui-btn--sm ui-btn--ghost" id="new-shape-picker" data-action="shape-picker" aria-haspopup="dialog" aria-label="Choose shape"><i data-icon="rectangle"></i><span>Rectangle</span><i data-icon="chevron"></i></button>
-        <button type="button" class="ui-btn ui-btn--sm ui-btn--ghost" data-action="shape-defaults"><i data-icon="shape-style"></i>Style</button>
+        <button class="tool-color" type="button" id="new-shape-fill" aria-label="Shape fill color" aria-haspopup="dialog" title="Shape fill color"></button>
+        <button class="tool-color" type="button" id="new-shape-stroke" aria-label="Shape stroke color" aria-haspopup="dialog" title="Shape stroke color"></button>
+        <button type="button" class="ui-btn ui-btn--sm ui-btn--ghost" data-action="shape-defaults" aria-label="Shape style" aria-haspopup="dialog"><i data-icon="shape-style"></i>Style</button>
       </div>
       <div id="text-options" class="ui-toolbar ui-popup tool-options" role="group" aria-label="Text options" hidden>
         <div class="tool-color-row"><span id="text-color-label">Text color</span><button class="tool-color" type="button" id="text-color" value="#f2f2f2" aria-labelledby="text-color-label" aria-haspopup="dialog"></button></div>
@@ -187,58 +189,59 @@
     <div class="ui-toolbar" id="selection-actions" role="group" aria-label="Selection actions" hidden>
       <button class="ui-btn ui-btn--sm ui-btn--ghost" id="open-loop" data-action="trim" title="Edit video loop" hidden><i data-icon="repeat"></i>Loop</button>
       <button class="ui-btn ui-btn--sm ui-btn--ghost" id="review-motion" data-action="motion-review" hidden><i data-icon="motion-review"></i>Motion Review</button>
-      <button class="ui-btn ui-btn--sm ui-btn--ghost" id="edit-shape-style" data-action="shape-edit" hidden><i data-icon="shape-style"></i>Shape style</button>
       <button class="ui-btn ui-btn--sm ui-btn--ghost" id="crop-image" data-action="image-crop" hidden><i data-icon="crop"></i>Crop</button>
       <button class="ui-btn ui-btn--sm ui-btn--ghost" id="extract-palette" data-action="palette" aria-label="Extract color palette" hidden><i data-icon="palette"></i>Palette</button>
       <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="drag-original" type="button" title="Drag original files out" aria-label="Drag original files out" hidden><i data-icon="open-link"></i></button>
-      <button class="ui-btn ui-btn--sm ui-btn--ghost" id="selection-more" popovertarget="selection-menu" title="Selection actions" aria-label="Selection actions"><i data-icon="more"></i><span>Actions</span></button>
+      <button class="ui-btn ui-btn--sm ui-btn--ghost" id="selection-more" popovertarget="selection-menu" aria-label="Selection actions"><i data-icon="more"></i><span>Actions</span></button>
       <div class="ui-popup status-menu" id="selection-menu" popover data-side="top" role="group" aria-label="Selection actions">
-        <section class="selection-menu-group" id="image-actions" aria-label="Image" hidden>
-          <div class="ui-menu-label">Image</div>
+        <button class="ui-menu-item" id="menu-crop" type="button" data-action="image-crop" hidden><i data-icon="crop"></i>Crop image…</button>
+        <button class="ui-menu-item" id="menu-loop" type="button" data-action="trim" hidden><i data-icon="repeat"></i>Edit video loop…</button>
+        <button class="ui-menu-item" id="menu-edit-note" type="button" data-action="note-edit" hidden><i data-icon="note"></i><span>Edit note…</span></button>
+        <button class="ui-menu-item" id="group-selection" type="button" data-action="group" hidden><i data-icon="group"></i>Group <kbd class="ui-kbd menu-key" id="group-key">Ctrl G</kbd></button>
+        <button class="ui-menu-item" id="arrange-selection" type="button" data-action="arrange-selection" aria-haspopup="dialog" hidden><i data-icon="arrange"></i>Arrange…</button>
+        <button class="ui-menu-item" id="duplicate-selection" type="button" data-action="duplicate"><i data-icon="copy"></i>Duplicate <kbd class="ui-kbd menu-key" id="duplicate-key">Ctrl D</kbd></button>
+        <button class="ui-menu-item" id="replace-selection" type="button" data-action="replace-link" hidden><i data-icon="replace-link"></i>Replace with link…</button>
+        <button class="ui-menu-item" id="open-original-selection" type="button" data-action="open-original" hidden><i data-icon="open-link"></i>Open original in browser</button>
+        <details class="selection-menu-group" name="selection-action-group">
+          <summary class="ui-menu-item"><i data-icon="image"></i><span>Image</span><i data-icon="chevron" class="ui-menu-sub-arrow"></i></summary>
+          <button class="ui-menu-item" id="menu-palette" type="button" data-action="palette"><i data-icon="palette"></i><span>Extract color palette</span></button>
           <button class="ui-menu-item" type="button" id="remove-background-action" data-action="remove-background" aria-haspopup="dialog" hidden><i data-icon="remove-background"></i>Remove Background…</button>
           <button class="ui-menu-item" type="button" data-action="image-rotate"><i data-icon="reload"></i>Rotate right</button>
           <button class="ui-menu-item" type="button" data-action="image-flip-x"><i data-icon="flip-x"></i>Flip horizontally</button>
           <button class="ui-menu-item" type="button" data-action="image-flip-y"><i data-icon="flip-y"></i>Flip vertically</button>
           <button class="ui-menu-item" type="button" id="reset-image" data-action="image-reset" hidden><i data-icon="restart"></i>Reset image edits</button>
-        </section>
-        <section class="selection-menu-group" id="video-actions" aria-label="Video" hidden>
-          <div class="ui-menu-label">Video</div>
-        <button class="ui-menu-item" id="add-video-note" type="button" data-action="video-note-new" hidden><i data-icon="video-note"></i>Add note at playhead</button>
-        <button class="ui-menu-item" id="capture-video-frame" type="button" data-action="video-snapshot" hidden><i data-icon="snapshot"></i>Capture frame</button>
-        <button class="ui-menu-item" id="review-single-motion" type="button" data-action="motion-review" hidden><i data-icon="motion-review"></i>Motion Review</button>
-        <button class="ui-menu-item" id="compress-video" type="button" data-action="compress" hidden><i data-icon="compress"></i>Compress video</button>
-        </section>
-        <section class="selection-menu-group" id="export-actions" aria-label="Copy and export">
-          <div class="ui-menu-label">Copy &amp; export</div>
-        <button class="ui-menu-item" id="export-selection" type="button" data-action="export-selection" hidden><i data-icon="download"></i>Export selection…</button>
-        <button class="ui-menu-item" id="copy-media-image" type="button" data-action="copy-media-image" hidden><i data-icon="snapshot"></i><span>Copy image</span></button>
-        <button class="ui-menu-item" id="export-image-png" type="button" data-action="image-export-png" hidden><i data-icon="download"></i>Export as PNG…</button>
-        <button class="ui-menu-item" id="export-image-jpg" type="button" data-action="image-export-jpg" hidden><i data-icon="download"></i>Export as JPG…</button>
-        </section>
-        <section class="selection-menu-group" aria-label="Organize">
-          <div class="ui-menu-label">Organize</div>
-        <button class="ui-menu-item" id="arrange-selection" type="button" data-action="arrange-selection" aria-haspopup="dialog" hidden><i data-icon="arrange"></i>Arrange…</button>
-        <button class="ui-menu-item" id="tag-selection" type="button" data-action="tag-selection" aria-haspopup="dialog" hidden><i data-icon="tag"></i>Edit tags…</button>
-        <button class="ui-menu-item" id="lock-selection" type="button" data-action="lock-selection" hidden><i data-icon="lock"></i><span>Lock position</span></button>
-        <button class="ui-menu-item" id="group-selection" type="button" data-action="group" hidden><i data-icon="group"></i>Group <kbd class="ui-kbd menu-key" id="group-key">Ctrl G</kbd></button>
-        <button class="ui-menu-item" id="ungroup-selection" type="button" data-action="ungroup" hidden><i data-icon="ungroup"></i>Ungroup <kbd class="ui-kbd menu-key" id="ungroup-key">Ctrl Shift G</kbd></button>
-        <button class="ui-menu-item" type="button" data-action="layer-front"><i data-icon="layer-front"></i>Bring to front <kbd class="ui-kbd menu-key" id="layer-front-key">Ctrl Shift ]</kbd></button>
-        <button class="ui-menu-item" type="button" data-action="layer-back"><i data-icon="layer-back"></i>Send to back <kbd class="ui-kbd menu-key" id="layer-back-key">Ctrl Shift [</kbd></button>
-        <button class="ui-menu-item" type="button" data-action="isolate"><i data-icon="fit"></i><span id="selection-isolation-label">Isolate selection</span></button>
-        </section>
-        <section class="selection-menu-group" id="source-actions" aria-label="Source" hidden>
-          <div class="ui-menu-label">Source</div>
-        <button class="ui-menu-item" id="open-original-selection" type="button" data-action="open-original" hidden><i data-icon="open-link"></i>Open original in browser</button>
-        <button class="ui-menu-item" id="offline-reference" type="button" data-action="offline-reference" hidden><i data-icon="download"></i><span>Save offline preview</span></button>
-        <button class="ui-menu-item" id="save-original-reference" type="button" data-action="save-original-reference" hidden><i data-icon="download"></i>Save original in board</button>
-        <button class="ui-menu-item" id="replace-selection" type="button" data-action="replace-link" hidden><i data-icon="replace-link"></i>Replace with link…</button>
-        </section>
-        <section class="selection-menu-group" aria-label="Edit">
-          <div class="ui-menu-label">Edit</div>
+        </details>
+        <details class="selection-menu-group" name="selection-action-group">
+          <summary class="ui-menu-item"><i data-icon="play"></i><span>Video</span><i data-icon="chevron" class="ui-menu-sub-arrow"></i></summary>
+          <button class="ui-menu-item" id="add-video-note" type="button" data-action="video-note-new" hidden><i data-icon="video-note"></i>Add note at playhead…</button>
+          <button class="ui-menu-item" id="capture-video-frame" type="button" data-action="video-snapshot" hidden><i data-icon="snapshot"></i>Capture frame</button>
+          <button class="ui-menu-item" id="menu-motion-review" type="button" data-action="motion-review" hidden><i data-icon="motion-review"></i>Motion Review</button>
+          <button class="ui-menu-item" id="compress-video" type="button" data-action="compress" hidden><i data-icon="compress"></i>Compress video…</button>
+        </details>
+        <details class="selection-menu-group" name="selection-action-group">
+          <summary class="ui-menu-item"><i data-icon="download"></i><span>Copy &amp; export</span><i data-icon="chevron" class="ui-menu-sub-arrow"></i></summary>
+          <button class="ui-menu-item" id="export-image" type="button" data-action="image-export" aria-haspopup="dialog" hidden><i data-icon="download"></i>Export image…</button>
+          <button class="ui-menu-item" id="export-selection" type="button" data-action="export-selection" aria-haspopup="dialog" hidden><i data-icon="download"></i>Export selection…</button>
+          <button class="ui-menu-item" id="copy-media-image" type="button" data-action="copy-media-image" hidden><i data-icon="snapshot"></i><span>Copy image</span></button>
+          <button class="ui-menu-item" id="copy-selection" type="button" data-action="copy"><i data-icon="copy"></i>Copy references <kbd class="ui-kbd menu-key" id="copy-key">Ctrl C</kbd></button>
+        </details>
+        <details class="selection-menu-group" name="selection-action-group">
+          <summary class="ui-menu-item"><i data-icon="arrange"></i><span>Organize</span><i data-icon="chevron" class="ui-menu-sub-arrow"></i></summary>
+          <button class="ui-menu-item" id="tag-selection" type="button" data-action="tag-selection" aria-haspopup="dialog" hidden><i data-icon="tag"></i>Edit tags…</button>
+          <button class="ui-menu-item" id="lock-selection" type="button" data-action="lock-selection" hidden><i data-icon="lock"></i><span>Lock position</span></button>
+          <button class="ui-menu-item" id="ungroup-selection" type="button" data-action="ungroup" hidden><i data-icon="ungroup"></i>Ungroup <kbd class="ui-kbd menu-key" id="ungroup-key">Ctrl Shift G</kbd></button>
+          <button class="ui-menu-item" id="move-to-front" type="button" data-action="layer-front"><i data-icon="layer-front"></i>Bring to front <kbd class="ui-kbd menu-key" id="layer-front-key">Ctrl Shift ]</kbd></button>
+          <button class="ui-menu-item" id="move-to-back" type="button" data-action="layer-back"><i data-icon="layer-back"></i>Send to back <kbd class="ui-kbd menu-key" id="layer-back-key">Ctrl Shift [</kbd></button>
+          <button class="ui-menu-item" id="isolate-selection" type="button" data-action="isolate"><i data-icon="fit"></i><span id="selection-isolation-label">Isolate selection</span></button>
+        </details>
+        <details class="selection-menu-group" name="selection-action-group">
+          <summary class="ui-menu-item"><i data-icon="open-link"></i><span>Source</span><i data-icon="chevron" class="ui-menu-sub-arrow"></i></summary>
+          <button class="ui-menu-item" id="offline-reference" type="button" data-action="offline-reference" hidden><i data-icon="download"></i><span>Save offline preview</span></button>
+          <button class="ui-menu-item" id="save-original-reference" type="button" data-action="save-original-reference" hidden><i data-icon="download"></i>Save original in board</button>
+        </details>
         <button class="ui-menu-item" id="repeat-selection" type="button" data-action="repeat-action" hidden><i data-icon="repeat"></i><span id="repeat-label">Repeat last edit</span><kbd class="ui-kbd menu-key" id="repeat-key">Ctrl Shift R</kbd></button>
-        <button class="ui-menu-item" type="button" data-action="duplicate"><i data-icon="copy"></i>Duplicate <kbd class="ui-kbd menu-key" id="duplicate-key">Ctrl D</kbd></button>
+        <hr class="ui-separator">
         <button class="ui-menu-item ui-menu-item--danger" type="button" data-action="delete"><i data-icon="trash"></i><span id="selection-delete-label">Delete selection</span></button>
-        </section>
       </div>
     </div>
     <div class="status-right" role="group" aria-label="Canvas controls">
@@ -251,8 +254,6 @@
         <button class="ui-menu-item" type="button" data-action="zoom-reset"><i data-icon="square"></i>Reset to 100%</button>
         <button class="ui-menu-item" type="button" data-action="zoom-in"><i data-icon="zoom-in"></i>Zoom in</button>
         <button class="ui-menu-item" type="button" data-action="zoom-out"><i data-icon="zoom-out"></i>Zoom out</button>
-        <div class="ui-separator" role="separator"></div>
-        <button class="ui-menu-item" type="button" data-action="help"><i data-icon="help"></i>Keyboard shortcuts</button>
       </div>
       <button type="button" class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="canvas-only" data-action="canvas-only" aria-label="Canvas only" aria-pressed="false"><i data-icon="hide-interface"></i></button>
     </div>
@@ -502,11 +503,11 @@
         <button class="tool-color" type="button" id="shape-fill-color" aria-label="Fill color" aria-haspopup="dialog"></button>
       </div>
       <div class="shape-style-row">
-        <label><input class="ui-checkbox" type="checkbox" id="shape-outline-on"> Outline</label>
-        <button class="tool-color" type="button" id="shape-stroke-color" aria-label="Outline color" aria-haspopup="dialog"></button>
+        <label><input class="ui-checkbox" type="checkbox" id="shape-outline-on"> Stroke</label>
+        <button class="tool-color" type="button" id="shape-stroke-color" aria-label="Stroke color" aria-haspopup="dialog"></button>
       </div>
       <div class="shape-style-row">
-        <label for="shape-stroke-width">Outline width</label>
+        <label for="shape-stroke-width">Stroke width</label>
         <div class="ui-input-group shape-style-number">
           <input type="number" id="shape-stroke-width" min="0.5" max="64" step="any" required><span class="ui-input-group-text">px</span>
         </div>
@@ -517,7 +518,7 @@
           <input id="shape-corner-radius" type="number" min="0" max="4096" step="any" disabled><span class="ui-input-group-text">px</span>
         </div>
       </div>
-      <p id="shape-style-error" role="alert" hidden>Turn on Fill or Outline to show the shape.</p>
+      <p id="shape-style-error" role="alert" hidden>Turn on Fill or Stroke to show the shape.</p>
       <div class="editor-actions">
         <button class="ui-btn ui-btn--sm ui-btn--outline" type="button" data-action="dialog-close">Cancel</button>
         <button class="ui-btn ui-btn--sm ui-btn--primary" type="submit">Apply</button>
@@ -551,6 +552,17 @@
       <div class="editor-actions">
         <button class="ui-btn ui-btn--sm ui-btn--outline" id="picker-cancel" type="button">Cancel</button>
         <button class="ui-btn ui-btn--sm ui-btn--primary" id="picker-apply" type="submit">Apply</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog class="ui-dialog" id="image-export-dialog" aria-labelledby="image-export-title">
+    <form>
+      <header class="ui-dialog-header"><h2 class="ui-dialog-title" id="image-export-title">Export image</h2><button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" type="button" data-action="dialog-close" aria-label="Close export image"><i data-icon="close"></i></button></header>
+      <label class="ui-field"><span class="ui-label">Format</span><select class="ui-input" name="format" autofocus><option value="png">PNG</option><option value="jpg">JPG</option></select></label>
+      <p class="ui-small" id="image-export-error" role="alert" hidden></p>
+      <div class="editor-actions">
+        <button class="ui-btn ui-btn--sm ui-btn--outline" type="button" data-action="dialog-close">Cancel</button>
+        <button class="ui-btn ui-btn--sm ui-btn--primary" type="submit"><i data-icon="download"></i>Export image</button>
       </div>
     </form>
   </dialog>
