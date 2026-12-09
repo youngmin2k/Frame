@@ -148,22 +148,24 @@ function createFrameShortcuts(dialog, { isMac, onChange, setIcon }) {
     const control = { row, name, action, gesture };
     group.controls.push(control);
     if (!action) {
-      buttons.append(keycap(gesture));
+      const spacer = document.createElement('span');
+      spacer.className = 'shortcut-actions-spacer';
+      spacer.setAttribute('aria-hidden', 'true');
+      buttons.append(keycap(gesture), spacer);
       return;
     }
-    const edit = document.createElement('button');
-    edit.type = 'button';
-    edit.className = 'ui-btn ui-btn--sm ui-btn--ghost shortcut-edit';
     const keyDisplay = document.createElement('span');
     keyDisplay.className = 'shortcut-keys';
-    edit.append(keyDisplay, icon('pen'));
+    const edit = document.createElement('button');
+    edit.type = 'button';
+    edit.className = 'ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost shortcut-edit';
+    edit.append(icon('pen'));
     const reset = document.createElement('button');
     reset.type = 'button';
-    reset.className = 'ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost';
-    reset.title = `Reset ${name} to default`;
-    reset.setAttribute('aria-label', reset.title);
+    reset.className = 'ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost shortcut-reset';
+    reset.setAttribute('aria-label', `Reset ${name} to default`);
     reset.append(icon('reload'));
-    buttons.append(edit, reset);
+    buttons.append(keyDisplay, edit, reset);
     Object.assign(control, { edit, keyDisplay, reset });
     edit.addEventListener('click', () => {
       if (recording === control) {
@@ -215,7 +217,8 @@ function createFrameShortcuts(dialog, { isMac, onChange, setIcon }) {
         if (!active) for (const alternate of alternates) keyDisplay.append(keycap(alternate));
         edit.setAttribute('aria-pressed', String(active));
         edit.setAttribute('aria-label', `Change ${name} shortcut, ${primary}`);
-        reset.hidden = !overrides.has(action);
+        reset.disabled = !overrides.has(action);
+        reset.toggleAttribute('data-empty', !overrides.has(action));
       }
     }
     resetAll.disabled = !overrides.size;

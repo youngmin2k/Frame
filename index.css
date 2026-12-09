@@ -724,17 +724,20 @@ dl { display: grid; grid-template-columns: minmax(0, 1fr) max-content; gap: var(
 #shortcuts .shortcut-row { justify-content: space-between; padding: var(--ui-space-1) var(--ui-space-3); gap: var(--ui-space-1) var(--ui-space-2); border-block-start: 0; }
 #shortcuts .shortcut-row:not([hidden]) ~ .shortcut-row:not([hidden]) { border-block-start: 1px solid var(--ui-border); }
 .shortcut-controls, .shortcut-keys { display: flex; align-items: center; flex-wrap: wrap; gap: var(--ui-space-1); }
-.shortcut-edit { height: auto; min-height: var(--ui-h-sm); padding-block: var(--ui-space-1); padding-inline: var(--ui-space-2); white-space: normal; }
-.shortcut-edit .ui-kbd { white-space: nowrap; }
-#shortcuts .shortcut-row .shortcut-edit [data-icon="pen"] {
+#shortcuts .shortcut-keys .ui-kbd { white-space: nowrap; padding-inline: var(--ui-space-2); }
+.shortcut-actions-spacer { flex: none; inline-size: calc(var(--ui-h-sm) * 2 + var(--ui-space-1)); }
+#shortcuts .shortcut-row .shortcut-edit {
   opacity: 0;
+  pointer-events: none;
   transition: opacity var(--ui-dur-fast) var(--ui-ease);
 }
-#shortcuts .shortcut-row:is(:hover, :focus-within) .shortcut-edit [data-icon="pen"] {
+#shortcuts .shortcut-row:is(:hover, :focus-within) .shortcut-edit {
   opacity: 1;
+  pointer-events: auto;
 }
+#shortcuts .shortcut-row .shortcut-reset[data-empty] { visibility: hidden; }
 @media (hover: none) {
-  #shortcuts .shortcut-row .shortcut-edit [data-icon="pen"] { opacity: 1; }
+  #shortcuts .shortcut-row .shortcut-edit { opacity: 1; pointer-events: auto; }
 }
 #help footer { display: flex; justify-content: flex-end; }
 @media (max-width: 440px) {
