@@ -25,10 +25,16 @@ const canvasToggle = element('canvas-only');
 const selectionMenu = element('selection-menu');
 const selectionStyle = element('selection-style');
 const noteTranslateTarget = element('note-translate-target');
+const noteTranslateTargetLabel = element('note-translate-target-label');
+const noteTranslatePopover = element('note-translate-popover');
+const noteTranslateList = element('note-translate-list');
+const noteTranslateFooter = element('note-translate-footer');
+const noteTranslateClearAll = element('note-translate-clear-all');
 const noteTranslateRun = element('note-translate-run');
 const noteTranslateRunLabel = element('note-translate-run-label');
-const noteTranslateClear = element('note-translate-clear');
 const translateClearDialog = element('translate-clear-dialog');
+const translateClearTitle = element('translate-clear-title');
+const translateClearDescription = element('translate-clear-description');
 const translateClearConfirm = element('translate-clear-confirm');
 const cornerHandles = element('shape-corner-handles');
 let cornerDrag;
@@ -868,12 +874,16 @@ function refreshSelectionStyle() {
     selectionStyle.hidden = true;
     cornerHandles.hidden = true;
     element('selected-note-translate').hidden = true;
+    if (noteTranslatePopover.matches(':popover-open')) noteTranslatePopover.hidePopover();
     return;
   }
   const shaped = item.type === 'drawing';
   element('selected-shape-style').hidden = !shaped;
   element('selected-text-style').hidden = shaped && !(labelShape(item) && (item.shapeLabel || editingNote?.item === item));
   element('selected-note-translate').hidden = item.type !== 'text' || selectedSections.size > 0;
+  if (element('selected-note-translate').hidden && noteTranslatePopover.matches(':popover-open')) {
+    noteTranslatePopover.hidePopover();
+  }
   element('selected-note-fill').hidden = shaped;
   if (shaped) {
     const picker = element('selected-shape-picker');
@@ -911,19 +921,148 @@ const translationLanguages = [
   ['ro', 'Romanian'], ['sk', 'Slovak'], ['bg', 'Bulgarian'], ['hr', 'Croatian'],
 ];
 
-function fillTranslationLanguages() {
-  if (noteTranslateTarget.options.length) return;
-  for (const [code, name] of translationLanguages) {
-    const option = document.createElement('option');
-    option.value = code;
-    option.textContent = name;
-    noteTranslateTarget.append(option);
-  }
-  const stored = localStorage.getItem('frame.translate.target');
-  noteTranslateTarget.value = translationLanguages.some(([code]) => code === stored) ? stored : 'vi';
+const storedTarget = localStorage.getItem('frame.translate.target');
+let selectedTranslateTarget = translationLanguages.some(([code]) => code === storedTarget) ? storedTarget : 'vi';
+let downloadedPacks = new Set();
+let hasTranslationCache = false;
+let downloadingPack = null;
+let pendingPackRemoval = null;
+
+function languageName(code) {
+  return translationLanguages.find(([entry]) => entry === code)?.[1] || code;
 }
-fillTranslationLanguages();
-noteTranslateTarget.addEventListener('change', () => localStorage.setItem('frame.translate.target', noteTranslateTarget.value));
+
+function setTranslateTarget(code) {
+  selectedTranslateTarget = translationLanguages.some(([entry]) => entry === code) ? code : 'vi';
+  noteTranslateTargetLabel.textContent = languageName(selectedTranslateTarget);
+  localStorage.setItem('frame.translate.target', selectedTranslateTarget);
+  renderTranslateLanguages();
+}
+
+function openClearTranslationDialog(pack = null) {
+  pendingPackRemoval = pack;
+  if (pack) {
+    translateClearTitle.textContent = `Remove ${pack.name} language pack?`;
+    translateClearDescription.textContent = `This deletes the downloaded ${pack.name} pack to free disk space. Your notes and boards stay untouched, and you can download it again later.`;
+    translateClearConfirm.textContent = 'Remove pack';
+  } else {
+    translateClearTitle.textContent = 'Remove all downloaded language packs?';
+    translateClearDescription.textContent = 'This deletes the entire browser translation cache to free disk space. Your notes and boards stay untouched, and Edge or Chrome can download language packs again when you translate later.';
+    translateClearConfirm.textContent = 'Remove all cache';
+  }
+  if (noteTranslatePopover.matches(':popover-open')) noteTranslatePopover.hidePopover();
+  translateClearDialog.showModal();
+}
+
+function renderTranslateLanguages() {
+  const fragment = document.createDocumentFragment();
+  for (const [code, name] of translationLanguages) {
+    const row = document.createElement('div');
+    row.className = 'translate-lang-row';
+    const downloaded = downloadedPacks.has(code);
+    row.dataset.downloaded = String(downloaded);
+
+    const selectButton = document.createElement('button');
+    selectButton.type = 'button';
+    selectButton.className = 'ui-btn ui-btn--sm ui-btn--ghost ui-menu-item translate-lang-select';
+    selectButton.setAttribute('role', 'option');
+    selectButton.setAttribute('aria-selected', String(code === selectedTranslateTarget));
+    const label = document.createElement('span');
+    label.textContent = name;
+    selectButton.append(label);
+    if (code === selectedTranslateTarget) {
+      const check = document.createElement('i');
+      setIcon(check, 'check');
+      selectButton.append(check);
+    }
+    selectButton.addEventListener('click', () => {
+      setTranslateTarget(code);
+      noteTranslatePopover.hidePopover();
+    });
+    row.append(selectButton);
+
+    if (api.translationPacks) {
+      const action = document.createElement('button');
+      action.type = 'button';
+      action.className = 'ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost translate-lang-action';
+      if (downloaded) {
+        setIcon(action, 'trash');
+        action.setAttribute('aria-label', `Remove ${name} pack`);
+        action.title = `Remove ${name} language pack`;
+        action.disabled = Boolean(downloadingPack);
+        action.addEventListener('click', event => {
+          event.stopPropagation();
+          openClearTranslationDialog({ code, name });
+        });
+      } else {
+        setIcon(action, 'download');
+        const busy = downloadingPack === code;
+        action.disabled = Boolean(downloadingPack);
+        action.setAttribute('aria-label', busy ? `Downloading ${name} pack` : `Download ${name} pack`);
+        action.title = busy ? 'Downloading…' : `Download ${name} language pack`;
+        action.addEventListener('click', event => {
+          event.stopPropagation();
+          downloadLanguagePack(code, name);
+        });
+      }
+      row.append(action);
+    }
+
+    fragment.append(row);
+  }
+  noteTranslateList.replaceChildren(fragment);
+  noteTranslateFooter.hidden = !hasTranslationCache || !api.clearTranslationPacks;
+}
+
+async function refreshTranslationPacks() {
+  if (!api.translationPacks) return;
+  try {
+    const info = await api.translationPacks();
+    downloadedPacks = new Set(info?.downloaded || []);
+    hasTranslationCache = Boolean(info?.hasCache);
+    renderTranslateLanguages();
+  } catch {}
+}
+
+async function downloadLanguagePack(code, name) {
+  if (!api.downloadTranslationPack || downloadingPack) return;
+  downloadingPack = code;
+  renderTranslateLanguages();
+  const loading = `Downloading ${name} language pack…`;
+  toast(loading, 0);
+  try {
+    await api.downloadTranslationPack(code);
+    await refreshTranslationPacks();
+    toast(`${name} language pack downloaded`);
+  } catch (error) {
+    toast(String(error?.message || error));
+  } finally {
+    downloadingPack = null;
+    if (element('toast').textContent === loading) element('toast').hidden = true;
+    renderTranslateLanguages();
+  }
+}
+
+setTranslateTarget(selectedTranslateTarget);
+noteTranslateTarget.addEventListener('click', () => {
+  if (noteTranslateTarget.disabled) return;
+  if (noteTranslatePopover.matches(':popover-open')) {
+    noteTranslatePopover.hidePopover();
+    return;
+  }
+  renderTranslateLanguages();
+  noteTranslatePopover.showPopover({ source: noteTranslateTarget });
+  const rect = noteTranslateTarget.getBoundingClientRect();
+  const width = noteTranslatePopover.offsetWidth;
+  const height = noteTranslatePopover.offsetHeight;
+  const above = rect.top - height - 6;
+  noteTranslatePopover.style.left = clamp(rect.left, 8, Math.max(8, innerWidth - width - 8)) + 'px';
+  noteTranslatePopover.style.top = clamp(above >= 8 ? above : rect.bottom + 6, 8, Math.max(8, innerHeight - height - 8)) + 'px';
+  refreshTranslationPacks();
+});
+noteTranslatePopover.addEventListener('toggle', () => {
+  noteTranslateTarget.setAttribute('aria-expanded', String(noteTranslatePopover.matches(':popover-open')));
+});
 
 async function translateSelectedNote() {
   const item = styledSelection();
@@ -937,14 +1076,15 @@ async function translateSelectedNote() {
     toast('This note is longer than 5,000 characters');
     return;
   }
-  const target = noteTranslateTarget.value;
+  const target = selectedTranslateTarget;
   localStorage.setItem('frame.translate.target', target);
   noteTranslateRun.disabled = true;
   noteTranslateTarget.disabled = true;
-  noteTranslateClear.disabled = true;
+  if (noteTranslatePopover.matches(':popover-open')) noteTranslatePopover.hidePopover();
   noteTranslateRunLabel.textContent = 'Translating…';
   try {
     const translated = await api.translateText(text, target);
+    refreshTranslationPacks();
     if (!items.includes(item)) return;
     const current = (editingNote?.item === item ? item.media.innerText : item.path).trim();
     if (current !== text) {
@@ -967,24 +1107,31 @@ async function translateSelectedNote() {
   } finally {
     noteTranslateRun.disabled = false;
     noteTranslateTarget.disabled = false;
-    noteTranslateClear.disabled = false;
     noteTranslateRunLabel.textContent = 'Translate';
   }
 }
 
 noteTranslateRun.addEventListener('click', translateSelectedNote);
-noteTranslateClear.hidden = !api.clearTranslationPacks;
-noteTranslateClear.addEventListener('click', () => {
-  if (!api.clearTranslationPacks || noteTranslateClear.disabled) return;
-  translateClearDialog.showModal();
+noteTranslateClearAll.addEventListener('click', () => {
+  if (!api.clearTranslationPacks) return;
+  openClearTranslationDialog(null);
 });
 translateClearConfirm.addEventListener('click', async () => {
-  if (!api.clearTranslationPacks || translateClearConfirm.disabled) return;
+  if (translateClearConfirm.disabled) return;
   translateClearConfirm.disabled = true;
   try {
-    const result = await api.clearTranslationPacks();
-    translateClearDialog.close();
-    toast(result?.removed ? 'Downloaded language packs removed' : 'No downloaded language packs to remove');
+    if (pendingPackRemoval && api.removeTranslationPack) {
+      const pack = pendingPackRemoval;
+      const result = await api.removeTranslationPack(pack.code);
+      translateClearDialog.close();
+      await refreshTranslationPacks();
+      toast(result?.removed ? `${pack.name} language pack removed` : `${pack.name} language pack was not found`);
+    } else if (api.clearTranslationPacks) {
+      const result = await api.clearTranslationPacks();
+      translateClearDialog.close();
+      await refreshTranslationPacks();
+      toast(result?.removed ? 'Downloaded language packs removed' : 'No downloaded language packs to remove');
+    }
   } catch (error) {
     toast(String(error?.message || error));
   } finally {

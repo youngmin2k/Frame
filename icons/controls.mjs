@@ -1,5 +1,5 @@
 import {
-  createElement, AlignCenter, AlignLeft, AlignRight, ArrowUpRight, Bold, Bug, Camera, ChevronDown, ChevronUp, Circle, CircleHelp, Clapperboard, Copy, Diamond, Download, Ellipsis, Eraser, Focus, FolderOpen,
+  createElement, AlignCenter, AlignLeft, AlignRight, ArrowUpRight, Bold, Bug, Camera, Check, ChevronDown, ChevronUp, Circle, CircleHelp, Clapperboard, Copy, Diamond, Download, Ellipsis, Eraser, Focus, FolderOpen,
   BringToFront, Globe, Grid2X2, Group, Highlighter, Image, ImagePlus, Link2, LockKeyhole, LockKeyholeOpen, Maximize, MessageSquarePlus, Minimize, Minus, Minimize2, Paintbrush, Palette, PanelTopClose, PanelTopOpen, Pause, Pencil, Pin, Pipette, Play, Plus, SendToBack, Tag,
   RectangleHorizontal, Repeat2, Replace, RotateCw, Save, Search, Shapes, ShieldCheck, SkipBack, Trash2, Type, Volume2, VolumeX, X,
   Crop, FlipHorizontal2, FlipVertical2, Library, Scissors, SquareLetterS, StepBack, StepForward, Triangle, Ungroup, ZoomIn, ZoomOut,
@@ -11,7 +11,7 @@ const timelineMarker = [['path', {
 }]];
 
 const controls = {
-  chevron: ChevronDown, pin: Pin, minus: Minus, square: Maximize,
+  chevron: ChevronDown, check: Check, pin: Pin, minus: Minus, square: Maximize,
   restore: Minimize, close: X, pen: Pencil, marker: Highlighter, eraser: Eraser, note: Type, shape: Shapes,
   'shape-style': Paintbrush, crop: Crop, 'remove-background': Scissors,
   'flip-x': FlipHorizontal2, 'flip-y': FlipVertical2, library: Library,

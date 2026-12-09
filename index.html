@@ -143,9 +143,8 @@
       </div>
       <div class="selection-style-group" id="selected-note-translate" role="group" aria-label="Translate note" hidden>
         <span class="ui-small ui-muted" id="note-translate-label">Translate to</span>
-        <select class="ui-input ui-input--sm" id="note-translate-target" aria-labelledby="note-translate-label"></select>
+        <button class="ui-btn ui-btn--sm ui-btn--ghost" id="note-translate-target" type="button" aria-labelledby="note-translate-label" aria-haspopup="dialog" aria-expanded="false"><span id="note-translate-target-label">Vietnamese</span><i data-icon="chevron"></i></button>
         <button class="ui-btn ui-btn--sm ui-btn--ghost" id="note-translate-run" type="button" title="Translate with Edge or Chrome (the note text may be sent to a third-party service)"><i data-icon="website"></i><span id="note-translate-run-label">Translate</span></button>
-        <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="note-translate-clear" type="button" title="Remove downloaded language packs" aria-label="Remove downloaded language packs"><i data-icon="trash"></i></button>
       </div>
     </div>
     <nav id="tool-shelf" class="tool-shelf" aria-label="Canvas tools" tabindex="0" aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown Home">
@@ -595,6 +594,12 @@
     <input class="ui-input ui-input--sm" id="shape-search" type="search" placeholder="Find a shape" aria-label="Find a shape" autocomplete="off">
     <div class="shape-grid" role="group" aria-label="Available shapes"></div>
     <p id="shape-empty" hidden>No matching shapes</p>
+  </div>
+  <div class="ui-popup translate-picker" id="note-translate-popover" popover role="dialog" aria-label="Choose target language">
+    <div class="translate-lang-list" id="note-translate-list" role="listbox" aria-label="Target languages"></div>
+    <div class="translate-picker-footer" id="note-translate-footer" hidden>
+      <button class="ui-btn ui-btn--sm ui-btn--ghost" id="note-translate-clear-all" type="button"><i data-icon="trash"></i>Clear all cache</button>
+    </div>
   </div>
   <div class="ui-popup status-menu" id="video-note-menu" popover role="group" aria-label="Video note actions"></div>
   <dialog class="ui-dialog" id="video-note-editor" aria-labelledby="video-note-title">

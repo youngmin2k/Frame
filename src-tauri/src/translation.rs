@@ -1,7 +1,7 @@
 use chromiumoxide::cdp::js_protocol::runtime::EvaluateParams;
 use chromiumoxide::{Browser, BrowserConfig};
 use futures_util::StreamExt;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -73,6 +73,124 @@ pub fn clear_cache(profile: &Path) -> Result<bool, String> {
             .to_string()
     })?;
     Ok(true)
+}
+
+fn pack_roots(profile: &Path) -> [PathBuf; 2] {
+    let base = profile.join("browser-translation");
+    [
+        base.join("EdgeTranslateKitLanguagePack"),
+        base.join("TranslateKitLanguagePack"),
+    ]
+}
+
+fn dir_has_data(path: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(path) else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let entry_path = entry.path();
+        if let Ok(meta) = entry.metadata() {
+            if meta.is_file() && meta.len() > 0 {
+                return true;
+            }
+            if meta.is_dir() && dir_has_data(&entry_path) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn frame_language(browser_code: &str) -> &str {
+    match browser_code {
+        "zh" => "zh-CN",
+        "zh-Hant" => "zh-TW",
+        other => other,
+    }
+}
+
+fn parse_pack_pair(name: &str) -> Option<(&str, &str)> {
+    if let Some(rest) = name.strip_prefix("zh-Hant-") {
+        return (!rest.is_empty()).then_some(("zh-Hant", rest));
+    }
+    if let Some(rest) = name.strip_suffix("-zh-Hant") {
+        return (!rest.is_empty()).then_some((rest, "zh-Hant"));
+    }
+    let (src, dst) = name.split_once('-')?;
+    if src.is_empty() || dst.is_empty() || dst.contains('-') {
+        return None;
+    }
+    Some((src, dst))
+}
+
+pub fn list_packs(profile: &Path) -> Value {
+    let mut downloaded = std::collections::BTreeSet::new();
+    for root in pack_roots(profile) {
+        let Ok(entries) = std::fs::read_dir(&root) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_dir() {
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if let Some((_, dst)) = parse_pack_pair(name) {
+                if dir_has_data(&path) {
+                    downloaded.insert(frame_language(dst).to_string());
+                }
+            }
+        }
+    }
+    let has_cache = profile.join("browser-translation").exists();
+    json!({
+        "downloaded": downloaded.into_iter().collect::<Vec<_>>(),
+        "hasCache": has_cache
+    })
+}
+
+pub fn remove_pack(profile: &Path, target: &str) -> Result<bool, String> {
+    let target = valid_target(target)?;
+    let browser_target = browser_language(target);
+    let mut removed = false;
+    for root in pack_roots(profile) {
+        let Ok(entries) = std::fs::read_dir(&root) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_dir() {
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if parse_pack_pair(name).is_some_and(|(_, dst)| dst == browser_target) {
+                std::fs::remove_dir_all(&path).map_err(|_| {
+                    "Could not remove this language pack. Close any running translation and try again."
+                        .to_string()
+                })?;
+                removed = true;
+            }
+        }
+    }
+    Ok(removed)
+}
+
+pub async fn download_pack(profile: &Path, target: &str) -> Result<(), String> {
+    let target = valid_target(target)?;
+    let browser_target = browser_language(target);
+    let source = if browser_target == "en" { "es" } else { "en" };
+    let browser = find_browser().ok_or_else(|| "Edge or Chrome was not found".to_string())?;
+    let profile_dir = profile.join("browser-translation");
+    std::fs::create_dir_all(&profile_dir)
+        .map_err(|_| "Could not prepare browser translation".to_string())?;
+    let (port, stop) = start_blank_server()?;
+    let result = browser_download_cdp(&browser, &profile_dir, port, source, browser_target).await;
+    stop.store(true, Ordering::Relaxed);
+    result
 }
 
 fn validate_text(text: &str) -> Result<&str, String> {
@@ -329,6 +447,53 @@ async fn browser_translate_cdp(
 
 const BROWSER_TRANSLATE_SCRIPT: &str = r##"; let source = 'en'; if (typeof LanguageDetector === 'function') { try { const detector = await LanguageDetector.create(); const detected = await detector.detect(chunks.join('\n')); if (detected?.[0]?.detectedLanguage) source = detected[0].detectedLanguage; } catch {} } const translator = await Translator.create({ sourceLanguage: source, targetLanguage: target }); if (translator.ready) { try { await translator.ready; } catch {} } const parts = []; for (const chunk of chunks) parts.push(await translator.translate(chunk)); return parts.join('\n'); })()"##;
 
+async fn browser_download_cdp(
+    browser: &Path,
+    profile: &Path,
+    port: u16,
+    source: &str,
+    target: &str,
+) -> Result<(), String> {
+    let source_json = serde_json::to_string(source)
+        .map_err(|_| "Could not download this language pack".to_string())?;
+    let target_json = serde_json::to_string(target)
+        .map_err(|_| "Could not download this language pack".to_string())?;
+    let expression = format!(
+        "(async () => {{ if (typeof Translator !== 'function') throw new Error('unavailable'); const translator = await Translator.create({{ sourceLanguage: {source_json}, targetLanguage: {target_json} }}); if (translator.ready) {{ await translator.ready; }} return true; }})()"
+    );
+    let config = BrowserConfig::builder()
+        .chrome_executable(browser.to_path_buf())
+        .user_data_dir(profile.to_path_buf())
+        .build()
+        .map_err(|_| "Could not open Edge or Chrome".to_string())?;
+    let (mut browser, mut handler) = Browser::launch(config)
+        .await
+        .map_err(|_| "Could not open Edge or Chrome".to_string())?;
+    let handler_task = tauri::async_runtime::spawn(async move {
+        while handler.next().await.is_some() {}
+    });
+    let page = browser
+        .new_page(format!("http://127.0.0.1:{port}/"))
+        .await
+        .map_err(|_| "Could not download this language pack".to_string())?;
+    let mut params = EvaluateParams::new(expression);
+    params.await_promise = Some(true);
+    params.return_by_value = Some(true);
+    params.user_gesture = Some(true);
+    let evaluation = page.evaluate_expression(params).await;
+    let _ = browser.close().await;
+    handler_task.abort();
+    let ok = evaluation
+        .ok()
+        .and_then(|eval| eval.into_value::<bool>().ok())
+        .unwrap_or(false);
+    if ok {
+        Ok(())
+    } else {
+        Err("Could not download this language pack with Edge or Chrome".into())
+    }
+}
+
 
 #[cfg(test)]
 mod tests {
@@ -526,6 +691,36 @@ mod tests {
         assert!(!cache.exists());
         assert!(recent.is_file());
         assert!(recovery.join("draft.json").is_file());
+    }
+
+    #[test]
+    fn lists_and_removes_individual_language_packs() {
+        let dir = tempfile::tempdir().unwrap();
+        let profile = dir.path();
+        let pack_root = profile
+            .join("browser-translation")
+            .join("EdgeTranslateKitLanguagePack");
+        std::fs::create_dir_all(pack_root.join("en-zh")).unwrap();
+        std::fs::create_dir_all(pack_root.join("en-zh-Hant")).unwrap();
+        std::fs::create_dir_all(pack_root.join("en-vi")).unwrap();
+        std::fs::write(pack_root.join("en-zh").join("model.bin"), b"data").unwrap();
+        std::fs::write(pack_root.join("en-zh-Hant").join("model.bin"), b"data").unwrap();
+        // Empty placeholder folder should not count as downloaded.
+
+        let listed = list_packs(profile);
+        let downloaded: Vec<String> = listed["downloaded"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(downloaded, vec!["zh-CN", "zh-TW"]);
+        assert_eq!(listed["hasCache"], json!(true));
+
+        assert!(remove_pack(profile, "zh-CN").unwrap());
+        assert!(!pack_root.join("en-zh").exists());
+        assert!(pack_root.join("en-zh-Hant").exists());
+        assert!(!remove_pack(profile, "ja").unwrap());
     }
 
 }

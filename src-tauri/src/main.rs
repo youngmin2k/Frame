@@ -821,6 +821,28 @@ async fn frame_request(
                     .map_err(err)??;
             Ok(json!({ "removed": removed }))
         }
+        "translation-packs" => {
+            let profile = state.profile.clone();
+            Ok(
+                tauri::async_runtime::spawn_blocking(move || translation::list_packs(&profile))
+                    .await
+                    .map_err(err)?,
+            )
+        }
+        "download-translation-pack" => {
+            translation::download_pack(&state.profile, input(&payload, "target")).await?;
+            Ok(Value::Null)
+        }
+        "remove-translation-pack" => {
+            let profile = state.profile.clone();
+            let target = input(&payload, "target").to_string();
+            let removed = tauri::async_runtime::spawn_blocking(move || {
+                translation::remove_pack(&profile, &target)
+            })
+            .await
+            .map_err(err)??;
+            Ok(json!({ "removed": removed }))
+        }
         #[cfg(windows)]
         "install-update" => {
             if state.dirty.load(Ordering::Acquire) || state.closing.load(Ordering::Acquire) {
