@@ -4,6 +4,21 @@ use std::time::Duration;
 const ENDPOINT: &str = "https://api.mymemory.translated.net/get";
 const MAX_CHARS: usize = 5_000;
 const CHUNK_BYTES: usize = 480;
+const QUOTA_ERROR: &str =
+    "The free translation limit for today has been reached. Try again tomorrow.";
+
+fn mentions_quota(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    lower.contains("free translations") || lower.contains("quota")
+}
+
+fn quota_finished(value: &Value) -> bool {
+    match &value["quotaFinished"] {
+        Value::Bool(finished) => *finished,
+        Value::String(finished) => finished.eq_ignore_ascii_case("true"),
+        _ => false,
+    }
+}
 
 pub async fn translate(
     client: &reqwest::Client,
@@ -116,15 +131,17 @@ pub(crate) fn parse_response(value: &Value, http_status: u16) -> Result<String, 
             .filter(|detail| !detail.is_empty())
             .unwrap_or(translated.as_str())
             .trim();
-        let lower = detail.to_ascii_lowercase();
-        return Err(if lower.contains("free translations") || lower.contains("quota") {
-            "The free translation limit for today has been reached. Try again tomorrow.".into()
+        return Err(if mentions_quota(detail) {
+            QUOTA_ERROR.into()
         } else {
             "The translation service returned an error".into()
         });
     }
     if translated.is_empty() {
         return Err("The translation service returned an empty result".into());
+    }
+    if quota_finished(value) || mentions_quota(&translated) {
+        return Err(QUOTA_ERROR.into());
     }
     Ok(translated)
 }
@@ -179,6 +196,38 @@ mod tests {
         });
         let error = parse_response(&value, 200).unwrap_err();
         assert!(error.contains("free translation limit"));
+    }
+
+    #[test]
+    fn parses_a_string_quota_status() {
+        let value = json!({
+            "responseData": { "translatedText": "" },
+            "responseStatus": "403",
+            "responseDetails": "MYMEMORY WARNING: YOU USED ALL AVAILABLE FREE TRANSLATIONS FOR TODAY"
+        });
+        assert_eq!(parse_response(&value, 200).unwrap_err(), QUOTA_ERROR);
+    }
+
+    #[test]
+    fn treats_quota_flags_and_warnings_in_success_responses_as_a_quota_error() {
+        let flagged = json!({
+            "responseData": { "translatedText": "Xin chào" },
+            "responseStatus": 200,
+            "quotaFinished": true
+        });
+        assert_eq!(parse_response(&flagged, 200).unwrap_err(), QUOTA_ERROR);
+        let flagged_string = json!({
+            "responseData": { "translatedText": "Xin chào" },
+            "responseStatus": 200,
+            "quotaFinished": "true"
+        });
+        assert_eq!(parse_response(&flagged_string, 200).unwrap_err(), QUOTA_ERROR);
+        let warned = json!({
+            "responseData": { "translatedText": "MYMEMORY WARNING: YOU USED ALL AVAILABLE FREE TRANSLATIONS FOR TODAY" },
+            "responseStatus": 200,
+            "quotaFinished": true
+        });
+        assert_eq!(parse_response(&warned, 200).unwrap_err(), QUOTA_ERROR);
     }
 
     #[test]

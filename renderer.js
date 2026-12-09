@@ -937,10 +937,16 @@ async function translateSelectedNote() {
   const target = noteTranslateTarget.value;
   localStorage.setItem('frame.translate.target', target);
   noteTranslateRun.disabled = true;
+  noteTranslateTarget.disabled = true;
   noteTranslateRunLabel.textContent = 'Translating…';
   try {
     const translated = await api.translateText(text, target);
     if (!items.includes(item)) return;
+    const current = (editingNote?.item === item ? item.media.innerText : item.path).trim();
+    if (current !== text) {
+      toast('The note changed before the translation finished');
+      return;
+    }
     if (editingNote?.item === item) {
       editingNote.note.textContent = translated;
       resizeNote();
@@ -956,6 +962,7 @@ async function translateSelectedNote() {
     toast(String(error?.message || error));
   } finally {
     noteTranslateRun.disabled = false;
+    noteTranslateTarget.disabled = false;
     noteTranslateRunLabel.textContent = 'Translate';
   }
 }
