@@ -807,6 +807,7 @@ async fn frame_request(
         "installed-release" => Ok(state.installed_release.clone()),
         "translate-text" => translation::translate(
             &state.client,
+            &state.profile,
             input(&payload, "text"),
             input(&payload, "target"),
         )

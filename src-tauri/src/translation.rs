@@ -1,4 +1,15 @@
+use chromiumoxide::cdp::js_protocol::runtime::EvaluateParams;
+use chromiumoxide::{Browser, BrowserConfig};
+use futures_util::StreamExt;
 use serde_json::Value;
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
+use std::thread;
 use std::time::Duration;
 
 const ENDPOINT: &str = "https://api.mymemory.translated.net/get";
@@ -22,11 +33,17 @@ fn quota_finished(value: &Value) -> bool {
 
 pub async fn translate(
     client: &reqwest::Client,
+    profile: &Path,
     text: &str,
     target: &str,
 ) -> Result<String, String> {
     let text = validate_text(text)?;
     let target = valid_target(target)?;
+    if let Ok(translated) = browser_translate(&profile.join("browser-translation"), text, target).await {
+        if !translated.trim().is_empty() {
+            return Ok(translated);
+        }
+    }
     let mut parts = Vec::new();
     for chunk in chunk_text(text, CHUNK_BYTES) {
         parts.push(translate_chunk(client, &chunk, target).await?);
@@ -141,6 +158,144 @@ pub(crate) fn parse_response(value: &Value, http_status: u16) -> Result<String, 
     }
     Ok(translated)
 }
+
+async fn browser_translate(profile: &Path, text: &str, target: &str) -> Result<String, String> {
+    let browser = find_browser().ok_or_else(|| "Edge or Chrome was not found".to_string())?;
+    std::fs::create_dir_all(profile)
+        .map_err(|_| "Could not prepare browser translation".to_string())?;
+    let (port, stop) = start_blank_server()?;
+    let result = browser_translate_cdp(&browser, profile, port, text, target).await;
+    stop.store(true, Ordering::Relaxed);
+    result
+}
+
+fn find_browser() -> Option<PathBuf> {
+    let mut candidates = Vec::new();
+    for variable in ["ProgramFiles(x86)", "ProgramFiles"] {
+        if let Some(root) = std::env::var_os(variable) {
+            let base = PathBuf::from(root);
+            candidates.push(base.join("Microsoft\\Edge\\Application\\msedge.exe"));
+            candidates.push(base.join("Google\\Chrome\\Application\\chrome.exe"));
+        }
+    }
+    candidates.into_iter().find(|path| path.is_file())
+}
+
+fn browser_language(code: &str) -> &str {
+    match code {
+        "zh-CN" => "zh",
+        "zh-TW" => "zh-Hant",
+        other => other,
+    }
+}
+
+fn start_blank_server() -> Result<(u16, Arc<AtomicBool>), String> {
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .map_err(|_| "Could not start browser translation".to_string())?;
+    listener
+        .set_nonblocking(true)
+        .map_err(|_| "Could not start browser translation".to_string())?;
+    let port = listener
+        .local_addr()
+        .map_err(|_| "Could not start browser translation".to_string())?
+        .port();
+    let stop = Arc::new(AtomicBool::new(false));
+    let server_stop = stop.clone();
+    thread::spawn(move || serve_blank_page(listener, server_stop));
+    Ok((port, stop))
+}
+
+fn serve_blank_page(listener: TcpListener, stop: Arc<AtomicBool>) {
+    while !stop.load(Ordering::Relaxed) {
+        match listener.accept() {
+            Ok((mut stream, _)) => {
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+                let mut buffer = [0u8; 8192];
+                let _ = stream.read(&mut buffer);
+                respond(
+                    &mut stream,
+                    200,
+                    "text/html; charset=utf-8",
+                    b"<!doctype html><html><body></body></html>",
+                );
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                thread::sleep(Duration::from_millis(25));
+            }
+            Err(_) => break,
+        }
+    }
+}
+
+fn respond(stream: &mut TcpStream, status: u16, content_type: &str, body: &[u8]) {
+    let reason = match status {
+        200 => "OK",
+        404 => "Not Found",
+        _ => "Error",
+    };
+    let head = format!(
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    let _ = stream.write_all(head.as_bytes());
+    let _ = stream.write_all(body);
+    let _ = stream.flush();
+}
+
+async fn browser_translate_cdp(
+    browser: &Path,
+    profile: &Path,
+    port: u16,
+    text: &str,
+    target: &str,
+) -> Result<String, String> {
+    let chunks = chunk_text(text, 1800);
+    let chunks_json =
+        serde_json::to_string(&chunks).map_err(|_| "Browser translation failed".to_string())?;
+    let target_json = serde_json::to_string(browser_language(target))
+        .map_err(|_| "Browser translation failed".to_string())?;
+    let mut expression = String::from("(async () => { const chunks = ");
+    expression.push_str(&chunks_json);
+    expression.push_str("; const target = ");
+    expression.push_str(&target_json);
+    expression.push_str(BROWSER_TRANSLATE_SCRIPT);
+    let config = BrowserConfig::builder()
+        .chrome_executable(browser.to_path_buf())
+        .user_data_dir(profile.to_path_buf())
+        .build()
+        .map_err(|_| "Could not open Edge or Chrome".to_string())?;
+    let (mut browser, mut handler) = Browser::launch(config)
+        .await
+        .map_err(|_| "Could not open Edge or Chrome".to_string())?;
+    let handler_task = tauri::async_runtime::spawn(async move {
+        while handler.next().await.is_some() {}
+    });
+    let page = browser
+        .new_page(format!("http://127.0.0.1:{port}/"))
+        .await
+        .map_err(|_| "Browser translation failed".to_string())?;
+    let mut params = EvaluateParams::new(expression);
+    params.await_promise = Some(true);
+    params.return_by_value = Some(true);
+    params.user_gesture = Some(true);
+    let evaluation = page
+        .evaluate_expression(params)
+        .await
+        .map_err(|_| "Browser translation failed".to_string())?;
+    let translated: String = evaluation
+        .into_value()
+        .map_err(|_| "Browser translation failed".to_string())?;
+    let _ = browser.close().await;
+    handler_task.abort();
+    if translated.trim().is_empty() {
+        Err("The translation service returned an empty result".into())
+    } else {
+        Ok(translated)
+    }
+}
+
+const BROWSER_TRANSLATE_SCRIPT: &str = r##"; let source = 'en'; if (typeof LanguageDetector === 'function') { try { const detector = await LanguageDetector.create(); const detected = await detector.detect(chunks.join('\n')); if (detected?.[0]?.detectedLanguage) source = detected[0].detectedLanguage; } catch {} } const translator = await Translator.create({ sourceLanguage: source, targetLanguage: target }); if (translator.ready) { try { await translator.ready; } catch {} } const parts = []; for (const chunk of chunks) parts.push(await translator.translate(chunk)); return parts.join('\n'); })()"##;
+
 
 #[cfg(test)]
 mod tests {
@@ -298,4 +453,12 @@ mod tests {
         assert!(valid_target("vi").is_ok());
         assert!(valid_target("zh-CN").is_ok());
     }
+
+    #[test]
+    fn maps_browser_languages() {
+        assert_eq!(browser_language("zh-CN"), "zh");
+        assert_eq!(browser_language("zh-TW"), "zh-Hant");
+        assert_eq!(browser_language("vi"), "vi");
+    }
+
 }
