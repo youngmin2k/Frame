@@ -6,10 +6,10 @@ const MAX_CHARS: usize = 5_000;
 const CHUNK_BYTES: usize = 480;
 const QUOTA_ERROR: &str =
     "The free translation limit for today has been reached. Try again tomorrow.";
+const QUOTA_WARNING: &str = "used all available free translations";
 
-fn mentions_quota(text: &str) -> bool {
-    let lower = text.to_ascii_lowercase();
-    lower.contains("free translations") || lower.contains("quota")
+fn has_quota_warning(text: &str) -> bool {
+    text.to_ascii_lowercase().contains(QUOTA_WARNING)
 }
 
 fn quota_finished(value: &Value) -> bool {
@@ -126,12 +126,8 @@ pub(crate) fn parse_response(value: &Value, http_status: u16) -> Result<String, 
         .trim()
         .to_string();
     if http_status != 200 || response_status != 200 {
-        let detail = value["responseDetails"]
-            .as_str()
-            .filter(|detail| !detail.is_empty())
-            .unwrap_or(translated.as_str())
-            .trim();
-        return Err(if mentions_quota(detail) {
+        let details = value["responseDetails"].as_str().unwrap_or("");
+        return Err(if has_quota_warning(details) || has_quota_warning(&translated) {
             QUOTA_ERROR.into()
         } else {
             "The translation service returned an error".into()
@@ -140,7 +136,7 @@ pub(crate) fn parse_response(value: &Value, http_status: u16) -> Result<String, 
     if translated.is_empty() {
         return Err("The translation service returned an empty result".into());
     }
-    if quota_finished(value) || mentions_quota(&translated) {
+    if quota_finished(value) || has_quota_warning(&translated) {
         return Err(QUOTA_ERROR.into());
     }
     Ok(translated)
@@ -228,6 +224,25 @@ mod tests {
             "quotaFinished": true
         });
         assert_eq!(parse_response(&warned, 200).unwrap_err(), QUOTA_ERROR);
+        let warned_text = json!({
+            "responseData": { "translatedText": "MYMEMORY WARNING: YOU USED ALL AVAILABLE FREE TRANSLATIONS FOR TODAY" },
+            "responseStatus": 200,
+            "responseDetails": ""
+        });
+        assert_eq!(parse_response(&warned_text, 200).unwrap_err(), QUOTA_ERROR);
+    }
+
+    #[test]
+    fn keeps_a_translation_that_mentions_quota() {
+        let value = json!({
+            "responseData": { "translatedText": "The quota is the maximum allowed amount." },
+            "responseStatus": 200,
+            "responseDetails": ""
+        });
+        assert_eq!(
+            parse_response(&value, 200).unwrap(),
+            "The quota is the maximum allowed amount."
+        );
     }
 
     #[test]
