@@ -19,3 +19,10 @@
     !insertmacro FrameBoardAssociation "unregister"
   ${EndIf}
 !macroend
+
+!macro NSIS_HOOK_POSTUNINSTALL
+  ${If} $UpdateMode != 1
+    SetShellVarContext current
+    RmDir /r "$LOCALAPPDATA\${BUNDLEID}\browser-translation"
+  ${EndIf}
+!macroend
