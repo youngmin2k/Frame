@@ -964,7 +964,7 @@ function renderTranslateLanguages() {
 
     const selectButton = document.createElement('button');
     selectButton.type = 'button';
-    selectButton.className = 'ui-btn ui-btn--sm ui-btn--ghost ui-menu-item translate-lang-select';
+    selectButton.className = 'ui-menu-item translate-lang-select';
     selectButton.setAttribute('role', 'option');
     selectButton.setAttribute('aria-selected', String(code === selectedTranslateTarget));
     const label = document.createElement('span');
@@ -984,7 +984,7 @@ function renderTranslateLanguages() {
     if (api.translationPacks) {
       const action = document.createElement('button');
       action.type = 'button';
-      action.className = 'ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost translate-lang-action';
+      action.className = 'translate-lang-action';
       if (downloaded) {
         setIcon(action, 'trash');
         action.setAttribute('aria-label', `Remove ${name} pack`);
