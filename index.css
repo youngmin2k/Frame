@@ -164,6 +164,10 @@ i[data-icon] { display: inline-grid; place-items: center; flex: none; pointer-ev
 #shape-empty { padding: var(--ui-space-2); color: var(--ui-fg-muted); }
 #world { position: absolute; inset: 0; transform-origin: 0 0; pointer-events: none; }
 #section-layer { position: absolute; inset: 0; pointer-events: none; }
+#section-drop-outline {
+  position: absolute; border: calc(1px / var(--scale)) dashed var(--ui-primary);
+  border-radius: var(--section-radius);
+}
 .section-frame {
   position: absolute; pointer-events: none; border: calc(1px / var(--scale)) solid var(--section-color, var(--ui-border-hover));
   border-radius: var(--section-radius);

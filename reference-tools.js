@@ -94,6 +94,78 @@ function masonryOrder(cards) {
   return [...cards].sort((a, b) => a.y - b.y || a.x - b.x);
 }
 
+function boxesOverlap(a, b) {
+  return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
+}
+
+function nearestSectionPlacement(group, box, residents) {
+  const maxX = box.x + box.width - group.width;
+  const maxY = box.y + box.height - group.height;
+  if (maxX < box.x || maxY < box.y) return null;
+  if (group.x >= box.x && group.x <= maxX && group.y >= box.y && group.y <= maxY &&
+    !residents.some(item => boxesOverlap(group, item))) return { x: group.x, y: group.y };
+
+  const obstacles = residents.map(item => ({
+    left: item.x - group.width, right: item.x + item.width,
+    top: item.y - group.height, bottom: item.y + item.height,
+  })).sort((a, b) => a.top - b.top);
+  const preferredX = clamp(group.x, box.x, maxX);
+  const preferredY = clamp(group.y, box.y, maxY);
+  const columns = new Set([preferredX, box.x, maxX]);
+  for (const { left, right } of obstacles) {
+    if (left > box.x && left < maxX) columns.add(left);
+    if (right > box.x && right < maxX) columns.add(right);
+  }
+  let best = null;
+  let distance = Infinity;
+  for (const x of [...columns].sort((a, b) => Math.abs(group.x - a) - Math.abs(group.x - b))) {
+    const dxSquared = (x - group.x) ** 2;
+    if (dxSquared >= distance) break;
+    const consider = y => {
+      const next = dxSquared + (y - group.y) ** 2;
+      if (next >= distance) return;
+      best = { x, y };
+      distance = next;
+    };
+    let freeFrom = box.y;
+    // At each candidate column, merge the blocked y intervals as we scan them.
+    for (const { left, right, top, bottom } of obstacles) {
+      if (x <= left || x >= right || bottom <= freeFrom) continue;
+      if (top >= freeFrom) consider(clamp(preferredY, freeFrom, Math.min(top, maxY)));
+      freeFrom = bottom;
+      if (freeFrom > maxY) break;
+    }
+    if (freeFrom <= maxY) consider(Math.max(freeFrom, preferredY));
+  }
+  return best;
+}
+
+function expandedSectionPlacement(group, box, residents, neighbors) {
+  const right = box.x + box.width;
+  const bottom = box.y + box.height;
+  const padding = sectionCardPadding;
+  const outside = boundsOf([box, ...residents]);
+  const candidates = [
+    { x: Math.max(right + padding, outside.right + sectionCardGap), y: clamp(group.y, box.y, Math.max(box.y, bottom - group.height - padding)) },
+    { x: clamp(group.x, box.x, Math.max(box.x, right - group.width - padding)), y: Math.max(bottom + padding, outside.bottom + sectionCardGap) },
+  ];
+  let best = null;
+  let addedArea = Infinity;
+  for (const position of candidates) {
+    const width = Math.max(box.width, position.x + group.width + (position.x >= right ? padding : 0) - box.x);
+    const height = Math.max(box.height, position.y + group.height + (position.y >= bottom ? padding : 0) - box.y);
+    const area = width * height - box.width * box.height;
+    if (area >= addedArea) continue;
+    const addedRight = { x: right, y: box.y, width: width - box.width, height };
+    const addedBottom = { x: box.x, y: bottom, width: box.width, height: height - box.height };
+    if (neighbors.some(item =>
+      (addedRight.width > 0 && boxesOverlap(addedRight, item)) || (addedBottom.height > 0 && boxesOverlap(addedBottom, item)))) continue;
+    best = { ...position, box: { ...box, width, height } };
+    addedArea = area;
+  }
+  return best;
+}
+
 function packMasonry(cards, width, gap) {
   // Each span records the first clear y coordinate across that part of the row.
   const skyline = [{ left: 0, right: width + gap, bottom: 0 }];

@@ -1,4 +1,8 @@
 {
+  "2.9.32": [
+    "Resize a section without moving or scaling its references, notes, or drawings.",
+    "Drop references into a section without disturbing its layout. If it needs more space, Frame previews the extra room before you drop."
+  ],
   "2.9.31": [
     "Canvas cards, section frames, and selection outlines have subtler corners when you zoom out."
   ],

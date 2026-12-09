@@ -7,6 +7,7 @@ const world = element('world');
 const selectionFrame = element('selection-frame');
 const empty = element('empty');
 const marquee = element('marquee');
+const sectionDropOutline = element('section-drop-outline');
 const [verticalGuide, horizontalGuide] = element('snap-guides').children;
 const inkPreview = element('ink-preview');
 const boardName = element('board-name');
@@ -606,7 +607,7 @@ element('reference-arrange-form').addEventListener('submit', event => {
     const positions = sectionMasonry(movable, section, fixed, gap);
     if (!positions.length) toast('There is no room to rearrange around the locked cards.');
     const before = historyState();
-    if (applySectionLayout(positions, true)) changed(before);
+    if (applySectionLayout(positions)) changed(before);
     element('reference-arrange-dialog').close();
     return;
   }
@@ -1632,7 +1633,7 @@ function applyVideoSize(item, width, height) {
 }
 
 function deferSelectionMediaSize(item, apply, width, height) {
-  if (!gesture?.mediaSizes || !(gesture.kind === 'section-resize' ? item.sectionId === gesture.sectionId : gesture.base.has(item))) return false;
+  if (!gesture?.mediaSizes || !gesture.base.has(item)) return false;
   gesture.mediaSizes.set(item, { apply, width, height });
   return true;
 }
@@ -3065,10 +3066,7 @@ board.addEventListener('pointerdown', event => {
     gesture.mediaSizes = new Map();
   }
   if (kind === 'section-resize') {
-    const { movable, fixed } = sectionCardGeometry(sectionId);
-    gesture.positions = movable;
-    gesture.fixed = fixed;
-    gesture.mediaSizes = new Map();
+    gesture.sectionContents = boundsOf(organization.members(sectionId, true));
   }
   if (kind === 'ink' || kind === 'shape') Object.assign(gesture, startDrawing(point));
   if (kind === 'erase') eraseBetween(point, point);
@@ -3114,9 +3112,12 @@ board.addEventListener('pointermove', event => {
   } else if (gesture.kind === 'move' || gesture.kind === 'section-move') {
     if (gesture.snapBounds && (!gesture.sectionMove || gesture.moved)) moveSelection(dx / view.scale, dy / view.scale, event.altKey);
     if (gesture.sectionDropBoxes && gesture.moved) {
-      const target = sectionForDrop(worldPoint(point), gesture.sectionDropBoxes);
-      const joining = target && gesture.positions.some(({ item }) => item.sectionId !== target);
-      organization.showDropTarget(joining && !organization.sectionLocked(target) ? target : undefined);
+      const current = gesture;
+      current.sectionDropTarget = sectionForDrop(worldPoint(point), current.sectionDropBoxes);
+      if (!current.sectionDropFrame) current.sectionDropFrame = requestAnimationFrame(() => {
+        current.sectionDropFrame = 0;
+        previewSectionDrop(current.sectionDropTarget, current.positions.map(({ item }) => item));
+      });
     }
   } else if (gesture.kind === 'section-resize') {
     const current = gesture;
@@ -3149,19 +3150,19 @@ function restyleResizedCard(item) {
   if (isVideo(item)) renderVideoNotes(item);
 }
 
-function applySectionLayout(positions, repaint = false, restore = false) {
+function applySectionLayout(positions) {
   let updated = false;
   for (const { start, scale, x, y } of positions) {
     const { item } = start;
-    const factor = restore ? 1 : scale / (start.sectionScale || 1);
+    const factor = scale / (start.sectionScale || 1);
     const width = start.width * factor;
     const height = start.height * factor;
     const resized = item.width !== width || item.height !== height;
     if (!resized && item.x === x && item.y === y) continue;
     Object.assign(item, { x, y, width, height, textSize: start.textSize === undefined ? undefined : start.textSize * factor,
-      autoSize: restore ? start.autoSize : false, sectionScale: restore ? start.sectionScale : scale < 1 ? scale : undefined });
+      autoSize: false, sectionScale: scale < 1 ? scale : undefined });
     renderItem(item);
-    if (repaint && resized) restyleResizedCard(item);
+    if (resized) restyleResizedCard(item);
     updated = true;
   }
   return updated;
@@ -3179,60 +3180,56 @@ function sectionForDrop(point, sections) {
   return target;
 }
 
-function placeSectionDrop(cards, residents, box) {
-  const { left, right, top, bottom } = boundsOf(cards);
-  const padding = Math.min(sectionCardPadding, box.width / 6, box.height / 6);
-  const minX = box.x + padding;
-  const minY = box.y + padding;
-  const maxX = box.x + box.width - padding;
-  const maxY = box.y + box.height - padding;
-  const width = right - left;
-  const height = bottom - top;
-  if (width > maxX - minX || height > maxY - minY) return null;
-  const preferredX = clamp(left, minX, maxX - width);
-  const preferredY = clamp(top, minY, maxY - height);
-  const gap = sectionCardGap / 2;
-  let best;
-  let distance = Infinity;
-  const consider = (targetX, targetY) => {
-    const x = clamp(targetX, minX, maxX - width);
-    const y = clamp(targetY, minY, maxY - height);
-    const next = (x - left) ** 2 + (y - top) ** 2;
-    if (next >= distance || residents.some(item => x - gap < item.x + item.width && x + width + gap > item.x &&
-      y - gap < item.y + item.height && y + height + gap > item.y)) return;
-    distance = next;
-    best = { x: x - left, y: y - top };
-  };
-  consider(preferredX, preferredY);
-  if (best) return best;
-  for (const item of residents) {
-    const columns = [item.x - width - gap, item.x + item.width + gap, preferredX];
-    const rows = [item.y - height - gap, item.y + item.height + gap, preferredY];
-    for (const x of columns) for (const y of rows) consider(x, y);
-  }
-  return best;
-}
-
-function dropReferencesIntoSection(id, cards) {
+function planSectionDrop(id, cards) {
   if (!id || cards.every(item => item.sectionId === id)) return null;
   if (organization.sectionLocked(id)) return 'Unlock this section before adding references.';
   const box = organization.sectionExpandedBox(id);
   if (!box) return null;
+  const { left, top, right, bottom } = boundsOf(cards);
+  const group = { x: left, y: top, width: right - left, height: bottom - top };
   const incoming = new Set(cards);
-  const residents = organization.members(id, true).filter(item => !incoming.has(item));
-  const offset = placeSectionDrop(cards, residents, box);
-  if (offset) {
-    for (const item of cards) {
-      item.sectionId = id;
-      moveReference(dragPosition(item), offset);
+  const residents = [];
+  const neighbors = [];
+  for (const item of items) {
+    if (incoming.has(item)) continue;
+    if (item.sectionId === id) residents.push(item);
+    else neighbors.push(item);
+  }
+  const inside = nearestSectionPlacement(group, box, [...residents, ...neighbors.filter(item => boxesOverlap(item, box))]);
+  if (inside) return { offset: { x: inside.x - left, y: inside.y - top } };
+
+  for (const section of organization.getData().sections) {
+    if (section.id === id) continue;
+    const expanded = organization.sectionExpandedBox(section.id);
+    if (expanded) neighbors.push(expanded);
+    if (organization.isCollapsed(section.id)) {
+      const preview = organization.sectionDisplayBox(section.id);
+      if (preview) neighbors.push(preview);
     }
-  } else {
-    const fixed = residents.filter(isPositionLocked);
-    const movable = masonryOrder(residents.filter(item => !isPositionLocked(item))).concat(masonryOrder(cards));
-    const geometry = sectionMasonry(movable.map(dragPosition), box, fixed.length ? boundsOf(fixed) : null);
-    if (!geometry.length) return 'There is no room around the locked references.';
-    for (const item of cards) item.sectionId = id;
-    applySectionLayout(geometry, true);
+  }
+  const growth = expandedSectionPlacement(group, box, residents, neighbors);
+  if (!growth) return 'There’s no room in this section. Make space and try again.';
+  return { offset: { x: growth.x - left, y: growth.y - top }, box: growth.box };
+}
+
+function previewSectionDrop(id, cards) {
+  const plan = planSectionDrop(id, cards);
+  const allowed = plan && typeof plan !== 'string';
+  organization.showDropTarget(allowed ? id : undefined);
+  sectionDropOutline.hidden = !allowed || !plan.box;
+  if (sectionDropOutline.hidden) return;
+  const { x, y, width, height } = plan.box;
+  Object.assign(sectionDropOutline.style, { left: x + 'px', top: y + 'px', width: width + 'px', height: height + 'px' });
+}
+
+function dropReferencesIntoSection(id, cards) {
+  const plan = planSectionDrop(id, cards);
+  if (!plan || typeof plan === 'string') return plan;
+  if (plan.box) organization.updateBox(id, plan.box);
+  for (const item of cards) {
+    if (item.sectionId !== id) item.sectionScale = undefined;
+    item.sectionId = id;
+    moveReference(dragPosition(item), plan.offset);
   }
   for (const item of cards) organization.restoreItemVisibility(item);
   syncSectionMedia(cards);
@@ -3243,28 +3240,22 @@ function dropReferencesIntoSection(id, cards) {
 }
 
 function resizeSection(dx, dy) {
-  const { sectionEdge: edge, sectionBox: box, positions, fixed } = gesture;
-  const minimum = 32 / view.scale;
-  const width = edge === 'w' || edge === 'e' ? Math.max(Math.min(box.width, minimum), box.width + (edge === 'w' ? -dx : dx)) : box.width;
-  const height = edge === 'n' || edge === 's' ? Math.max(Math.min(box.height, minimum), box.height + (edge === 'n' ? -dy : dy)) : box.height;
-  let left = edge === 'w' ? box.x + box.width - width : box.x;
-  let top = edge === 'n' ? box.y + box.height - height : box.y;
-  let right = left + width;
-  let bottom = top + height;
-  if (fixed) {
-    const room = positions.length ? Math.min(3 * sectionCardPadding, 48 / view.scale) : 0;
-    left = Math.min(left, fixed.left - (edge === 'w' ? room : 0));
-    top = Math.min(top, fixed.top - (edge === 'n' ? room : 0));
-    right = Math.max(right, fixed.right + (edge === 'e' ? room : 0));
-    bottom = Math.max(bottom, fixed.bottom + (edge === 's' ? room : 0));
-  }
+  const { sectionEdge: edge, sectionBox: box, sectionContents: content, viewScale } = gesture;
+  const minWidth = Math.min(box.width, 32 / viewScale);
+  const minHeight = Math.min(box.height, 32 / viewScale);
+  let { x: left, y: top } = box;
+  let right = left + box.width;
+  let bottom = top + box.height;
+  // Keep older boards with existing overflow from jumping when the edge is grabbed.
+  if (edge === 'w') left = Math.min(left + dx, right - minWidth, Math.max(left, content.left));
+  if (edge === 'e') right = Math.max(right + dx, left + minWidth, Math.min(right, content.right));
+  if (edge === 'n') top = Math.min(top + dy, bottom - minHeight, Math.max(top, content.top));
+  if (edge === 's') bottom = Math.max(bottom + dy, top + minHeight, Math.min(bottom, content.bottom));
   const next = { x: left, y: top, width: right - left, height: bottom - top };
   const previous = organization.sectionBox(gesture.sectionId);
   if (Object.keys(next).every(key => Math.abs(next[key] - previous[key]) < 1e-8)) return;
   gesture.sectionResized = Object.keys(next).some(key => Math.abs(next[key] - box[key]) >= 1e-8);
   organization.updateBox(gesture.sectionId, gesture.sectionResized ? next : box);
-  if (gesture.sectionResized) applySectionLayout(sectionMasonry(positions, next, fixed));
-  else applySectionLayout(positions.map(start => ({ start, scale: 1, x: start.x, y: start.y })), false, true);
 }
 
 function resizeReference(dx, dy) {
@@ -3321,12 +3312,23 @@ function finishGesture(event) {
   if (!gesture || gesture.pointer !== event.pointerId) return;
   if (event.type === 'lostpointercapture' && (event.target !== board || board.hasPointerCapture(event.pointerId))) return;
   const completed = gesture;
-  if (completed.sectionDropBoxes) organization.showDropTarget();
+  if (completed.sectionDropBoxes) {
+    if (completed.sectionDropFrame) cancelAnimationFrame(completed.sectionDropFrame);
+    organization.showDropTarget();
+    sectionDropOutline.hidden = true;
+    if (event.type === 'pointerup' && completed.moved) {
+      const point = screenPoint(event);
+      moveSelection((point.x - completed.start.x) / completed.viewScale, (point.y - completed.start.y) / completed.viewScale, event.altKey);
+    }
+  }
   if (event.type === 'pointerup' && completed.moved) dragReleases.add(event);
   if (completed.kind === 'erase' && event.type === 'pointerup') eraseBetween(completed.lastPoint, screenPoint(event));
-  if (completed.kind === 'section-resize' && completed.sectionFrame) {
-    cancelAnimationFrame(completed.sectionFrame);
-    resizeSection(...completed.sectionDelta);
+  if (completed.kind === 'section-resize') {
+    if (completed.sectionFrame) cancelAnimationFrame(completed.sectionFrame);
+    if (event.type === 'pointerup' && completed.moved) {
+      const point = screenPoint(event);
+      resizeSection((point.x - completed.start.x) / completed.viewScale, (point.y - completed.start.y) / completed.viewScale);
+    } else if (completed.sectionResized) organization.updateBox(completed.sectionId, completed.sectionBox);
   }
   gesture = null;
   board.classList.remove('panning', 'zooming');
@@ -3384,12 +3386,7 @@ function finishGesture(event) {
     for (const { item } of resized) restyleResizedCard(item);
     if (resized.length) changed(completed.before);
   } else if (completed.kind === 'section-resize') {
-    for (const [item, { apply, width, height }] of completed.mediaSizes) apply(item, width, height);
-    if (!completed.sectionResized) return;
-    for (const { item, width, height } of completed.positions) {
-      if (item.width !== width || item.height !== height) restyleResizedCard(item);
-    }
-    changed(completed.before);
+    if (event.type === 'pointerup' && completed.moved && completed.sectionResized) changed(completed.before);
   } else if (completed.sectionMove) {
     finishSectionMove(completed, event.type === 'pointerup' && completed.moved);
   } else if (completed.moved && completed.before) {
@@ -3397,12 +3394,12 @@ function finishGesture(event) {
       const cards = completed.positions.map(({ item }) => item);
       const target = event.type === 'pointerup' && sectionForDrop(worldPoint(screenPoint(event)), completed.sectionDropBoxes || []);
       const dropped = dropReferencesIntoSection(target, cards);
-      if (typeof dropped === 'string') {
+      if (typeof dropped === 'string' || event.type !== 'pointerup') {
         for (const position of completed.positions) {
           position.item.autoSize = position.autoSize;
           moveReference(position, { x: 0, y: 0 });
         }
-        toast(dropped);
+        if (dropped) toast(dropped);
         return;
       }
       if (!dropped) for (const item of cards) {
