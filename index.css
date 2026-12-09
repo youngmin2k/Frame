@@ -726,17 +726,15 @@ dl { display: grid; grid-template-columns: minmax(0, 1fr) max-content; gap: var(
 .shortcut-controls, .shortcut-keys { display: flex; align-items: center; flex-wrap: wrap; gap: var(--ui-space-1); }
 .shortcut-edit { height: auto; min-height: var(--ui-h-sm); padding-block: var(--ui-space-1); padding-inline: var(--ui-space-2); white-space: normal; }
 .shortcut-edit .ui-kbd { white-space: nowrap; }
-#shortcuts .shortcut-row .shortcut-edit {
+#shortcuts .shortcut-row .shortcut-edit [data-icon] {
   opacity: 0;
-  pointer-events: none;
   transition: opacity var(--ui-dur-fast) var(--ui-ease);
 }
-#shortcuts .shortcut-row:is(:hover, :focus-within) .shortcut-edit {
+#shortcuts .shortcut-row:is(:hover, :focus-within) .shortcut-edit [data-icon] {
   opacity: 1;
-  pointer-events: auto;
 }
 @media (hover: none) {
-  #shortcuts .shortcut-row .shortcut-edit { opacity: 1; pointer-events: auto; }
+  #shortcuts .shortcut-row .shortcut-edit [data-icon] { opacity: 1; }
 }
 #help footer { display: flex; justify-content: flex-end; }
 @media (max-width: 440px) {
