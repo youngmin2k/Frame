@@ -1,4 +1,7 @@
 {
+  "2.9.26": [
+    "The artwork on the welcome screen lifts a little when you hover over each print."
+  ],
   "2.9.25": [
     "Choose Add media or Blank canvas on the welcome screen. You can also drop or paste references directly, or add a link from the board menu."
   ],

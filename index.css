@@ -196,14 +196,23 @@ i[data-icon] { display: inline-grid; place-items: center; flex: none; pointer-ev
 }
 .motion-print {
   position: absolute; inset-block-start: 9%; width: 38%; aspect-ratio: 1;
+}
+.motion-print::before {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
   border: var(--ui-space-1) solid var(--ui-surface-2);
   outline: 1px solid var(--ui-border-hover); border-radius: var(--ui-radius-lg);
   box-shadow: var(--ui-shadow-sm); background-image: url("images/motion-reference.webp");
-  background-size: 300% 100%;
+  background-size: 300% 100%; background-position: var(--print-position, center);
 }
-.left-print { inset-inline-start: 3%; background-position: left; transform: rotate(-10deg); filter: brightness(.8); }
-.right-print { inset-inline-end: 3%; background-position: right; transform: rotate(10deg); filter: brightness(.82); }
-.center-print { inset-inline-start: 29%; inset-block-start: 0; width: 42%; background-position: center; transform: rotate(-2deg); }
+.left-print { --print-position: left; inset-inline-start: 3%; transform: rotate(-10deg); filter: brightness(.8); }
+.right-print { --print-position: right; inset-inline-end: 3%; transform: rotate(10deg); filter: brightness(.82); }
+.center-print { inset-inline-start: 29%; inset-block-start: 0; width: 42%; transform: rotate(-2deg); }
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .motion-print { pointer-events: auto; }
+  /* Move the print while keeping its hover target in place. */
+  .motion-print::before { transition: translate var(--ui-dur-fast) var(--ui-ease); }
+  .motion-print:hover::before { translate: 0 calc(var(--ui-space-1) * -1.5); }
+}
 #empty h1 { font-size: var(--ui-text-2xl); letter-spacing: -.025em; font-weight: var(--ui-weight-heading); line-height: var(--ui-leading-tight); --ui-icon-weight: var(--ui-icon-medium); }
 .empty-hint { display: flex; align-items: center; gap: var(--ui-space-2); color: var(--ui-fg-muted); font-size: var(--ui-text-xs); }
 #paste-key {
