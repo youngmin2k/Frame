@@ -15,6 +15,7 @@ mod recovery;
 mod remove_background;
 mod scene;
 mod transfers;
+mod translation;
 #[cfg(windows)]
 mod updater;
 mod video_posters;
@@ -804,6 +805,13 @@ async fn frame_request(
         "check-update" => updater::check(input(&payload, "token").trim()).await,
         #[cfg(windows)]
         "installed-release" => Ok(state.installed_release.clone()),
+        "translate-text" => translation::translate(
+            &state.client,
+            input(&payload, "text"),
+            input(&payload, "target"),
+        )
+        .await
+        .map(Value::String),
         #[cfg(windows)]
         "install-update" => {
             if state.dirty.load(Ordering::Acquire) || state.closing.load(Ordering::Acquire) {

@@ -79,6 +79,7 @@
     inspectBoard: (path, scene) => request('board-health', { path, scene }),
     relinkBoard: paths => call('board-relink', { paths }),
     recognizeCardText: pixels => core.invoke('recognize_card_text', pixels),
+    translateText: (text, target) => request('translate-text', { text, target }),
     pinterestSearchImage: link => core.invoke('pinterest_search_image', { link }),
     importPinterestBoard: link => request('pinterest-board', { link }),
     writeRecovery: (title, scene) => request('recovery-write', { title, scene }),
