@@ -72,6 +72,9 @@ pub fn board_organization(data: &Value, key: &str) -> Vec<Value> {
                 if entry["locked"].as_bool() == Some(true) {
                     section["locked"] = json!(true);
                 }
+                if entry["collapsed"].as_bool() == Some(true) {
+                    section["collapsed"] = json!(true);
+                }
                 if let (Some(x), Some(y), Some(width), Some(height)) = (
                     entry["box"]["x"].as_f64(),
                     entry["box"]["y"].as_f64(),

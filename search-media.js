@@ -13,7 +13,7 @@ function searchPreview(item) {
   return still || item.media.poster;
 }
 
-function searchThumbnail(item, setIcon) {
+function searchThumbnail(item, setIcon, source = searchPreview(item), maxWidth = 128) {
   const thumb = document.createElement('span');
   thumb.className = 'search-result-preview';
   thumb.setAttribute('aria-hidden', 'true');
@@ -21,7 +21,6 @@ function searchThumbnail(item, setIcon) {
   const kind = { image: 'add-media', text: 'note', drawing: 'shape', audio: 'sound-on', website: 'website' };
   setIcon(icon, isVideo(item) ? 'play' : kind[item.type] || 'folder');
   thumb.append(icon);
-  const source = searchPreview(item);
   if (typeof source === 'string' || source instanceof HTMLImageElement) {
     const url = typeof source === 'string' ? source : source.currentSrc || source.getAttribute('src');
     if (!url) return thumb;
@@ -36,7 +35,7 @@ function searchThumbnail(item, setIcon) {
   } else if (source) {
     const [width, height] = exportSourceSize(source);
     if (!width || !height) return thumb;
-    const scale = Math.min(128 / width, 96 / height, 1);
+    const scale = Math.min(maxWidth / width, maxWidth * .75 / height, 1);
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.round(width * scale));
     canvas.height = Math.max(1, Math.round(height * scale));

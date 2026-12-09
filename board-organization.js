@@ -1,18 +1,30 @@
 'use strict';
 
-function createBoardOrganization({ panel, layer, exitButton, view, getItems, getSelection, getSelectedSection, select, fit, center, renderView, history, changed, chooseColor }) {
+function createBoardOrganization({ panel, layer, viewport, exitButton, view, getItems, getSelection, getSelectedSection, select, fit, center,
+  renderView, history, changed, chooseColor, setIcon, visibilityChanged }) {
   const sectionList = panel.querySelector('#section-list');
   const viewList = panel.querySelector('#saved-view-list');
   let sections = [];
+  let collapsedIds = new Set();
   let sectionColorPreview;
   let savedViews = [];
   let isolation = null;
   let frame = 0;
   let markerScale;
   const markers = new Map();
+  const collapsedSize = { width: 240, height: 184 };
+  const covers = new WeakMap();
+  const coverObserver = new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      const cover = covers.get(entry.target);
+      if (!cover) continue;
+      cover.visible = entry.isIntersecting && entry.intersectionRatio > 0 && !entry.target.hidden;
+      if (cover.visible) renderCover(entry.target, cover);
+    }
+  }, { root: viewport });
 
-  function members(id) {
-    return getItems().filter(item => item.sectionId === id && !item.node.hidden);
+  function members(id, includeHidden = false) {
+    return getItems().filter(item => item.sectionId === id && (includeHidden || !item.node.hidden));
   }
 
   const sectionById = id => sections.find(section => section.id === id);
@@ -22,12 +34,14 @@ function createBoardOrganization({ panel, layer, exitButton, view, getItems, get
     if (!sectionById(id)) return;
     const before = history();
     sections = sections.filter(section => section.id !== id);
+    collapsedIds.delete(id);
     for (const item of getItems()) {
       if (item.sectionId !== id) continue;
       item.sectionId = undefined;
       item.sectionScale = undefined;
       item.node.toggleAttribute('data-locked', item.locked === true);
     }
+    updateVisibility();
     if (getSelectedSection() === id) select([]);
     changed(before);
     if (panel.open) renderLists();
@@ -49,7 +63,7 @@ function createBoardOrganization({ panel, layer, exitButton, view, getItems, get
     let target;
     let area = Infinity;
     for (const section of sections) {
-      if (!contains(section.box, item)) continue;
+      if (collapsedIds.has(section.id) || !contains(section.box, item)) continue;
       const size = section.box.width * section.box.height;
       if (size > area) continue;
       target = section;
@@ -63,10 +77,28 @@ function createBoardOrganization({ panel, layer, exitButton, view, getItems, get
   }
 
   function refreshMembers(id) {
+    if (collapsedIds.has(id)) return;
     const box = sectionById(id)?.box;
     for (const item of getItems()) {
       if (!item.node.hidden && (item.sectionId === id || contains(box, item))) assignPosition(item);
     }
+  }
+
+  function setCollapsed(id, collapsed, { selectAfter = true } = {}) {
+    const section = sectionById(id);
+    if (!section || collapsedIds.has(id) === collapsed || collapsed && !section.box && !members(id, true).length) return;
+    const before = history();
+    if (collapsed) collapsedIds.add(id);
+    else collapsedIds.delete(id);
+    updateSection(id, { collapsed: collapsed || undefined });
+    updateVisibility();
+    if (selectAfter) selectSection(id);
+    changed(before);
+  }
+
+  function previewSectionMove(id, dx = 0, dy = 0) {
+    const marker = markers.get(id);
+    if (marker) marker.style.translate = dx || dy ? dx + 'px ' + dy + 'px' : '';
   }
 
   function createSection(box, { name, before = history(), members: inside } = {}) {
@@ -130,6 +162,7 @@ function createBoardOrganization({ panel, layer, exitButton, view, getItems, get
   function editColor(id, marker, anchor) {
     const entry = sectionById(id);
     if (!entry) return;
+    anchor.value = entry.color || '#aaaaaa';
     chooseColor({ anchor, title: 'Section color', preview: color => {
       sectionColorPreview = { id, color };
       renderColor(marker, color);
@@ -146,12 +179,81 @@ function createBoardOrganization({ panel, layer, exitButton, view, getItems, get
     });
   }
 
+  function openSectionColor(id) {
+    const marker = markers.get(id);
+    const anchor = marker?.querySelector(collapsedIds.has(id) ? '.section-toggle' : '.section-color');
+    if (anchor) editColor(id, marker, anchor);
+  }
+
+  function displayBox(section, bounds) {
+    const collapsed = collapsedIds.has(section.id);
+    const padding = collapsed ? 12 : 12 / view.scale;
+    const box = section.box || (bounds && {
+      x: bounds.left - padding, y: bounds.top - padding,
+      width: bounds.right - bounds.left + 2 * padding, height: bounds.bottom - bounds.top + 2 * padding,
+    });
+    return box && (collapsed ? { x: box.x, y: box.y, ...collapsedSize } : box);
+  }
+
+  function sectionDisplayBox(id) {
+    const section = sectionById(id);
+    if (!section) return null;
+    const group = section.box ? [] : members(id, collapsedIds.has(id));
+    return displayBox(section, group.length ? boundsOf(group) : null);
+  }
+
+  function collapsedBoxes() {
+    if (!collapsedIds.size) return [];
+    return sections.flatMap(section => {
+      if (!collapsedIds.has(section.id)) return [];
+      if (isolation && !members(section.id, true).some(visibleInIsolation)) return [];
+      const box = sectionDisplayBox(section.id);
+      return box ? [box] : [];
+    });
+  }
+
+  function coverSource(item) {
+    if (item.type === 'image') return item.offlinePreview || item.thumbnail || item.media;
+    if (isVideo(item)) return item.offlineImage || item.node.querySelector('.native-video-still') ||
+      item.cachedPoster || item.thumbnail || item.media.poster || null;
+    return searchPreview(item) || item.thumbnail || null;
+  }
+
+  function renderCover(preview, cover) {
+    const candidates = [];
+    for (const item of cover.items) {
+      const source = coverSource(item);
+      if (source) candidates.push({ item, source });
+      if (candidates.length === 3) break;
+    }
+    for (const item of cover.items) {
+      if (candidates.length === 3) break;
+      if (!candidates.some(candidate => candidate.item === item)) candidates.push({ item, source: null });
+    }
+    if (cover.previous && candidates.length === cover.previous.length && candidates.every(({ item, source }, i) =>
+      item === cover.previous[i].item && source === cover.previous[i].source)) return;
+    cover.previous = candidates;
+    const placeholders = candidates.map(({ item, source }) => searchThumbnail(item, setIcon, source, 240));
+    if (!placeholders.length) {
+      const icon = document.createElement('i');
+      setIcon(icon, 'section');
+      placeholders.push(icon);
+    }
+    preview.dataset.tiles = String(candidates.length);
+    preview.replaceChildren(...placeholders);
+  }
+
   function renderSections() {
     frame = 0;
     const selectedSection = getSelectedSection();
     const visibleGroups = new Map();
+    const collapsedGroups = new Map();
     for (const item of getItems()) {
-      if (!item.sectionId || item.node.hidden) continue;
+      if (!item.sectionId) continue;
+      if (collapsedIds.has(item.sectionId)) {
+        if (!collapsedGroups.has(item.sectionId)) collapsedGroups.set(item.sectionId, []);
+        collapsedGroups.get(item.sectionId).push(item);
+      } else if (item.node.hidden) continue;
       const bounds = visibleGroups.get(item.sectionId);
       const left = item.x;
       const top = item.y;
@@ -166,6 +268,9 @@ function createBoardOrganization({ panel, layer, exitButton, view, getItems, get
     for (const section of sections) {
       const bounds = visibleGroups.get(section.id);
       if (!bounds && (!section.box || isolation)) continue;
+      const collapsed = collapsedIds.has(section.id);
+      const group = collapsedGroups.get(section.id) || [];
+      if (collapsed && isolation && !group.some(visibleInIsolation)) continue;
       current.add(section.id);
       let marker = markers.get(section.id);
       if (!marker) {
@@ -189,16 +294,65 @@ function createBoardOrganization({ panel, layer, exitButton, view, getItems, get
         color.setAttribute('aria-label', 'Change section color');
         color.setAttribute('aria-haspopup', 'dialog');
         color.addEventListener('click', () => editColor(section.id, marker, color));
-        header.append(handle, color);
-        marker.append(header);
+        const count = document.createElement('span');
+        count.className = 'section-ref-count';
+        count.hidden = true;
+        const toggle = document.createElement('button');
+        toggle.type = 'button';
+        toggle.className = 'ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost section-toggle';
+        toggle.dataset.section = section.id;
+        toggle.addEventListener('click', () => setCollapsed(section.id, !collapsedIds.has(section.id)));
+        const icon = document.createElement('i');
+        toggle.append(icon);
+        const preview = document.createElement('button');
+        preview.type = 'button';
+        preview.className = 'section-cover';
+        preview.dataset.section = section.id;
+        preview.hidden = true;
+        preview.addEventListener('click', event => { if (!event.detail) setCollapsed(section.id, false); });
+        covers.set(preview, { items: [], visible: false });
+        header.append(handle, count, color, toggle);
+        marker.append(preview, header);
         layer.append(marker);
         markers.set(section.id, marker);
       }
       const handle = marker.querySelector('.section-handle');
       if (handle.textContent !== section.name) handle.textContent = section.name;
+      const preview = marker.querySelector('.section-cover');
+      if (preview.hidden === collapsed) {
+        preview.hidden = !collapsed;
+        if (collapsed) coverObserver.observe(preview);
+        else {
+          coverObserver.unobserve(preview);
+          const cover = covers.get(preview);
+          cover.visible = false;
+          cover.items = [];
+          cover.previous = null;
+          preview.replaceChildren();
+        }
+      }
+      if (collapsed) {
+        preview.setAttribute('aria-label', 'Expand section ' + section.name);
+        const cover = covers.get(preview);
+        cover.items = group;
+        if (cover.visible) renderCover(preview, cover);
+      }
+      const count = marker.querySelector('.section-ref-count');
+      count.hidden = !collapsed;
+      if (collapsed) {
+        const text = group.length + (group.length === 1 ? ' ref' : ' refs');
+        if (count.textContent !== text) count.textContent = text;
+      }
+      const toggle = marker.querySelector('.section-toggle');
+      const toggleLabel = collapsed ? 'Expand section' : 'Collapse section';
+      toggle.setAttribute('aria-label', toggleLabel + ' ' + section.name);
+      toggle.setAttribute('aria-expanded', String(!collapsed));
+      toggle.dataset.tip = toggleLabel;
+      setIcon(toggle.firstElementChild, collapsed ? 'chevron' : 'up');
       const selected = selectedSection === section.id;
       marker.toggleAttribute('data-selected', selected);
       marker.toggleAttribute('data-locked', section.locked === true);
+      marker.toggleAttribute('data-collapsed', collapsed);
       handle.setAttribute('aria-pressed', String(selected));
       handle.title = section.locked ? 'Position locked · Double-click to rename' : 'Drag to move · Double-click to rename';
       renderColor(marker, sectionColorPreview?.id === section.id ? sectionColorPreview.color : section.color);
@@ -211,13 +365,12 @@ function createBoardOrganization({ panel, layer, exitButton, view, getItems, get
           marker.append(grip);
         }
       }
-      const padding = 12 / view.scale;
-      const box = section.box || { x: bounds.left - padding, y: bounds.top - padding,
-        width: bounds.right - bounds.left + 2 * padding, height: bounds.bottom - bounds.top + 2 * padding };
+      const box = displayBox(section, bounds);
       Object.assign(marker.style, { left: box.x + 'px', top: box.y + 'px', width: box.width + 'px', height: box.height + 'px' });
     }
     for (const [id, marker] of markers) {
       if (current.has(id)) continue;
+      coverObserver.unobserve(marker.querySelector('.section-cover'));
       marker.remove();
       markers.delete(id);
     }
@@ -227,15 +380,25 @@ function createBoardOrganization({ panel, layer, exitButton, view, getItems, get
     if (!frame && (sections.length || markers.size)) frame = requestAnimationFrame(renderSections);
   }
 
-  function visible(item) {
+  function visibleInIsolation(item) {
     return !isolation?.excluded.has(item.id);
   }
 
+  function restoreItemVisibility(item) {
+    const hidden = collapsedIds.has(item.sectionId) || !visibleInIsolation(item);
+    if (hidden === item.node.hidden) return;
+    item.node.hidden = hidden;
+    if (hidden) item.videoHovered = false;
+  }
+
   function updateVisibility() {
+    const affected = [];
     for (const item of getItems()) {
-      item.node.hidden = !visible(item);
-      if (item.node.hidden) item.videoHovered = false;
+      const wasHidden = item.node.hidden;
+      restoreItemVisibility(item);
+      if (item.node.hidden !== wasHidden) affected.push(item);
     }
+    visibilityChanged(affected);
     exitButton.hidden = !isolation;
     invalidate();
   }
@@ -293,7 +456,8 @@ function createBoardOrganization({ panel, layer, exitButton, view, getItems, get
         panel.close();
         exitIsolation();
         select(group, section.id);
-        fit(section.box ? [section.box] : group);
+        const box = sectionDisplayBox(section.id);
+        fit(box ? [box] : group);
       });
       go.disabled = !group.length && !section.box;
       return row(section, name => {
@@ -355,17 +519,19 @@ function createBoardOrganization({ panel, layer, exitButton, view, getItems, get
     },
     setData(data) {
       sections = Array.isArray(data.sections) ? data.sections : [];
+      collapsedIds = new Set(sections.filter(section => section.collapsed === true).map(section => section.id));
       savedViews = Array.isArray(data.savedViews) ? data.savedViews : [];
       invalidate();
     },
-    restoreItemVisibility(item) { item.node.hidden = !visible(item); },
+    restoreItemVisibility,
     hasSection: id => sections.some(section => section.id === id),
     hasFixedSections: () => sections.some(section => section.box),
     sectionBox: id => sectionById(id)?.box,
     sectionLocked: id => Boolean(id && sectionById(id)?.locked),
     setSectionLocked: (id, locked) => updateSection(id, { locked: locked || undefined }),
     updateBox: (id, box) => updateSection(id, { box }),
-    createSection, editName, assignPosition, refreshMembers, selectSection, removeSection,
+    createSection, editName, openSectionColor, assignPosition, refreshMembers, selectSection, removeSection, setCollapsed,
+    sectionDisplayBox, collapsedBoxes, previewSectionMove, isCollapsed: id => collapsedIds.has(id),
     cameraForSave: () => isolation?.camera || view,
     invalidate, members, exitIsolation, toggleIsolation,
   };

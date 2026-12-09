@@ -194,6 +194,9 @@
       <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="drag-original" type="button" title="Drag original files out" aria-label="Drag original files out" hidden><i data-icon="open-link"></i></button>
       <button class="ui-btn ui-btn--sm ui-btn--ghost" id="selection-more" popovertarget="selection-menu" aria-label="Selection actions"><i data-icon="more"></i><span>Actions</span></button>
       <div class="ui-popup status-menu" id="selection-menu" popover data-side="top" role="group" aria-label="Selection actions">
+        <button class="ui-menu-item" id="toggle-section-action" type="button" data-action="section-toggle" hidden><i data-icon="up"></i><span>Collapse section</span></button>
+        <button class="ui-menu-item" id="rename-section-action" type="button" data-action="section-rename" hidden><i data-icon="pen"></i>Rename section…</button>
+        <button class="ui-menu-item" id="color-section-action" type="button" data-action="section-color" hidden><i data-icon="palette"></i>Section color…</button>
         <button class="ui-menu-item" id="menu-crop" type="button" data-action="image-crop" hidden><i data-icon="crop"></i>Crop image…</button>
         <button class="ui-menu-item" id="menu-loop" type="button" data-action="trim" hidden><i data-icon="repeat"></i>Edit video loop…</button>
         <button class="ui-menu-item" id="menu-edit-note" type="button" data-action="note-edit" hidden><i data-icon="note"></i><span>Edit note…</span></button>

@@ -104,9 +104,10 @@ const boardLibrary = createLibraryDialog(libraryDialog, { api, setIcon, goTo: go
   add: addLibraryReference, notify: toast });
 const organizer = element('organizer');
 const organization = createBoardOrganization({
-  panel: organizer, layer: element('section-layer'), exitButton: element('exit-isolation'),
+  panel: organizer, layer: element('section-layer'), viewport: board, exitButton: element('exit-isolation'),
   view, getItems: () => items, getSelection: () => selected, getSelectedSection: () => selectedSection, select: setSelection,
   fit, center: boardCenter, renderView, history: historyState, changed, chooseColor: options => colorPicker.open(options),
+  setIcon, visibilityChanged: syncSectionMedia,
 });
 const motionReview = createMotionReview(element('motion-review'), timeLabel);
 const healthDialog = element('board-health');
@@ -209,6 +210,11 @@ function refreshStatus() {
   const image = single?.type === 'image';
   const reviewPair = selected.size === 2 && [...selected].every(canReview);
   element('selection-delete-label').textContent = selectedSection ? 'Delete section' : single ? 'Delete reference' : 'Delete selection';
+  const sectionToggle = element('toggle-section-action');
+  sectionToggle.hidden = element('rename-section-action').hidden = element('color-section-action').hidden = !selectedSection;
+  const collapsed = organization.isCollapsed(selectedSection);
+  sectionToggle.querySelector('span').textContent = collapsed ? 'Expand section' : 'Collapse section';
+  setIcon(sectionToggle.querySelector('i'), collapsed ? 'chevron' : 'up');
   element('selection-actions').hidden = !hasSelection && !selectedSection;
   if (element('selection-actions').hidden && selectionMenu.matches(':popover-open')) selectionMenu.hidePopover();
   element('open-loop').hidden = element('menu-loop').hidden = !isVideo(single);
@@ -422,6 +428,7 @@ function restoreHistory(from, to) {
     }
     const previousOffline = item.offlinePreview;
     Object.assign(item, data);
+    organization.restoreItemVisibility(item);
     if (previousOffline !== item.offlinePreview) refreshOfflinePreview(item);
     if (item.type === 'text') {
       item.media.textContent = item.path;
@@ -439,6 +446,7 @@ function restoreHistory(from, to) {
     renderItem(item);
   }
   items.forEach((item, index) => { item.node.style.zIndex = index; });
+  syncSectionMedia(items.filter(item => item.node.hidden));
   const selection = new Set(snapshot.selected);
   setSelection(items.filter(item => selection.has(item.id)), snapshot.selectedSection);
   if (loopItem) {
@@ -1212,20 +1220,25 @@ function moveSelection(dx, dy, bypass) {
   const ySnap = bypass ? null : nearestSnap(top, bottom, left, right, candidates, false);
   const xAdjust = xSnap?.offset ?? 0;
   const yAdjust = ySnap?.offset ?? 0;
-  for (const position of positions) {
-    position.item.autoSize = false;
-    position.item.x = position.x + dx + xAdjust;
-    position.item.y = position.y + dy + yAdjust;
-    renderItem(position.item);
+  if (gesture.movingSection) {
+    gesture.sectionOffset = { x: dx + xAdjust, y: dy + yAdjust };
+    organization.previewSectionMove(gesture.sectionId, gesture.sectionOffset.x, gesture.sectionOffset.y);
+  } else {
+    for (const position of positions) {
+      position.item.autoSize = false;
+      position.item.x = position.x + dx + xAdjust;
+      position.item.y = position.y + dy + yAdjust;
+      renderItem(position.item);
+    }
+    if (gesture.sectionBox) organization.updateBox(gesture.sectionId, {
+      ...gesture.sectionBox, x: gesture.sectionBox.x + dx + xAdjust, y: gesture.sectionBox.y + dy + yAdjust,
+    });
   }
-  if (gesture.sectionBox) organization.updateBox(gesture.sectionId, {
-    ...gesture.sectionBox, x: gesture.sectionBox.x + dx + xAdjust, y: gesture.sectionBox.y + dy + yAdjust,
-  });
   showSnapGuide(verticalGuide, xSnap, top + yAdjust, bottom + yAdjust, true);
   showSnapGuide(horizontalGuide, ySnap, left + xAdjust, right + xAdjust, false);
 }
 
-function fit(group = items.filter(item => !item.node.hidden)) {
+function fit(group = [...items.filter(item => !item.node.hidden), ...organization.collapsedBoxes()]) {
   if (!group.length) {
     Object.assign(view, { x: 0, y: 0, scale: 1 });
   } else {
@@ -1243,6 +1256,7 @@ function fit(group = items.filter(item => !item.node.hidden)) {
 
 function jumpToSearchResult({ item, note }) {
   if (item.node.hidden) organization.exitIsolation();
+  if (organization.isCollapsed(item.sectionId)) organization.setCollapsed(item.sectionId, false, { selectAfter: false });
   const center = boardCenter();
   const fitScale = clamp(Math.min((board.clientWidth - 96) / item.width, (board.clientHeight - 88) / item.height), 0.01, 8);
   view.scale = Math.min(fitScale, Math.max(view.scale, 0.65));
@@ -1647,7 +1661,7 @@ const mediaObserver = new IntersectionObserver(entries => {
   for (const entry of entries) {
     const item = entry.target.reference;
     if (!item.node.isConnected) continue;
-    const visible = entry.isIntersecting && entry.intersectionRatio > 0;
+    const visible = entry.isIntersecting && entry.intersectionRatio > 0 && !item.node.hidden;
     if (item.type === 'website') {
       websiteCards.visibility(item, visible);
       continue;
@@ -1666,6 +1680,27 @@ const mediaObserver = new IntersectionObserver(entries => {
   }
   void websiteCards.flush();
 }, { root: board });
+
+function syncSectionMedia(affected) {
+  for (const item of affected) {
+    if (!item.node.isConnected || !item.node.hidden) continue;
+    if (isVideo(item)) {
+      item.videoVisible = item.videoHoverReady = item.marqueePlayback = false;
+      clearTimeout(item.videoHoverTimer);
+      syncVideoPlayback(item);
+    } else if (item.type === 'model') {
+      item.modelVisible = false;
+      if (hoveredModel === item) hoveredModel = null;
+      if (orbitItem === item) setModelOrbit(null);
+    } else if (item.type === 'website') {
+      websiteCards.visibility(item, false);
+    } else if (item.type === 'audio') {
+      item.soundMedia?.pause();
+    }
+  }
+  syncModelPlayback();
+  void websiteCards.flush();
+}
 
 function setWebVideoVisibility(item, visible, active, playing) {
   const wasVisible = item.videoCanvasVisible;
@@ -2769,7 +2804,7 @@ function eraseBetween(start, end) {
 }
 
 board.addEventListener('pointerdown', event => {
-  const sectionHandle = tool === 'select' ? event.target.closest('.section-handle, .section-edge') : null;
+  const sectionHandle = tool === 'select' ? event.target.closest('.section-handle, .section-edge, .section-cover') : null;
   const sectionId = sectionHandle?.dataset.section;
   const sectionEdge = sectionHandle?.dataset.sectionEdge;
   const control = event.target.closest('button, input, #loop-panel, .tool-shelf, .selection-style, [contenteditable], .audio-controls, .model-canvas.orbiting, .video-card-controls, .video-note-popover');
@@ -2822,19 +2857,26 @@ board.addEventListener('pointerdown', event => {
     kind = 'marquee';
     if (!additive) setSelection([]);
   }
+  const movingSection = kind === 'section-move' && organization.isCollapsed(sectionId);
+  const dragItems = movingSection ? organization.members(sectionId, true) : [...selected].filter(entry => !isPositionLocked(entry));
+  if (movingSection && dragItems.some(isPositionLocked)) {
+    toast('Unlock the references in this section before moving it.');
+    return;
+  }
   const positions = ['move', 'resize', 'resize-selection', 'section-move'].includes(kind) && !(kind === 'move' && isPositionLocked(item))
-    ? [...selected].filter(entry => !isPositionLocked(entry)).map(item => ({ item, x: item.x, y: item.y, width: item.width, height: item.height,
+    ? dragItems.map(item => ({ item, x: item.x, y: item.y, width: item.width, height: item.height,
       textSize: item.textSize, autoSize: item.autoSize, sectionScale: item.sectionScale }))
     : [];
   gesture = {
     kind, corner: selectionCorner || corner, edge, pointer: event.pointerId, start: point, item, additive, individual, base, positions,
-    sectionId, sectionEdge, sectionBox: sectionId && organization.sectionBox(sectionId),
+    sectionId, sectionEdge, movingSection, sectionBox: sectionId && organization.sectionBox(sectionId),
     viewX: view.x, viewY: view.y, viewScale: view.scale, moved: false,
     before: ['move', 'resize', 'resize-selection', 'erase', 'section-move', 'section-resize'].includes(kind) ? historyState() : null,
   };
   if (kind === 'move' || kind === 'section-move') {
-    if (gesture.sectionBox || positions.length) {
-      gesture.snapBounds = boundsOf(gesture.sectionBox ? [gesture.sectionBox] : positions);
+    const display = movingSection ? organization.sectionDisplayBox(sectionId) : gesture.sectionBox;
+    if (display || positions.length) {
+      gesture.snapBounds = boundsOf(display ? [display] : positions);
       gesture.candidates = snapCandidates();
     } else gesture.before = null;
   }
@@ -3084,6 +3126,18 @@ function finishGesture(event) {
       if (item.width !== width || item.height !== height) restyleResizedCard(item);
     }
     changed(completed.before);
+  } else if (completed.movingSection) {
+    organization.previewSectionMove(completed.sectionId);
+    const offset = completed.sectionOffset;
+    if (!completed.moved || event.type !== 'pointerup' || !offset || !offset.x && !offset.y) return;
+    for (const { item, x, y } of completed.positions) {
+      item.x = x + offset.x;
+      item.y = y + offset.y;
+      renderItem(item);
+    }
+    const box = completed.sectionBox;
+    if (box) organization.updateBox(completed.sectionId, { ...box, x: box.x + offset.x, y: box.y + offset.y });
+    changed(completed.before);
   } else if (completed.moved && completed.before) {
     if (completed.kind === 'move') completed.positions.forEach(({ item }) => {
       organization.assignPosition(item);
@@ -3115,6 +3169,7 @@ let lastClickItem;
 let lastClickAt = 0;
 let lastSection;
 let lastSectionAt = 0;
+let lastSectionSurface;
 board.addEventListener('pointerup', event => {
   if (dragReleases.has(event)) {
     lastClickItem = lastSection = null;
@@ -3122,11 +3177,16 @@ board.addEventListener('pointerup', event => {
   }
   if (event.button !== 0 || tool !== 'select' || event.shiftKey || event.ctrlKey || event.metaKey) return;
   const target = document.elementFromPoint(event.clientX, event.clientY);
-  const section = target?.closest('.section-handle')?.dataset.section;
+  const sectionControl = target?.closest('.section-handle, .section-cover');
+  const section = sectionControl?.dataset.section;
   if (section) {
     const now = performance.now();
-    if (lastSection === section && now - lastSectionAt < 360) organization.editName(section);
+    if (lastSection === section && lastSectionSurface === sectionControl && now - lastSectionAt < 360) {
+      if (sectionControl.classList.contains('section-cover')) organization.setCollapsed(section, false);
+      else organization.editName(section);
+    }
     lastSection = section;
+    lastSectionSurface = sectionControl;
     lastSectionAt = now;
     return;
   }
@@ -3197,7 +3257,7 @@ board.addEventListener('contextmenu', event => {
   const target = document.elementFromPoint(event.clientX, event.clientY) || event.target;
   if (target.closest('#loop-panel, [contenteditable], .model-canvas.orbiting, .model-actions, .video-card-controls, .video-note-popover, .tool-shelf, .selection-style')) return;
   const item = target.closest('.reference')?.reference;
-  const section = target.closest('.section-handle, .section-edge')?.dataset.section;
+  const section = target.closest('.section-handle, .section-edge, .section-cover, .section-toggle')?.dataset.section;
   if (section) organization.selectSection(section);
   else if (item && (selectedSection || !selected.has(item))) setSelection(includeGroups([item]));
   event.preventDefault();
@@ -5339,6 +5399,11 @@ async function run(action, value) {
         board.focus({ preventScroll: true });
         setTool(tool === 'section' ? 'select' : 'section');
         break;
+      case 'section-toggle':
+        if (selectedSection) organization.setCollapsed(selectedSection, !organization.isCollapsed(selectedSection));
+        break;
+      case 'section-rename': if (selectedSection) organization.editName(selectedSection); break;
+      case 'section-color': if (selectedSection) organization.openSectionColor(selectedSection); break;
       case 'select-all': setSelection(items); break;
       case 'delete': deleteSelection(); break;
       case 'select': case 'hand': case 'pen': case 'marker': case 'eraser': setTool(action); break;

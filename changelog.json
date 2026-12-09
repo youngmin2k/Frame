@@ -1,4 +1,9 @@
 {
+  "2.9.28": [
+    "Collapse a section to a canvas card with up to three thumbnails, its name, and its reference count. Expanded section controls share a single toolbar.",
+    "Move collapsed sections as a group and expand them to recover the original layout. Frame saves the open or collapsed state in the board.",
+    "Find on canvas can open a collapsed section and jump directly to the matching reference."
+  ],
   "2.9.27": [
     "Right-click empty canvas to paste, add media, or add a link at the pointer. Right-click a card or selected group for its actions.",
     "Actions and the right-click menu share the same commands and groups. Export image lets you choose PNG or JPG in one dialog.",
