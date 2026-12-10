@@ -27,10 +27,13 @@ const selectionStyle = element('selection-style');
 const adjustPanel = element('adjust-panel');
 const adjustPanelHandle = element('adjust-panel-handle');
 const adjustResizeHandle = element('adjust-resize-handle');
-const adjustPanelTitle = element('adjust-panel-title');
 const adjustSliders = element('adjust-sliders');
+const adjustSourceStatus = element('adjust-source-status');
 const adjustCompare = element('adjust-compare');
 const adjustGrayscale = element('adjust-grayscale');
+const adjustGrayscaleField = element('adjust-grayscale-field');
+const adjustPreviewToggle = element('adjust-preview-toggle');
+const adjustPreviewDisclosure = element('adjust-preview-disclosure');
 const adjustPreviewCanvas = element('adjust-preview-canvas');
 const adjustPreviewEmpty = element('adjust-preview-empty');
 const adjustPreviewBadge = element('adjust-preview-badge');
@@ -43,6 +46,7 @@ const adjustMenuSave = element('adjust-menu-save');
 const adjustMenuDelete = element('adjust-menu-delete');
 const adjustMenuCopy = element('adjust-menu-copy');
 const adjustMenuPaste = element('adjust-menu-paste');
+const adjustMenuReset = element('adjust-reset');
 const adjustPresetRow = element('adjust-preset-row');
 const adjustSaveForm = element('adjust-save-form');
 const adjustPresetName = element('adjust-preset-name');
@@ -52,6 +56,7 @@ const adjustBlendLabel = element('adjust-blend-label');
 const blendPicker = element('blend-picker');
 const blendList = element('blend-list');
 let adjustOpen = false;
+let adjustInvoker = null;
 const noteTranslateTarget = element('note-translate-target');
 const noteTranslateTargetLabel = element('note-translate-target-label');
 const noteTranslatePopover = element('note-translate-popover');
@@ -765,39 +770,57 @@ function selectedImages() {
   return items.filter(item => selected.has(item) && item.type === 'image');
 }
 
+function adjustmentImages(images = selectedImages()) {
+  const context = images.length && adjustContext();
+  if (!context || context.gl.isContextLost()) return [];
+  return images.filter(item => {
+    const source = imageAdjustmentSource(item);
+    return source && (!item.adjustUnsupported || item.adjustSourceKey !== source.currentSrc);
+  });
+}
+
+function adjustMediaReady(item) {
+  if (!adjustOpen || !selected.has(item)) return;
+  syncAdjustValues();
+  scheduleAdjustPreview();
+}
+
 function openAdjustPanel() {
   if (!selectedImages().length) return;
+  adjustInvoker = document.activeElement;
   adjustOpen = true;
   setAdjustCompare(false);
   syncAdjustPanel();
   restoreAdjustPanelPosition();
-  scheduleAdjustPreview();
+  setAdjustPreviewExpanded(adjustPanel.offsetHeight >= 560);
+  const firstSlider = adjustSliders.querySelector('.adjust-group[open] input[type="range"]:not(:disabled)');
+  (firstSlider || adjustCompare.querySelector('[aria-pressed="true"]')).focus({ preventScroll: true });
 }
 
 function closeAdjustPanel() {
+  const focused = document.activeElement;
+  const restoreFocus = [adjustPanel, adjustMorePicker, blendPicker].some(surface => surface.contains(focused));
   adjustOpen = false;
   adjustPanel.hidden = true;
   adjustSaveForm.hidden = true;
   adjustPresetRow.hidden = false;
-  setAdjustCompare(false);
-  document.body.classList.remove('adjust-showing-original');
   adjustGrayscale.checked = false;
-  applyGrayscalePreview();
+  setAdjustPreviewExpanded(false);
+  setAdjustCompare(false);
   if (blendPicker.matches(':popover-open')) blendPicker.hidePopover();
   if (adjustMorePicker.matches(':popover-open')) adjustMorePicker.hidePopover();
+  if (restoreFocus) {
+    const adjustButton = element('adjust-image');
+    const trigger = [adjustInvoker, adjustButton].find(node => node && node !== document.body && node.getClientRects().length);
+    (trigger || board).focus({ preventScroll: true });
+  }
+  adjustInvoker = null;
 }
 
 function syncAdjustPanel() {
   const images = selectedImages();
   if (!images.length) {
-    adjustOpen = false;
-    adjustPanel.hidden = true;
-    adjustSaveForm.hidden = true;
-    adjustPresetRow.hidden = false;
-    if (blendPicker.matches(':popover-open')) blendPicker.hidePopover();
-    if (adjustMorePicker.matches(':popover-open')) adjustMorePicker.hidePopover();
-    adjustGrayscale.checked = false;
-    for (const item of items) item.node?.toggleAttribute('data-grayscale', false);
+    if (adjustOpen) closeAdjustPanel();
     return;
   }
   if (!adjustOpen) {
@@ -806,11 +829,10 @@ function syncAdjustPanel() {
   }
   adjustPanel.hidden = false;
   clampAdjustPanel();
-  adjustPanelTitle.textContent = 'Adjust image';
   syncAdjustValues();
   syncBlendMenu();
+  syncAdjustView();
   scheduleAdjustPreview();
-  applyGrayscalePreview();
 }
 
 const ADJUST_PANEL_POSITION_KEY = 'frame.adjust.panel';
@@ -938,28 +960,46 @@ let adjustOriginal = false;
 function setAdjustCompare(original) {
   adjustOriginal = original;
   for (const button of adjustCompare.querySelectorAll('[data-compare]')) {
-    button.setAttribute('aria-pressed', String((button.dataset.compare === 'original') === original));
+    const pressed = (button.dataset.compare === 'original') === original;
+    button.setAttribute('aria-pressed', String(pressed));
+    button.tabIndex = pressed ? 0 : -1;
   }
-  document.body.classList.toggle('adjust-showing-original', original);
+  syncAdjustView();
   scheduleAdjustPreview();
 }
 adjustCompare.addEventListener('click', event => {
   const button = event.target.closest('[data-compare]');
   if (button) setAdjustCompare(button.dataset.compare === 'original');
 });
+adjustCompare.addEventListener('keydown', event => {
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const original = event.key === 'Home' ? false : event.key === 'End' ? true : !adjustOriginal;
+  setAdjustCompare(original);
+  adjustCompare.querySelector('[aria-pressed="true"]').focus();
+});
 
 let adjustPreviewFrame = 0;
 function scheduleAdjustPreview() {
-  if (!adjustOpen || adjustPreviewFrame) return;
+  if (!adjustOpen || adjustPreviewDisclosure.hidden || adjustPreviewFrame) return;
   adjustPreviewFrame = requestAnimationFrame(() => {
     adjustPreviewFrame = 0;
     renderAdjustPreview();
   });
 }
 
+function setAdjustPreviewExpanded(expanded) {
+  adjustPreviewDisclosure.hidden = !expanded;
+  adjustPreviewToggle.setAttribute('aria-expanded', String(expanded));
+  scheduleAdjustPreview();
+}
+
+adjustPreviewToggle.addEventListener('click', () => setAdjustPreviewExpanded(adjustPreviewDisclosure.hidden));
+
 function adjustPreviewSource(item) {
-  const media = item.media;
-  if (!media?.naturalWidth) return null;
+  const media = imageAdjustmentSource(item);
+  if (!media) return null;
   const key = media.currentSrc || media.getAttribute('src') || '';
   if (item.adjustPanelSource && item.adjustPanelSourceKey === key) return item.adjustPanelSource;
   const scale = Math.min(1, 1024 / Math.max(media.naturalWidth, media.naturalHeight));
@@ -977,19 +1017,23 @@ function adjustPreviewSource(item) {
 }
 
 function renderAdjustPreview() {
-  if (!adjustOpen || adjustPanel.hidden || document.body.classList.contains('canvas-only')) return;
+  if (!adjustOpen || adjustPreviewDisclosure.hidden || document.body.classList.contains('canvas-only')) return;
   const images = selectedImages();
   if (!images.length) return;
-  const source = adjustPreviewSource(images[0]);
-  adjustPreviewEmpty.hidden = Boolean(source);
+  const item = adjustmentImages(images)[0];
+  const source = item && adjustPreviewSource(item);
   adjustPreviewBadge.hidden = images.length < 2;
   adjustPreviewBadge.textContent = `${images.length} images`;
-  if (!source) {
+  let output;
+  try {
+    if (source) output = renderAdjustedToCanvas(source, adjustOriginal ? null : item.adjustments, 1024);
+  } catch { /* Keep the canvas reference visible when a preview cannot be rendered. */ }
+  adjustPreviewEmpty.hidden = Boolean(output);
+  if (!output) {
+    adjustPreviewCanvas.getContext('2d').clearRect(0, 0, adjustPreviewCanvas.width, adjustPreviewCanvas.height);
     adjustHistogram.getContext('2d').clearRect(0, 0, adjustHistogram.width, adjustHistogram.height);
     return;
   }
-  const output = renderAdjustedToCanvas(source, adjustOriginal ? null : images[0].adjustments, 1024);
-  if (!output) return;
   const rect = adjustPreviewCanvas.getBoundingClientRect();
   const dpr = Math.min(2, devicePixelRatio || 1);
   const width = Math.max(1, Math.round(rect.width * dpr));
@@ -1046,12 +1090,16 @@ function renderAdjustHistogram(output) {
 }
 
 element('adjust-panel-close').addEventListener('click', closeAdjustPanel);
-element('adjust-done').addEventListener('click', closeAdjustPanel);
 adjustPanel.addEventListener('keydown', event => {
-  if (event.key === 'Escape') closeAdjustPanel();
+  if (event.key !== 'Escape' || event.defaultPrevented) return;
+  if ([blendPicker, adjustMorePicker].some(popup => popup.matches(':popover-open'))) return;
+  event.preventDefault();
+  event.stopPropagation();
+  closeAdjustPanel();
 });
 buildAdjustSliders();
-element('adjust-reset').addEventListener('click', () => {
+adjustMenuReset.addEventListener('click', () => {
+  adjustMorePicker.hidePopover();
   const images = selectedImages();
   if (!images.length || !images.some(item => item.adjustments)) return;
   const before = historyState();
@@ -1084,8 +1132,13 @@ function renderAdjustPresets(selected = '') {
   adjustPresets.replaceChildren(new Option('Presets…', ''));
   for (const preset of loadAdjustPresets()) adjustPresets.append(new Option(preset.name, preset.name));
   adjustPresets.value = selected;
-  adjustApplyPreset.disabled = !selected;
+  syncAdjustPresetAction();
   adjustMenuDelete.disabled = !selected;
+}
+
+function syncAdjustPresetAction(images = adjustmentImages()) {
+  adjustApplyPreset.hidden = !adjustPresets.value;
+  adjustApplyPreset.disabled = !images.length || adjustApplyPreset.hidden;
 }
 
 function sameAdjustments(a, b) {
@@ -1093,7 +1146,7 @@ function sameAdjustments(a, b) {
 }
 
 function applyAdjustmentsToSelection(adjustments, message) {
-  const images = selectedImages();
+  const images = adjustmentImages();
   if (!images.length) return;
   const normalized = normalizeAdjustments(adjustments);
   if (images.every(item => sameAdjustments(item.adjustments, normalized))) {
@@ -1112,7 +1165,11 @@ function applyAdjustmentsToSelection(adjustments, message) {
 }
 
 function showAdjustMore() {
+  const first = adjustmentImages()[0];
+  adjustMenuSave.disabled = adjustMenuCopy.disabled = !hasAdjustments(first);
+  adjustMenuPaste.disabled = !first;
   adjustMenuDelete.disabled = !adjustPresets.value;
+  adjustMenuReset.disabled = !selectedImages().some(hasAdjustments);
   if (adjustMorePicker.matches(':popover-open')) { adjustMorePicker.hidePopover(); return; }
   adjustMorePicker.showPopover({ source: adjustMore });
   const rect = adjustMore.getBoundingClientRect();
@@ -1125,27 +1182,29 @@ function showAdjustMore() {
   adjustMorePicker.style.top = top + 'px';
 }
 adjustMore.addEventListener('click', showAdjustMore);
+adjustMorePicker.addEventListener('toggle', () => {
+  adjustMore.setAttribute('aria-expanded', String(adjustMorePicker.matches(':popover-open')));
+});
 
 adjustMenuCopy.addEventListener('click', () => {
-  const images = selectedImages();
+  const item = adjustmentImages()[0];
   adjustMorePicker.hidePopover();
-  if (!images.length) return;
-  localStorage.setItem(ADJUST_CLIPBOARD_KEY, JSON.stringify(images[0].adjustments || null));
+  if (!hasAdjustments(item)) return;
+  localStorage.setItem(ADJUST_CLIPBOARD_KEY, JSON.stringify(item.adjustments));
   toast('Adjustments copied');
 });
 adjustMenuPaste.addEventListener('click', () => {
   adjustMorePicker.hidePopover();
-  if (!selectedImages().length) return;
+  if (!adjustmentImages().length) return;
   let adjustments = null;
   try { adjustments = JSON.parse(localStorage.getItem(ADJUST_CLIPBOARD_KEY) || 'null'); } catch {}
   if (!adjustments) { toast('No adjustments copied yet'); return; }
   applyAdjustmentsToSelection(adjustments, 'Adjustments pasted');
 });
 adjustMenuSave.addEventListener('click', () => {
-  const images = selectedImages();
+  const item = adjustmentImages()[0];
   adjustMorePicker.hidePopover();
-  if (!images.length) return;
-  if (!images[0].adjustments) { toast('Adjust the image first'); return; }
+  if (!hasAdjustments(item)) return;
   adjustPresetRow.hidden = true;
   adjustSaveForm.hidden = false;
   adjustPresetName.value = '';
@@ -1160,12 +1219,8 @@ adjustMenuDelete.addEventListener('click', () => {
   toast(`Preset “${name}” deleted`);
 });
 adjustPresets.addEventListener('change', () => {
-  const name = adjustPresets.value;
-  adjustApplyPreset.disabled = !name;
-  adjustMenuDelete.disabled = !name;
-  if (!name) return;
-  const preset = loadAdjustPresets().find(entry => entry.name === name);
-  if (preset) applyAdjustmentsToSelection(preset.adjustments, `Preset “${name}” applied`);
+  syncAdjustPresetAction();
+  adjustMenuDelete.disabled = !adjustPresets.value;
 });
 adjustApplyPreset.addEventListener('click', () => {
   const name = adjustPresets.value;
@@ -1177,10 +1232,10 @@ adjustPresetCancel.addEventListener('click', () => { adjustSaveForm.hidden = tru
 adjustSaveForm.addEventListener('submit', event => {
   event.preventDefault();
   const name = adjustPresetName.value.trim().slice(0, 40);
-  const images = selectedImages();
-  if (!name || !images.length || !images[0].adjustments) return;
+  const item = adjustmentImages()[0];
+  if (!name || !hasAdjustments(item)) return;
   const list = loadAdjustPresets().filter(entry => entry.name !== name);
-  list.unshift({ name, adjustments: JSON.parse(JSON.stringify(images[0].adjustments)) });
+  list.unshift({ name, adjustments: { ...item.adjustments } });
   storeAdjustPresets(list);
   renderAdjustPresets(name);
   adjustSaveForm.hidden = true;
@@ -1206,14 +1261,20 @@ function setAdjustFill(input, def, value) {
 function buildAdjustSliders() {
   const fragment = document.createDocumentFragment();
   for (const group of ['light', 'color', 'detail']) {
-    const section = document.createElement('section');
-    section.className = 'adjust-group';
-    const title = document.createElement('h3');
-    title.className = 'adjust-group-title';
+    const section = document.createElement('details');
+    section.className = 'ui-accordion-item adjust-group';
+    section.name = 'adjustments';
+    section.dataset.adjustGroup = group;
+    section.open = group === 'light';
+    const title = document.createElement('summary');
+    title.className = 'ui-accordion-trigger adjust-group-trigger';
     title.textContent = group === 'light' ? 'Light' : group === 'color' ? 'Color' : 'Detail';
-    section.append(title);
+    const content = document.createElement('div');
+    content.className = 'adjust-group-content';
+    section.append(title, content);
+    if (group === 'color') content.append(adjustGrayscaleField);
     for (const def of ADJUST_DEFS.filter(entry => entry.group === group)) {
-      const row = document.createElement('label');
+      const row = document.createElement('div');
       row.className = 'adjust-row';
       row.dataset.adjust = def.key;
       const head = document.createElement('span');
@@ -1254,7 +1315,7 @@ function buildAdjustSliders() {
         lastAdjustCommit = { input, time: performance.now(), before };
       });
       input.addEventListener('dblclick', () => {
-        const images = selectedImages();
+        const images = adjustmentImages();
         if (!images.length) return;
         const atDefault = images.every(item => !item.adjustments?.[def.key]);
         const recent = lastAdjustCommit?.input === input && performance.now() - lastAdjustCommit.time < 500;
@@ -1273,9 +1334,9 @@ function buildAdjustSliders() {
         if (event.key === 'Escape') { event.stopPropagation(); syncAdjustValues(); valueField.blur(); }
       });
       valueField.addEventListener('change', () => {
-        const images = selectedImages();
+        const images = adjustmentImages();
         if (!images.length) return;
-        const parsed = Number(valueField.value);
+        const parsed = valueField.valueAsNumber;
         if (!Number.isFinite(parsed)) { syncAdjustValues(); return; }
         const clamped = Math.min(def.max, Math.max(def.min, parsed));
         const rounded = Math.round(clamped / def.step) * def.step;
@@ -1291,7 +1352,7 @@ function buildAdjustSliders() {
         syncAdjustValues();
       });
       row.append(head, input);
-      section.append(row);
+      content.append(row);
     }
     fragment.append(section);
   }
@@ -1302,37 +1363,53 @@ let adjustBefore = null;
 let lastAdjustCommit = null;
 
 function applyAdjustment(key, value) {
-  for (const item of selectedImages()) {
+  for (const item of adjustmentImages()) {
     item.adjustments = normalizeAdjustments({ ...item.adjustments, [key]: value });
     syncAdjustLayer(item);
   }
   scheduleAdjustPreview();
 }
 
-function applyGrayscalePreview() {
-  const active = adjustOpen && adjustGrayscale.checked;
+function syncAdjustView() {
+  const active = adjustOpen && !document.body.classList.contains('canvas-only');
   for (const item of items) {
     if (item.type !== 'image') continue;
-    item.node.toggleAttribute('data-grayscale', active && selected.has(item));
+    const previewed = active && selected.has(item);
+    item.node.toggleAttribute('data-adjust-original', previewed && adjustOriginal);
+    item.node.toggleAttribute('data-grayscale', previewed && adjustGrayscale.checked);
   }
 }
 
 adjustGrayscale.addEventListener('change', () => {
-  applyGrayscalePreview();
+  syncAdjustView();
   scheduleAdjustPreview();
 });
 
 function syncAdjustValues() {
-  const images = selectedImages();
-  if (!images.length) return;
+  const selection = selectedImages();
+  const images = adjustmentImages(selection);
+  syncAdjustPresetAction(images);
+  adjustSourceStatus.hidden = images.length === selection.length;
+  if (!adjustSourceStatus.hidden) {
+    if (selection.some(item => !item.media?.naturalWidth || item.adjustNetworkSource?.pending)) {
+      adjustSourceStatus.textContent = 'Loading image colors…';
+    } else if (images.length) {
+      adjustSourceStatus.textContent = `Color adjustments apply to ${images.length} of ${selection.length} images.`;
+    } else if (selection.every(isAnimatedAdjustmentImage)) {
+      adjustSourceStatus.textContent = 'Color adjustments are available for still images.';
+    } else {
+      adjustSourceStatus.textContent = 'Color adjustments are unavailable for this image.';
+    }
+  }
   for (const def of ADJUST_DEFS) {
     const row = adjustSliders.querySelector(`[data-adjust="${def.key}"]`);
     if (!row) continue;
     const values = images.map(item => item.adjustments?.[def.key] || 0);
-    const first = values[0];
+    const first = values[0] ?? 0;
     const mixed = values.some(value => Math.abs(value - first) > 0.0001);
     const input = row.querySelector('input[type="range"]');
     const valueField = row.querySelector('.adjust-number');
+    input.disabled = valueField.disabled = !images.length;
     if (mixed) {
       row.setAttribute('data-mixed', '');
       input.value = 0;
@@ -1420,6 +1497,9 @@ adjustBlend.addEventListener('click', () => {
   const top = Math.min(Math.max(8, above >= 8 ? above : rect.bottom + 6), Math.max(8, innerHeight - height - 8));
   blendPicker.style.left = left + 'px';
   blendPicker.style.top = top + 'px';
+});
+blendPicker.addEventListener('toggle', () => {
+  adjustBlend.setAttribute('aria-expanded', String(blendPicker.matches(':popover-open')));
 });
 
 function shapeCornerGeometry(item) {
@@ -2035,10 +2115,8 @@ function toggleCanvasOnly() {
   refreshCanvasToggleHint();
   setIcon(canvasToggle.querySelector('i'), canvasOnly ? 'show-interface' : 'hide-interface');
   if (canvasOnly) {
-    if (adjustGrayscale.checked) {
-      adjustGrayscale.checked = false;
-      applyGrayscalePreview();
-    }
+    adjustGrayscale.checked = false;
+    setAdjustCompare(false);
     if (tool !== 'select' && tool !== 'hand') setTool('select');
     setModelOrbit(null);
   } else {
@@ -3153,7 +3231,7 @@ function addItem(data, position, id = ++nextID) {
           const { width, height } = imageViewGeometry(media.naturalWidth, media.naturalHeight, item.imageView);
           initialMediaSize(item, width, height);
         } else renderItem(item);
-        if (item.adjustments) syncAdjustLayer(item);
+        adjustMediaReady(item);
       });
       media.src = item.offlinePreview || item.src;
     } else {

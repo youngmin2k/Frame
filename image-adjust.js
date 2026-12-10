@@ -134,7 +134,7 @@ let adjustContextCache = null;
 function adjustContext() {
   if (adjustContextCache !== null) return adjustContextCache;
   const canvas = document.createElement('canvas');
-  const gl = canvas.getContext('webgl2', { preserveDrawingBuffer: true });
+  const gl = canvas.getContext('webgl2', { preserveDrawingBuffer: true, premultipliedAlpha: false });
   if (!gl) return (adjustContextCache = false);
   const compile = (type, source) => {
     const shader = gl.createShader(type);
@@ -226,9 +226,36 @@ function removeAdjustLayer(item) {
   if (item.media) item.media.style.visibility = '';
 }
 
-function refreshAdjustPreview(item) {
+function isAnimatedAdjustmentImage(item) {
+  return [item.path, item.src, item.name].some(value => typeof value === 'string' &&
+    (/\.(gif|apng)(?:[?#]|$)/i.test(value) || /^data:image\/(gif|apng)[;,]/i.test(value)));
+}
+
+function imageAdjustmentSource(item) {
+  const media = item.media;
+  if (!media?.naturalWidth || isAnimatedAdjustmentImage(item)) return null;
+  const key = media.currentSrc || media.getAttribute('src') || '';
+  if (!/^https?:/i.test(item.path) || !/^https?:/i.test(key) || media.crossOrigin) return media;
+  if (item.adjustNetworkSource?.key !== key) {
+    const entry = { key };
+    item.adjustNetworkSource = entry;
+    const probe = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+    entry.pending = exportCardSource(item, null, probe).then(source => {
+      entry.source = source;
+      entry.pending = null;
+      if (item.adjustNetworkSource === entry && item.node.isConnected) {
+        syncAdjustLayer(item);
+        adjustMediaReady(item);
+      }
+      return source;
+    });
+  }
+  return item.adjustNetworkSource.source || null;
+}
+
+function refreshAdjustPreview(item, media) {
   if (!item.adjustments || !item.adjustLayer) return;
-  const sourceKey = item.media.currentSrc || item.media.getAttribute('src') || item.src || '';
+  const sourceKey = media.currentSrc || media.getAttribute('src') || item.src || '';
   if (item.adjustSourceKey !== sourceKey) item.adjustUnsupported = false;
   if (item.adjustUnsupported && item.adjustSourceKey === sourceKey) {
     removeAdjustLayer(item);
@@ -236,8 +263,6 @@ function refreshAdjustPreview(item) {
   }
   const key = sourceKey + '|' + JSON.stringify(item.adjustments);
   if (item.adjustKey === key && item.adjustLayer.width) return;
-  const media = item.media;
-  if (!media?.naturalWidth) return;
   try {
     if (!item.adjustSource || item.adjustSourceKey !== sourceKey) {
       item.adjustUnsupported = false;
@@ -271,6 +296,11 @@ function syncAdjustLayer(item) {
     return;
   }
   if (!item.imageWindow || !item.media.style.width) return;
+  const source = imageAdjustmentSource(item);
+  if (!source) {
+    removeAdjustLayer(item);
+    return;
+  }
   try {
     if (!item.adjustLayer) {
       item.adjustLayer = document.createElement('canvas');
@@ -278,28 +308,23 @@ function syncAdjustLayer(item) {
       item.adjustLayer.setAttribute('aria-hidden', 'true');
       item.imageWindow.append(item.adjustLayer);
     }
-    item.media.style.visibility = 'hidden';
     const media = item.media;
     item.adjustLayer.style.width = media.style.width;
     item.adjustLayer.style.height = media.style.height;
     item.adjustLayer.style.left = media.style.left;
     item.adjustLayer.style.top = media.style.top;
-    refreshAdjustPreview(item);
+    refreshAdjustPreview(item, source);
+    if (item.adjustLayer) media.style.visibility = 'hidden';
   } catch {
     removeAdjustLayer(item);
   }
 }
 
 async function adjustedImageSource(item) {
-  if (!item?.adjustments) return null;
-  let source = item.media;
-  if (!source?.naturalWidth) {
-    source = new Image();
-    source.crossOrigin = 'anonymous';
-    source.src = item.src || item.offlinePreview;
-    await source.decode().catch(() => {});
-  }
-  if (!source.naturalWidth) return null;
+  if (!item?.adjustments || isAnimatedAdjustmentImage(item)) return null;
+  if (!item.media?.naturalWidth) await item.media?.decode().catch(() => {});
+  const source = imageAdjustmentSource(item) || await item.adjustNetworkSource?.pending;
+  if (!source) return null;
   try {
     return renderAdjustedToCanvas(source, item.adjustments, 16384);
   } catch {

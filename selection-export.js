@@ -17,15 +17,14 @@ function createFrameSelectionExporter(dialog, { captureVideo, encodeCanvas, save
     const { left, top, right, bottom } = selection.bounds;
     return { padding, width: Math.ceil(right - left) + 2 * padding, height: Math.ceil(bottom - top) + 2 * padding,
       format: format.value,
-      white: format.value === 'jpg' || background.value === 'white',
+      white: background.value === 'white',
       board: background.value === 'board' };
   }
 
   function update() {
     if (!selection) return;
     background.options[0].disabled = format.value === 'jpg';
-    background.options[2].disabled = false;
-    if (format.value === 'jpg') background.value = 'white';
+    if (format.value === 'jpg' && background.value === 'transparent') background.value = 'white';
     const { width, height } = options();
     const validPadding = paddingField.validity.valid;
     const fits = width <= 16384 && height <= 16384 && width * height <= 64000000;
