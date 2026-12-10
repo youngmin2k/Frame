@@ -1351,11 +1351,20 @@ function buildAdjustSliders() {
 
 let adjustBefore = null;
 let lastAdjustCommit = null;
+const pendingAdjustLayers = new Set();
+let adjustLayerFrame = 0;
 
 function applyAdjustment(key, value) {
   for (const item of adjustmentImages()) {
     item.adjustments = normalizeAdjustments({ ...item.adjustments, [key]: value });
-    syncAdjustLayer(item);
+    pendingAdjustLayers.add(item);
+  }
+  if (pendingAdjustLayers.size && !adjustLayerFrame) {
+    adjustLayerFrame = requestAnimationFrame(() => {
+      adjustLayerFrame = 0;
+      for (const item of pendingAdjustLayers) syncAdjustLayer(item);
+      pendingAdjustLayers.clear();
+    });
   }
   scheduleAdjustHistogram();
 }
@@ -2317,7 +2326,7 @@ function moveSelection(dx, dy, bypass) {
 function moveReference({ item, x, y }, offset) {
   item.x = x + offset.x;
   item.y = y + offset.y;
-  renderItem(item);
+  renderItemPosition(item);
 }
 
 function moveSectionBox({ id, box }, offset) {
@@ -2399,11 +2408,24 @@ function jumpToSearchResult({ item, note }) {
   board.focus({ preventScroll: true });
 }
 
+function renderItemPosition(item) {
+  item.node.style.transform = 'translate(' + item.x + 'px,' + item.y + 'px)';
+  if (item.sectionId) organization.invalidate();
+  if (selected.has(item)) {
+    if (!selectionFrameUpdate && (selected.size > 1 || !selectionFrame.hidden)) {
+      selectionFrameUpdate = requestAnimationFrame(() => {
+        selectionFrameUpdate = 0;
+        renderSelectionFrame();
+      });
+    }
+    if (styledSelection() === item) positionSelectionStyle();
+  }
+  if (item.videoCanvasVisible) scheduleWebVideoPreviews();
+}
+
 function renderItem(item) {
   item.node.toggleAttribute('data-locked', isPositionLocked(item));
-  item.node.style.transform = 'translate(' + item.x + 'px,' + item.y + 'px)';
   item.node.style.width = item.width + 'px';
-  if (item.sectionId) organization.invalidate();
   item.node.style.height = item.height + 'px';
   if (item.type === 'text') item.media.style.fontSize = noteTextSize(item) + 'px';
   if (item.labelNode) renderTextAppearance(item, item.labelNode);
@@ -2413,14 +2435,7 @@ function renderItem(item) {
     item.node.style.mixBlendMode = item.blendMode || '';
     item.node.toggleAttribute('data-blend', Boolean(item.blendMode));
   }
-  if (selected.has(item) && !selectionFrameUpdate && (selected.size > 1 || !selectionFrame.hidden)) {
-    selectionFrameUpdate = requestAnimationFrame(() => {
-      selectionFrameUpdate = 0;
-      renderSelectionFrame();
-    });
-  }
-  if (item.videoCanvasVisible) scheduleWebVideoPreviews();
-  if (styledSelection() === item) positionSelectionStyle();
+  renderItemPosition(item);
 }
 
 function arrowSilhouette([start, tip, upper, , lower]) {
@@ -2958,6 +2973,10 @@ document.addEventListener('visibilitychange', () => {
 });
 
 function removeReference(item) {
+  if (item.type === 'image') {
+    pendingAdjustLayers.delete(item);
+    removeAdjustLayer(item);
+  }
   if (item.type === 'model') {
     item.modelVisible = false;
     if (hoveredModel === item) hoveredModel = null;
@@ -3060,8 +3079,16 @@ async function attachPlayer(item) {
   item.media.addEventListener('load', () => applyRange(item));
 }
 
-function addItem(data, position, id = ++nextID) {
+function referenceSizeLimits() {
+  return {
+    width: Math.max(48, Math.min(420, board.clientWidth * 0.62) / view.scale),
+    height: Math.max(48, Math.min(320, board.clientHeight * 0.72) / view.scale),
+  };
+}
+
+function addItem(data, position, id = ++nextID, sizeLimits) {
   const sectionId = organization.hasSection(data.sectionId) ? data.sectionId : undefined;
+  if (data.maxWidth == null || data.maxHeight == null) sizeLimits ??= referenceSizeLimits();
   const item = {
     ...data,
     id,
@@ -3088,8 +3115,8 @@ function addItem(data, position, id = ++nextID) {
     time: 0,
     autoSize: data.autoSize ?? (!data.width && !data.height),
     centerOnLoad: data.centerOnLoad ?? Boolean(position),
-    maxWidth: data.maxWidth ?? Math.max(48, Math.min(420, board.clientWidth * 0.62) / view.scale),
-    maxHeight: data.maxHeight ?? Math.max(48, Math.min(320, board.clientHeight * 0.72) / view.scale),
+    maxWidth: data.maxWidth ?? sizeLimits.width,
+    maxHeight: data.maxHeight ?? sizeLimits.height,
   };
   if (position && item.type !== 'drawing') {
     const factor = Math.min(item.maxWidth / item.width, item.maxHeight / item.height, 1);
@@ -3666,7 +3693,8 @@ function loadBoard(result) {
   const scene = result.scene;
   organization.setData(scene);
   Object.assign(view, { x: scene.translate.translateX, y: scene.translate.translateY, scale: scene.currentScale });
-  for (const item of scene.elements) addItem(item);
+  const sizeLimits = referenceSizeLimits();
+  for (const item of scene.elements) addItem(item, undefined, undefined, sizeLimits);
   renderView();
   if (result.importedPureRef) {
     fit(items);
@@ -4259,6 +4287,7 @@ function dropReferencesIntoSection(id, cards) {
   for (const item of cards) {
     if (item.sectionId !== id) item.sectionScale = undefined;
     item.sectionId = id;
+    item.node.toggleAttribute('data-locked', isPositionLocked(item));
     moveReference(dragPosition(item), plan.offset);
   }
   for (const item of cards) organization.restoreItemVisibility(item);

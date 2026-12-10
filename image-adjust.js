@@ -110,21 +110,26 @@ void main() {
   float chroma = max(max(color.r, color.g), color.b) - min(min(color.r, color.g), color.b);
   float vibrance = uVibrance * (1.0 - clamp(chroma, 0.0, 1.0));
   color = mix(vec3(grey), color, 1.0 + uSaturation + vibrance);
-  float centerLuma = clamp(dot(texture(uImage, vUV).rgb, LUMA), 0.0, 1.0);
-  float sharpBlur = (
-    lumaAt(vUV + vec2(uTexel.x, 0.0)) + lumaAt(vUV - vec2(uTexel.x, 0.0)) +
-    lumaAt(vUV + vec2(0.0, uTexel.y)) + lumaAt(vUV - vec2(0.0, uTexel.y))
-  ) * 0.25;
-  vec2 ring = uTexel * uClarityRadius;
-  float clarityBlur = (
-    lumaAt(vUV + vec2(ring.x, 0.0)) + lumaAt(vUV - vec2(ring.x, 0.0)) +
-    lumaAt(vUV + vec2(0.0, ring.y)) + lumaAt(vUV - vec2(0.0, ring.y)) +
-    lumaAt(vUV + ring) + lumaAt(vUV - ring) +
-    lumaAt(vUV + vec2(ring.x, -ring.y)) + lumaAt(vUV + vec2(-ring.x, ring.y))
-  ) * 0.125;
-  float midtone = 1.0 - abs(centerLuma * 2.0 - 1.0);
-  float detail = (centerLuma - sharpBlur) * uSharpen +
-    (centerLuma - clarityBlur) * uClarity * midtone;
+  float centerLuma = clamp(dot(texel.rgb, LUMA), 0.0, 1.0);
+  float detail = 0.0;
+  if (uSharpen != 0.0) {
+    float sharpBlur = (
+      lumaAt(vUV + vec2(uTexel.x, 0.0)) + lumaAt(vUV - vec2(uTexel.x, 0.0)) +
+      lumaAt(vUV + vec2(0.0, uTexel.y)) + lumaAt(vUV - vec2(0.0, uTexel.y))
+    ) * 0.25;
+    detail += (centerLuma - sharpBlur) * uSharpen;
+  }
+  if (uClarity != 0.0) {
+    vec2 ring = uTexel * uClarityRadius;
+    float clarityBlur = (
+      lumaAt(vUV + vec2(ring.x, 0.0)) + lumaAt(vUV - vec2(ring.x, 0.0)) +
+      lumaAt(vUV + vec2(0.0, ring.y)) + lumaAt(vUV - vec2(0.0, ring.y)) +
+      lumaAt(vUV + ring) + lumaAt(vUV - ring) +
+      lumaAt(vUV + vec2(ring.x, -ring.y)) + lumaAt(vUV + vec2(-ring.x, ring.y))
+    ) * 0.125;
+    float midtone = 1.0 - abs(centerLuma * 2.0 - 1.0);
+    detail += (centerLuma - clarityBlur) * uClarity * midtone;
+  }
   color += vec3(detail);
   outColor = vec4(clamp(color, 0.0, 1.0), texel.a);
 }`;
@@ -158,6 +163,10 @@ function adjustContext() {
   const texture = gl.createTexture();
   gl.activeTexture(gl.TEXTURE0);
   gl.bindTexture(gl.TEXTURE_2D, texture);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   gl.uniform1i(gl.getUniformLocation(program, 'uImage'), 0);
   const uniforms = {};
   for (const key of ADJUST_KEYS) {
@@ -166,16 +175,16 @@ function adjustContext() {
   }
   uniforms.texel = gl.getUniformLocation(program, 'uTexel');
   uniforms.clarityRadius = gl.getUniformLocation(program, 'uClarityRadius');
-  return (adjustContextCache = { gl, canvas, program, texture, uniforms });
+  return (adjustContextCache = { gl, canvas, uniforms, maxTexture: gl.getParameter(gl.MAX_TEXTURE_SIZE), uploadedSource: null });
 }
 
-function renderAdjustedToCanvas(source, adjustments, maxSide) {
+function renderAdjustedToCanvas(source, adjustments, maxSide, previewLayer) {
   const context = adjustContext();
   if (!context) return null;
   const sourceWidth = source.naturalWidth || source.width;
   const sourceHeight = source.naturalHeight || source.height;
   if (!sourceWidth || !sourceHeight) return null;
-  const maxTexture = context.gl.getParameter(context.gl.MAX_TEXTURE_SIZE);
+  const { gl, canvas, uniforms, maxTexture } = context;
   maxSide = Math.min(maxSide, maxTexture);
   let upload = source;
   let uploadWidth = sourceWidth;
@@ -192,18 +201,15 @@ function renderAdjustedToCanvas(source, adjustments, maxSide) {
   const scale = Math.min(1, maxSide / Math.max(uploadWidth, uploadHeight));
   const width = Math.max(1, Math.round(uploadWidth * scale));
   const height = Math.max(1, Math.round(uploadHeight * scale));
-  const { gl, canvas, program, texture, uniforms } = context;
-  canvas.width = width;
-  canvas.height = height;
+  if (canvas.width !== width) canvas.width = width;
+  if (canvas.height !== height) canvas.height = height;
   gl.viewport(0, 0, width, height);
-  gl.useProgram(program);
-  gl.activeTexture(gl.TEXTURE0);
-  gl.bindTexture(gl.TEXTURE_2D, texture);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, upload);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  // A card preview's proxy is immutable. Export inputs may change between calls.
+  if (!previewLayer || context.uploadedSource !== upload) {
+    context.uploadedSource = null;
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, upload);
+    if (previewLayer) context.uploadedSource = upload;
+  }
   for (const key of ADJUST_KEYS) {
     const raw = adjustments?.[key] || 0;
     const uniformScale = key === 'exposure' ? 1 : key === 'hue' ? 180 : 100;
@@ -212,14 +218,17 @@ function renderAdjustedToCanvas(source, adjustments, maxSide) {
   gl.uniform2f(uniforms.texel, 1 / width, 1 / height);
   gl.uniform1f(uniforms.clarityRadius, Math.max(2, Math.min(width, height) * 0.004));
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-  const output = document.createElement('canvas');
-  output.width = width;
-  output.height = height;
-  output.getContext('2d').drawImage(canvas, 0, 0);
+  const output = previewLayer || document.createElement('canvas');
+  if (output.width !== width) output.width = width;
+  if (output.height !== height) output.height = height;
+  const pixels = output.getContext('2d');
+  if (previewLayer) pixels.clearRect(0, 0, width, height);
+  pixels.drawImage(canvas, 0, 0);
   return output;
 }
 
 function removeAdjustLayer(item) {
+  if (item.adjustSource && adjustContextCache?.uploadedSource === item.adjustSource) adjustContextCache.uploadedSource = null;
   item.adjustLayer?.remove();
   item.adjustLayer = null;
   item.adjustKey = null;
@@ -274,14 +283,11 @@ function refreshAdjustPreview(item, media) {
       item.adjustSource = proxy;
       item.adjustSourceKey = sourceKey;
     }
-    const output = renderAdjustedToCanvas(item.adjustSource, item.adjustments, 2048);
+    const output = renderAdjustedToCanvas(item.adjustSource, item.adjustments, 2048, item.adjustLayer);
     if (!output) {
       removeAdjustLayer(item);
       return;
     }
-    item.adjustLayer.width = output.width;
-    item.adjustLayer.height = output.height;
-    item.adjustLayer.getContext('2d').drawImage(output, 0, 0);
     item.adjustKey = key;
   } catch {
     removeAdjustLayer(item);
