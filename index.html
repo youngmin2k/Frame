@@ -205,13 +205,10 @@
       <span class="adjust-preview-badge" id="adjust-preview-badge" hidden></span>
     </div>
     <canvas class="adjust-histogram" id="adjust-histogram" aria-hidden="true"></canvas>
-    <div class="adjust-actions-row">
+    <div class="adjust-actions-row" id="adjust-preset-row">
       <select class="ui-input ui-input--sm" id="adjust-presets" aria-label="Presets"><option value="">Presets…</option></select>
       <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="adjust-apply-preset" type="button" aria-label="Apply preset" title="Apply preset" disabled><i data-icon="play"></i></button>
-      <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="adjust-copy" type="button" aria-label="Copy adjustments" title="Copy adjustments"><i data-icon="copy"></i></button>
-      <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="adjust-paste" type="button" aria-label="Paste adjustments" title="Paste adjustments"><i data-icon="paste"></i></button>
-      <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="adjust-save-preset" type="button" aria-label="Save preset" title="Save preset"><i data-icon="plus"></i></button>
-      <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="adjust-delete-preset" type="button" aria-label="Delete preset" title="Delete preset" hidden><i data-icon="trash"></i></button>
+      <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="adjust-more" type="button" aria-label="More adjustment actions" title="More" aria-haspopup="dialog"><i data-icon="more"></i></button>
     </div>
     <form class="adjust-actions-row" id="adjust-save-form" hidden>
       <input class="ui-input ui-input--sm" id="adjust-preset-name" maxlength="40" placeholder="Preset name" autocomplete="off" required>
@@ -224,14 +221,20 @@
         <button class="ui-segmented-item" type="button" data-compare="original" aria-pressed="false">Original</button>
       </div>
       <div class="adjust-tools-actions">
-        <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="adjust-blend" type="button" aria-label="Blend mode" title="Blend mode" aria-haspopup="dialog"><i data-icon="eclipse"></i></button>
         <label class="adjust-view-toggle" title="Grayscale preview">
           <input class="ui-switch" id="adjust-grayscale" type="checkbox" aria-label="Grayscale preview">
           <span>B&amp;W</span>
         </label>
       </div>
     </div>
-    <div class="adjust-panel-body" id="adjust-sliders"></div>
+    <div class="adjust-panel-body" id="adjust-sliders">
+      <section class="adjust-group" id="adjust-layer" aria-labelledby="adjust-layer-title">
+        <h3 class="adjust-group-title" id="adjust-layer-title">Layer</h3>
+        <button class="adjust-blend-button" id="adjust-blend" type="button" aria-label="Blend mode" title="Blend mode" aria-haspopup="dialog">
+          <i data-icon="eclipse"></i><span id="adjust-blend-label">Normal</span><i data-icon="chevron"></i>
+        </button>
+      </section>
+    </div>
     <footer class="adjust-panel-footer">
       <button class="ui-btn ui-btn--sm ui-btn--ghost" id="adjust-reset" type="button">Reset</button>
       <button class="ui-btn ui-btn--sm ui-btn--primary" id="adjust-done" type="button">Done</button>
@@ -654,6 +657,12 @@
   </div>
   <div class="ui-popup blend-picker" id="blend-picker" popover role="dialog" aria-label="Blend mode">
     <div id="blend-list" role="listbox" aria-label="Blend modes"></div>
+  </div>
+  <div class="ui-popup adjust-more-picker" id="adjust-more-picker" popover role="dialog" aria-label="More adjustment actions">
+    <button class="ui-menu-item" id="adjust-menu-save" type="button"><i data-icon="plus"></i><span>Save preset…</span></button>
+    <button class="ui-menu-item" id="adjust-menu-delete" type="button" disabled><i data-icon="trash"></i><span>Delete preset</span></button>
+    <button class="ui-menu-item" id="adjust-menu-copy" type="button"><i data-icon="copy"></i><span>Copy settings</span></button>
+    <button class="ui-menu-item" id="adjust-menu-paste" type="button"><i data-icon="paste"></i><span>Paste settings</span></button>
   </div>
   <div class="ui-popup status-menu" id="video-note-menu" popover role="group" aria-label="Video note actions"></div>
   <dialog class="ui-dialog" id="video-note-editor" aria-labelledby="video-note-title">

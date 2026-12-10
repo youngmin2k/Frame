@@ -951,6 +951,17 @@ body.canvas-only #board { grid-row: 1; }
 .adjust-actions-row .ui-input { flex: 1; min-width: 0; }
 .adjust-actions-row > .ui-btn { flex: none; }
 .adjust-actions-row select.ui-input { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.adjust-blend-button {
+  display: flex; align-items: center; gap: var(--ui-space-2); width: 100%; min-height: var(--ui-h-sm);
+  padding: 0 var(--ui-space-2); border: 1px solid var(--ui-border); border-radius: var(--ui-radius-sm);
+  background: var(--ui-surface-2); color: var(--ui-fg); font-size: var(--ui-text-sm); cursor: pointer;
+  transition: border-color var(--ui-dur-fast) var(--ui-ease), background-color var(--ui-dur-fast) var(--ui-ease);
+}
+.adjust-blend-button:hover { border-color: var(--ui-border-hover); background: var(--ui-surface-3); }
+.adjust-blend-button span { flex: 1; min-width: 0; text-align: start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.adjust-blend-button [data-icon="eclipse"] { color: var(--ui-fg-muted); flex: none; }
+.adjust-more-picker { position: fixed; inset: auto; margin: 0; width: 12rem; }
+.adjust-more-picker:popover-open { display: grid; gap: 2px; }
 .adjust-panel-tools { display: flex; align-items: center; justify-content: space-between; gap: var(--ui-space-1); padding: var(--ui-space-1) var(--ui-space-2); }
 .adjust-panel-tools .ui-segmented { flex: none; }
 .adjust-panel-tools .ui-segmented-item,

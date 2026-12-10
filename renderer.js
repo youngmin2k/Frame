@@ -37,14 +37,18 @@ const adjustPreviewBadge = element('adjust-preview-badge');
 const adjustHistogram = element('adjust-histogram');
 const adjustPresets = element('adjust-presets');
 const adjustApplyPreset = element('adjust-apply-preset');
-const adjustCopy = element('adjust-copy');
-const adjustPaste = element('adjust-paste');
-const adjustSavePreset = element('adjust-save-preset');
-const adjustDeletePreset = element('adjust-delete-preset');
+const adjustMore = element('adjust-more');
+const adjustMorePicker = element('adjust-more-picker');
+const adjustMenuSave = element('adjust-menu-save');
+const adjustMenuDelete = element('adjust-menu-delete');
+const adjustMenuCopy = element('adjust-menu-copy');
+const adjustMenuPaste = element('adjust-menu-paste');
+const adjustPresetRow = element('adjust-preset-row');
 const adjustSaveForm = element('adjust-save-form');
 const adjustPresetName = element('adjust-preset-name');
 const adjustPresetCancel = element('adjust-preset-cancel');
 const adjustBlend = element('adjust-blend');
+const adjustBlendLabel = element('adjust-blend-label');
 const blendPicker = element('blend-picker');
 const blendList = element('blend-list');
 let adjustOpen = false;
@@ -774,11 +778,13 @@ function closeAdjustPanel() {
   adjustOpen = false;
   adjustPanel.hidden = true;
   adjustSaveForm.hidden = true;
+  adjustPresetRow.hidden = false;
   setAdjustCompare(false);
   document.body.classList.remove('adjust-showing-original');
   adjustGrayscale.checked = false;
   applyGrayscalePreview();
   if (blendPicker.matches(':popover-open')) blendPicker.hidePopover();
+  if (adjustMorePicker.matches(':popover-open')) adjustMorePicker.hidePopover();
 }
 
 function syncAdjustPanel() {
@@ -786,7 +792,10 @@ function syncAdjustPanel() {
   if (!images.length) {
     adjustOpen = false;
     adjustPanel.hidden = true;
+    adjustSaveForm.hidden = true;
+    adjustPresetRow.hidden = false;
     if (blendPicker.matches(':popover-open')) blendPicker.hidePopover();
+    if (adjustMorePicker.matches(':popover-open')) adjustMorePicker.hidePopover();
     adjustGrayscale.checked = false;
     for (const item of items) item.node?.toggleAttribute('data-grayscale', false);
     return;
@@ -1076,7 +1085,7 @@ function renderAdjustPresets(selected = '') {
   for (const preset of loadAdjustPresets()) adjustPresets.append(new Option(preset.name, preset.name));
   adjustPresets.value = selected;
   adjustApplyPreset.disabled = !selected;
-  adjustDeletePreset.hidden = !selected;
+  adjustMenuDelete.disabled = !selected;
 }
 
 function sameAdjustments(a, b) {
@@ -1102,23 +1111,58 @@ function applyAdjustmentsToSelection(adjustments, message) {
   if (message) toast(message);
 }
 
-adjustCopy.addEventListener('click', () => {
+function showAdjustMore() {
+  adjustMenuDelete.disabled = !adjustPresets.value;
+  if (adjustMorePicker.matches(':popover-open')) { adjustMorePicker.hidePopover(); return; }
+  adjustMorePicker.showPopover({ source: adjustMore });
+  const rect = adjustMore.getBoundingClientRect();
+  const width = adjustMorePicker.offsetWidth;
+  const height = adjustMorePicker.offsetHeight;
+  const left = Math.min(Math.max(8, rect.right - width), Math.max(8, innerWidth - width - 8));
+  const above = rect.top - height - 6;
+  const top = Math.min(Math.max(8, above >= 8 ? above : rect.bottom + 6), Math.max(8, innerHeight - height - 8));
+  adjustMorePicker.style.left = left + 'px';
+  adjustMorePicker.style.top = top + 'px';
+}
+adjustMore.addEventListener('click', showAdjustMore);
+
+adjustMenuCopy.addEventListener('click', () => {
   const images = selectedImages();
+  adjustMorePicker.hidePopover();
   if (!images.length) return;
   localStorage.setItem(ADJUST_CLIPBOARD_KEY, JSON.stringify(images[0].adjustments || null));
   toast('Adjustments copied');
 });
-adjustPaste.addEventListener('click', () => {
+adjustMenuPaste.addEventListener('click', () => {
+  adjustMorePicker.hidePopover();
   if (!selectedImages().length) return;
   let adjustments = null;
   try { adjustments = JSON.parse(localStorage.getItem(ADJUST_CLIPBOARD_KEY) || 'null'); } catch {}
   if (!adjustments) { toast('No adjustments copied yet'); return; }
   applyAdjustmentsToSelection(adjustments, 'Adjustments pasted');
 });
+adjustMenuSave.addEventListener('click', () => {
+  const images = selectedImages();
+  adjustMorePicker.hidePopover();
+  if (!images.length) return;
+  if (!images[0].adjustments) { toast('Adjust the image first'); return; }
+  adjustPresetRow.hidden = true;
+  adjustSaveForm.hidden = false;
+  adjustPresetName.value = '';
+  adjustPresetName.focus();
+});
+adjustMenuDelete.addEventListener('click', () => {
+  const name = adjustPresets.value;
+  adjustMorePicker.hidePopover();
+  if (!name) return;
+  storeAdjustPresets(loadAdjustPresets().filter(entry => entry.name !== name));
+  renderAdjustPresets();
+  toast(`Preset “${name}” deleted`);
+});
 adjustPresets.addEventListener('change', () => {
   const name = adjustPresets.value;
   adjustApplyPreset.disabled = !name;
-  adjustDeletePreset.hidden = !name;
+  adjustMenuDelete.disabled = !name;
   if (!name) return;
   const preset = loadAdjustPresets().find(entry => entry.name === name);
   if (preset) applyAdjustmentsToSelection(preset.adjustments, `Preset “${name}” applied`);
@@ -1129,15 +1173,7 @@ adjustApplyPreset.addEventListener('click', () => {
   const preset = loadAdjustPresets().find(entry => entry.name === name);
   if (preset) applyAdjustmentsToSelection(preset.adjustments, `Preset “${name}” applied`);
 });
-adjustSavePreset.addEventListener('click', () => {
-  const images = selectedImages();
-  if (!images.length) return;
-  if (!images[0].adjustments) { toast('Adjust the image first'); return; }
-  adjustSaveForm.hidden = false;
-  adjustPresetName.value = '';
-  adjustPresetName.focus();
-});
-adjustPresetCancel.addEventListener('click', () => { adjustSaveForm.hidden = true; });
+adjustPresetCancel.addEventListener('click', () => { adjustSaveForm.hidden = true; adjustPresetRow.hidden = false; });
 adjustSaveForm.addEventListener('submit', event => {
   event.preventDefault();
   const name = adjustPresetName.value.trim().slice(0, 40);
@@ -1148,14 +1184,8 @@ adjustSaveForm.addEventListener('submit', event => {
   storeAdjustPresets(list);
   renderAdjustPresets(name);
   adjustSaveForm.hidden = true;
+  adjustPresetRow.hidden = false;
   toast(`Preset “${name}” saved`);
-});
-adjustDeletePreset.addEventListener('click', () => {
-  const name = adjustPresets.value;
-  if (!name) return;
-  storeAdjustPresets(loadAdjustPresets().filter(entry => entry.name !== name));
-  renderAdjustPresets();
-  toast(`Preset “${name}” deleted`);
 });
 renderAdjustPresets();
 
@@ -1357,6 +1387,7 @@ function syncBlendMenu() {
     }
   }
   adjustBlend.title = current && current !== 'normal' ? `Blend mode: ${BLEND_MODES.find(([mode]) => mode === current)?.[1]}` : 'Blend mode';
+  adjustBlendLabel.textContent = current === '' ? 'Mixed' : (BLEND_MODES.find(([mode]) => mode === current)?.[1] || 'Normal');
 }
 
 function setBlendMode(mode) {
