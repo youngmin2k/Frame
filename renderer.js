@@ -34,6 +34,14 @@ const adjustPreviewCanvas = element('adjust-preview-canvas');
 const adjustPreviewEmpty = element('adjust-preview-empty');
 const adjustPreviewBadge = element('adjust-preview-badge');
 const adjustHistogram = element('adjust-histogram');
+const adjustPresets = element('adjust-presets');
+const adjustCopy = element('adjust-copy');
+const adjustPaste = element('adjust-paste');
+const adjustSavePreset = element('adjust-save-preset');
+const adjustDeletePreset = element('adjust-delete-preset');
+const adjustSaveForm = element('adjust-save-form');
+const adjustPresetName = element('adjust-preset-name');
+const adjustPresetCancel = element('adjust-preset-cancel');
 let adjustOpen = false;
 const noteTranslateTarget = element('note-translate-target');
 const noteTranslateTargetLabel = element('note-translate-target-label');
@@ -760,6 +768,7 @@ function openAdjustPanel() {
 function closeAdjustPanel() {
   adjustOpen = false;
   adjustPanel.hidden = true;
+  adjustSaveForm.hidden = true;
   setAdjustCompare(false);
   document.body.classList.remove('adjust-showing-original');
   adjustGrayscale.checked = false;
@@ -968,6 +977,99 @@ element('adjust-reset').addEventListener('click', () => {
   scheduleAdjustPreview();
   changed(before);
 });
+
+const ADJUST_PRESETS_KEY = 'frame.adjust.presets';
+const ADJUST_CLIPBOARD_KEY = 'frame.adjust.settings';
+
+function loadAdjustPresets() {
+  try {
+    const list = JSON.parse(localStorage.getItem(ADJUST_PRESETS_KEY) || '[]');
+    return Array.isArray(list) ? list.filter(entry => entry && typeof entry.name === 'string').slice(0, 20) : [];
+  } catch {
+    return [];
+  }
+}
+
+function storeAdjustPresets(list) {
+  localStorage.setItem(ADJUST_PRESETS_KEY, JSON.stringify(list.slice(0, 20)));
+}
+
+function renderAdjustPresets(selected = '') {
+  adjustPresets.replaceChildren(new Option('Presets…', ''));
+  for (const preset of loadAdjustPresets()) adjustPresets.append(new Option(preset.name, preset.name));
+  adjustPresets.value = selected;
+  adjustDeletePreset.hidden = !selected;
+}
+
+function sameAdjustments(a, b) {
+  return ADJUST_KEYS.every(key => Math.abs((a?.[key] || 0) - (b?.[key] || 0)) < 0.0001);
+}
+
+function applyAdjustmentsToSelection(adjustments, message) {
+  const images = selectedImages();
+  if (!images.length) return;
+  const normalized = normalizeAdjustments(adjustments);
+  if (images.every(item => sameAdjustments(item.adjustments, normalized))) return;
+  const before = historyState();
+  for (const item of images) {
+    item.adjustments = normalized ? { ...normalized } : undefined;
+    syncAdjustLayer(item);
+  }
+  syncAdjustValues();
+  scheduleAdjustPreview();
+  changed(before);
+  if (message) toast(message);
+}
+
+adjustCopy.addEventListener('click', () => {
+  const images = selectedImages();
+  if (!images.length) return;
+  localStorage.setItem(ADJUST_CLIPBOARD_KEY, JSON.stringify(images[0].adjustments || null));
+  toast('Adjustments copied');
+});
+adjustPaste.addEventListener('click', () => {
+  if (!selectedImages().length) return;
+  let adjustments = null;
+  try { adjustments = JSON.parse(localStorage.getItem(ADJUST_CLIPBOARD_KEY) || 'null'); } catch {}
+  if (!adjustments) { toast('No adjustments copied yet'); return; }
+  applyAdjustmentsToSelection(adjustments, 'Adjustments pasted');
+});
+adjustPresets.addEventListener('change', () => {
+  const name = adjustPresets.value;
+  adjustDeletePreset.hidden = !name;
+  if (!name) return;
+  const preset = loadAdjustPresets().find(entry => entry.name === name);
+  if (preset) applyAdjustmentsToSelection(preset.adjustments, `Preset “${name}” applied`);
+});
+adjustSavePreset.addEventListener('click', () => {
+  const images = selectedImages();
+  if (!images.length) return;
+  if (!images[0].adjustments) { toast('Adjust the image first'); return; }
+  adjustSaveForm.hidden = false;
+  adjustPresetName.value = '';
+  adjustPresetName.focus();
+});
+adjustPresetCancel.addEventListener('click', () => { adjustSaveForm.hidden = true; });
+adjustSaveForm.addEventListener('submit', event => {
+  event.preventDefault();
+  const name = adjustPresetName.value.trim().slice(0, 40);
+  const images = selectedImages();
+  if (!name || !images.length || !images[0].adjustments) return;
+  const list = loadAdjustPresets().filter(entry => entry.name !== name);
+  list.unshift({ name, adjustments: JSON.parse(JSON.stringify(images[0].adjustments)) });
+  storeAdjustPresets(list);
+  renderAdjustPresets(name);
+  adjustSaveForm.hidden = true;
+  toast(`Preset “${name}” saved`);
+});
+adjustDeletePreset.addEventListener('click', () => {
+  const name = adjustPresets.value;
+  if (!name) return;
+  storeAdjustPresets(loadAdjustPresets().filter(entry => entry.name !== name));
+  renderAdjustPresets();
+  toast(`Preset “${name}” deleted`);
+});
+renderAdjustPresets();
 
 function formatAdjustValue(def, value) {
   if (def.key === 'exposure') return value.toFixed(2);

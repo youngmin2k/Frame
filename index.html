@@ -205,6 +205,18 @@
       <span class="adjust-preview-badge" id="adjust-preview-badge" hidden></span>
     </div>
     <canvas class="adjust-histogram" id="adjust-histogram" aria-hidden="true"></canvas>
+    <div class="adjust-actions-row">
+      <select class="ui-input ui-input--sm" id="adjust-presets" aria-label="Presets"><option value="">Presets…</option></select>
+      <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="adjust-copy" type="button" aria-label="Copy adjustments" title="Copy adjustments"><i data-icon="copy"></i></button>
+      <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="adjust-paste" type="button" aria-label="Paste adjustments" title="Paste adjustments"><i data-icon="paste"></i></button>
+      <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="adjust-save-preset" type="button" aria-label="Save preset" title="Save preset"><i data-icon="plus"></i></button>
+      <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="adjust-delete-preset" type="button" aria-label="Delete preset" title="Delete preset" hidden><i data-icon="trash"></i></button>
+    </div>
+    <form class="adjust-actions-row" id="adjust-save-form" hidden>
+      <input class="ui-input ui-input--sm" id="adjust-preset-name" maxlength="40" placeholder="Preset name" autocomplete="off" required>
+      <button class="ui-btn ui-btn--sm ui-btn--primary" type="submit">Save</button>
+      <button class="ui-btn ui-btn--sm ui-btn--ghost" id="adjust-preset-cancel" type="button">Cancel</button>
+    </form>
     <div class="adjust-panel-tools">
       <div class="ui-segmented" id="adjust-compare" role="group" aria-label="Compare with original">
         <button class="ui-segmented-item" type="button" data-compare="adjusted" aria-pressed="true">Adjusted</button>

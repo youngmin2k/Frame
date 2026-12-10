@@ -939,6 +939,8 @@ body.canvas-only #board { grid-row: 1; }
   font-size: var(--ui-text-xs); font-variant-numeric: tabular-nums;
 }
 .adjust-histogram { display: block; inline-size: calc(100% - 2 * var(--ui-space-2)); block-size: 44px; margin: 0 var(--ui-space-2) var(--ui-space-2); color: var(--ui-fg-muted); }
+.adjust-actions-row { display: flex; align-items: center; gap: var(--ui-space-1); padding: 0 var(--ui-space-2) var(--ui-space-2); }
+.adjust-actions-row .ui-input { flex: 1; min-width: 0; }
 .adjust-panel-tools { display: flex; align-items: center; justify-content: space-between; gap: var(--ui-space-2); padding: var(--ui-space-2); }
 .adjust-view-toggle { display: flex; align-items: center; gap: var(--ui-space-2); padding: 0 var(--ui-space-3) var(--ui-space-2); color: var(--ui-fg-muted); font-size: var(--ui-text-sm); }
 .reference[data-grayscale] .image-window { filter: grayscale(1); }
