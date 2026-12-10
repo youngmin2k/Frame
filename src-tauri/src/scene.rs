@@ -46,6 +46,24 @@ fn image_view(value: &Value) -> Option<Value> {
     }))
 }
 
+fn adjustments(value: &Value) -> Option<Value> {
+    let source = value.as_object()?;
+    let mut result = serde_json::Map::new();
+    for (key, limit) in [
+        ("exposure", 5.0), ("contrast", 100.0), ("highlights", 100.0), ("shadows", 100.0),
+        ("whites", 100.0), ("blacks", 100.0), ("temperature", 100.0), ("tint", 100.0),
+        ("saturation", 100.0), ("vibrance", 100.0),
+    ] {
+        if let Some(number) = source.get(key).and_then(Value::as_f64).filter(|number| number.is_finite()) {
+            let clamped = number.clamp(-limit, limit);
+            if clamped.abs() > 0.0001 {
+                result.insert(key.to_owned(), json!(clamped));
+            }
+        }
+    }
+    (!result.is_empty()).then(|| Value::Object(result))
+}
+
 pub fn board_organization(data: &Value, key: &str) -> Vec<Value> {
     let Some(entries) = data[key].as_array() else {
         return Vec::new();
@@ -511,6 +529,9 @@ pub fn items(
                 if !colors.is_empty() {
                     result["palette"] = json!(colors);
                 }
+                if let Some(adjustments) = adjustments(&entry["adjustments"]) {
+                    result["adjustments"] = adjustments;
+                }
             }
             for field in ["sectionId", "groupId"] {
                 if let Some(id) = entry[field]
@@ -592,4 +613,25 @@ pub fn items(
             Some((result, media))
         })
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn keeps_valid_adjustments_and_clamps_extremes() {
+        let parsed = adjustments(&json!({
+            "exposure": 1.5, "contrast": 250, "saturation": -20, "bogus": 3, "tint": "x"
+        }))
+        .unwrap();
+        assert_eq!(parsed["exposure"], json!(1.5));
+        assert_eq!(parsed["contrast"], json!(100.0));
+        assert_eq!(parsed["saturation"], json!(-20.0));
+        assert!(parsed.get("bogus").is_none());
+        assert!(parsed.get("tint").is_none());
+        assert!(adjustments(&json!({})).is_none());
+        assert!(adjustments(&json!({ "exposure": 0, "contrast": 0 })).is_none());
+    }
 }
