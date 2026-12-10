@@ -591,6 +591,7 @@ i[data-icon] { display: inline-grid; place-items: center; flex: none; pointer-ev
 .reference:is(:hover, :has(:focus-visible)) .pdf-card-heading { opacity: 1; }
 .reference:is(:hover, :has(:focus-visible)) .pdf-card-heading > * { pointer-events: auto; }
 .document-pages {
+  --pdf-page-control-size: var(--ui-h-sm);
   position: absolute;
   inset-inline-start: 50%;
   inset-block-end: var(--pdf-control-inset);
@@ -607,12 +608,22 @@ i[data-icon] { display: inline-grid; place-items: center; flex: none; pointer-ev
   transform: translateX(-50%);
   transition: opacity var(--ui-dur-fast) var(--ui-ease);
 }
-.reference:is(:hover, :has(:focus-visible)) .document-pages { opacity: 1; pointer-events: auto; }
-.document-pages > .ui-btn { border-radius: var(--ui-radius-round); }
+.reference:is(:hover, :has(:focus-visible)) .document-pages,
+.document-pages:has(.document-page-field:focus) { opacity: 1; pointer-events: auto; }
+.document-pages > .ui-btn {
+  inline-size: var(--pdf-page-control-size); block-size: var(--pdf-page-control-size);
+  border-radius: var(--ui-radius-round);
+}
 .document-page-number {
-  display: block; inline-size: calc((2 * var(--pdf-page-digits, 1) + 2) * 1ch); min-inline-size: 0;
-  overflow: hidden; text-overflow: ellipsis; text-align: center;
-  font-size: var(--ui-text-xs); font-weight: var(--ui-weight-medium); line-height: 1;
+  inline-size: calc((2 * var(--pdf-page-digits, 1) + 2) * 1ch); min-inline-size: 0;
+  font: var(--ui-weight-medium) var(--ui-text-xs)/1 var(--ui-font-sans);
+}
+.document-page-number > :is(.ui-btn, .ui-input) {
+  display: block; inline-size: 100%; block-size: var(--pdf-page-control-size); padding: 0;
+  border-radius: var(--ui-radius-round); font: inherit; text-align: center;
+}
+.document-page-number > .ui-btn {
+  overflow: hidden; text-overflow: ellipsis;
 }
 .document-status { margin: 0; padding: var(--ui-space-2); }
 .document-pdf .document-status {
@@ -632,12 +643,12 @@ i[data-icon] { display: inline-grid; place-items: center; flex: none; pointer-ev
   .pdf-cover-placeholder { inline-size: var(--ui-h-md); block-size: var(--ui-h-md); }
 }
 @container pdf-card (max-width: 8rem) {
-  .document-pages > .ui-btn { flex: none; inline-size: var(--ui-space-6); block-size: var(--ui-space-6); }
+  .document-pages { --pdf-page-control-size: var(--ui-space-6); }
+  .document-pages > .ui-btn { flex: none; }
 }
 @container pdf-card (max-width: 6rem) {
   .pdf-card :is(.pdf-card-heading, .document-pdf) { --pdf-control-inset: var(--ui-space-1); }
-  .document-pages { gap: 0; padding: 0; }
-  .document-pages > .ui-btn { inline-size: var(--ui-space-5); block-size: var(--ui-space-5); }
+  .document-pages { --pdf-page-control-size: var(--ui-space-5); gap: 0; padding: 0; }
 }
 @container pdf-card (max-height: 7rem) {
   .document-pdf:has(.pdf-cover-placeholder:not([hidden])) .document-status { display: none; }

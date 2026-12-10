@@ -164,9 +164,21 @@ function mountPdfDocument(item, viewport, status, { pdfPage, setIcon, onCoverSiz
   nav.setAttribute('aria-label', 'PDF page navigation');
   const back = documentIconButton(setIcon, 'chevron-left', 'Previous page');
   const next = documentIconButton(setIcon, 'chevron-right', 'Next page');
-  const number = document.createElement('output');
-  number.className = 'timecode document-page-number';
-  nav.append(back, number, next);
+  const pageControl = document.createElement('div');
+  pageControl.className = 'document-page-number';
+  const pageButton = document.createElement('button');
+  pageButton.className = 'ui-btn ui-btn--ghost ui-btn--sm timecode';
+  pageButton.type = 'button';
+  pageButton.title = 'Go to page';
+  const pageField = document.createElement('input');
+  pageField.className = 'ui-input ui-input--sm timecode document-page-field';
+  pageField.inputMode = 'numeric';
+  pageField.autocomplete = 'off';
+  pageField.hidden = true;
+  const pageAnnouncement = document.createElement('output');
+  pageAnnouncement.className = 'ui-sr-only';
+  pageControl.append(pageButton, pageField, pageAnnouncement);
+  nav.append(back, pageControl, next);
   viewport.append(nav);
 
   function setImage(source, index) {
@@ -190,9 +202,12 @@ function mountPdfDocument(item, viewport, status, { pdfPage, setIcon, onCoverSiz
   }
 
   function updateNavigation() {
-    number.textContent = `${current + 1} / ${count}`;
-    number.style.setProperty('--pdf-page-digits', String(count).length);
-    number.setAttribute('aria-label', `Page ${current + 1} of ${count}`);
+    const pageLabel = `Page ${current + 1} of ${count}`;
+    pageButton.textContent = `${current + 1} / ${count}`;
+    pageControl.style.setProperty('--pdf-page-digits', String(count).length);
+    pageButton.setAttribute('aria-label', `Go to page. ${pageLabel}`);
+    pageButton.setAttribute('aria-disabled', String(busy));
+    if (pageAnnouncement.textContent !== pageLabel) pageAnnouncement.textContent = pageLabel;
     back.setAttribute('aria-disabled', String(busy || current <= 0));
     next.setAttribute('aria-disabled', String(busy || current + 1 >= count));
     nav.hidden = count < 2;
@@ -234,11 +249,52 @@ function mountPdfDocument(item, viewport, status, { pdfPage, setIcon, onCoverSiz
   }
 
   function navigate(index) {
-    if (busy || index < 0 || index >= count) return;
+    if (busy || index === current || index < 0 || index >= count) return;
     busy = true;
     updateNavigation();
     void queueDocumentPreview(() => item.node.isConnected && showPage(index), true);
   }
+  function closePageField(restoreFocus) {
+    pageButton.hidden = false;
+    pageField.hidden = true;
+    if (restoreFocus) pageButton.focus({ preventScroll: true });
+  }
+
+  pageButton.addEventListener('click', () => {
+    if (busy) return;
+    pageField.value = current + 1;
+    pageField.setAttribute('aria-label', `Page number, 1 to ${count}`);
+    pageField.removeAttribute('aria-invalid');
+    pageField.setCustomValidity('');
+    pageField.hidden = false;
+    pageButton.hidden = true;
+    pageField.focus({ preventScroll: true });
+    pageField.select();
+  });
+  pageField.addEventListener('blur', () => closePageField(false));
+  pageField.addEventListener('input', () => {
+    pageField.removeAttribute('aria-invalid');
+    pageField.setCustomValidity('');
+  });
+  pageField.addEventListener('keydown', event => {
+    event.stopPropagation();
+    if (event.isComposing || !['Enter', 'Escape'].includes(event.key)) return;
+    event.preventDefault();
+    if (event.key === 'Escape') {
+      closePageField(true);
+      return;
+    }
+    const value = pageField.value.trim();
+    const page = Number(value);
+    if (!/^\d+$/.test(value) || page < 1 || page > count) {
+      pageField.setAttribute('aria-invalid', 'true');
+      pageField.setCustomValidity(`Enter a page from 1 to ${count}.`);
+      pageField.reportValidity();
+      return;
+    }
+    closePageField(true);
+    navigate(page - 1);
+  });
   back.addEventListener('click', () => navigate(current - 1));
   next.addEventListener('click', () => navigate(current + 1));
   nav.addEventListener('keydown', event => {
