@@ -808,10 +808,16 @@ const ADJUST_PANEL_POSITION_KEY = 'frame.adjust.panel';
 const ADJUST_PANEL_MIN_WIDTH = 280;
 const ADJUST_PANEL_MIN_HEIGHT = 360;
 
+function adjustPanelBounds() {
+  const bounds = board.getBoundingClientRect();
+  return { left: bounds.left, top: bounds.top, width: bounds.width, height: bounds.height };
+}
+
 function adjustPanelLimits() {
+  const bounds = adjustPanelBounds();
   return {
-    maxWidth: Math.max(ADJUST_PANEL_MIN_WIDTH, Math.min(560, innerWidth - 16)),
-    maxHeight: Math.max(ADJUST_PANEL_MIN_HEIGHT, Math.min(860, innerHeight - 16)),
+    maxWidth: Math.max(200, Math.min(560, bounds.width - 16)),
+    maxHeight: Math.max(240, Math.min(860, bounds.height - 16)),
   };
 }
 
@@ -824,13 +830,16 @@ function saveAdjustPanelGeometry() {
 
 function clampAdjustPanel() {
   const margin = 8;
+  const bounds = adjustPanelBounds();
   const { maxWidth, maxHeight } = adjustPanelLimits();
-  const width = Math.min(Math.max(ADJUST_PANEL_MIN_WIDTH, adjustPanel.offsetWidth || 304), maxWidth);
-  const height = Math.min(Math.max(ADJUST_PANEL_MIN_HEIGHT, adjustPanel.offsetHeight || 420), maxHeight);
+  const width = Math.min(Math.max(Math.min(ADJUST_PANEL_MIN_WIDTH, maxWidth), adjustPanel.offsetWidth || 304), maxWidth);
+  const height = Math.min(Math.max(Math.min(ADJUST_PANEL_MIN_HEIGHT, maxHeight), adjustPanel.offsetHeight || 420), maxHeight);
   adjustPanel.style.width = width + 'px';
   adjustPanel.style.height = height + 'px';
-  const left = Math.min(Math.max(margin, adjustPanel.offsetLeft), Math.max(margin, innerWidth - width - margin));
-  const top = Math.min(Math.max(margin, adjustPanel.offsetTop), Math.max(margin, innerHeight - height - margin));
+  const minLeft = bounds.left + margin;
+  const minTop = bounds.top + margin;
+  const left = Math.min(Math.max(minLeft, adjustPanel.offsetLeft), Math.max(minLeft, bounds.left + bounds.width - width - margin));
+  const top = Math.min(Math.max(minTop, adjustPanel.offsetTop), Math.max(minTop, bounds.top + bounds.height - height - margin));
   adjustPanel.style.left = left + 'px';
   adjustPanel.style.top = top + 'px';
 }
@@ -838,18 +847,19 @@ function clampAdjustPanel() {
 function restoreAdjustPanelPosition() {
   let saved = null;
   try { saved = JSON.parse(localStorage.getItem(ADJUST_PANEL_POSITION_KEY) || 'null'); } catch {}
+  const bounds = adjustPanelBounds();
   const { maxWidth, maxHeight } = adjustPanelLimits();
   if (Number.isFinite(saved?.width) && Number.isFinite(saved?.height)) {
-    adjustPanel.style.width = Math.min(Math.max(ADJUST_PANEL_MIN_WIDTH, saved.width), maxWidth) + 'px';
-    adjustPanel.style.height = Math.min(Math.max(ADJUST_PANEL_MIN_HEIGHT, saved.height), maxHeight) + 'px';
+    adjustPanel.style.width = Math.min(Math.max(Math.min(ADJUST_PANEL_MIN_WIDTH, maxWidth), saved.width), maxWidth) + 'px';
+    adjustPanel.style.height = Math.min(Math.max(Math.min(ADJUST_PANEL_MIN_HEIGHT, maxHeight), saved.height), maxHeight) + 'px';
   }
   if (Number.isFinite(saved?.left) && Number.isFinite(saved?.top)) {
     adjustPanel.style.left = saved.left + 'px';
     adjustPanel.style.top = saved.top + 'px';
   } else {
     const width = adjustPanel.offsetWidth || 304;
-    adjustPanel.style.left = Math.max(8, innerWidth - width - 24) + 'px';
-    adjustPanel.style.top = '72px';
+    adjustPanel.style.left = Math.max(bounds.left + 8, bounds.left + bounds.width - width - 24) + 'px';
+    adjustPanel.style.top = (bounds.top + 24) + 'px';
   }
   if (!Number.isFinite(saved?.height)) adjustPanel.style.height = maxHeight + 'px';
   clampAdjustPanel();
@@ -867,8 +877,11 @@ adjustPanelHandle.addEventListener('pointerdown', event => {
 adjustPanelHandle.addEventListener('pointermove', event => {
   if (!adjustDrag || event.pointerId !== adjustDrag.pointer) return;
   const margin = 8;
-  const left = Math.min(Math.max(margin, adjustDrag.left + event.clientX - adjustDrag.startX), Math.max(margin, innerWidth - adjustPanel.offsetWidth - margin));
-  const top = Math.min(Math.max(margin, adjustDrag.top + event.clientY - adjustDrag.startY), Math.max(margin, innerHeight - adjustPanel.offsetHeight - margin));
+  const bounds = adjustPanelBounds();
+  const minLeft = bounds.left + margin;
+  const minTop = bounds.top + margin;
+  const left = Math.min(Math.max(minLeft, adjustDrag.left + event.clientX - adjustDrag.startX), Math.max(minLeft, bounds.left + bounds.width - adjustPanel.offsetWidth - margin));
+  const top = Math.min(Math.max(minTop, adjustDrag.top + event.clientY - adjustDrag.startY), Math.max(minTop, bounds.top + bounds.height - adjustPanel.offsetHeight - margin));
   adjustPanel.style.left = left + 'px';
   adjustPanel.style.top = top + 'px';
 });
@@ -894,8 +907,10 @@ adjustResizeHandle.addEventListener('pointerdown', event => {
 adjustResizeHandle.addEventListener('pointermove', event => {
   if (!adjustResize || event.pointerId !== adjustResize.pointer) return;
   const { maxWidth, maxHeight } = adjustPanelLimits();
-  const width = Math.min(Math.max(ADJUST_PANEL_MIN_WIDTH, adjustResize.width + event.clientX - adjustResize.startX), maxWidth);
-  const height = Math.min(Math.max(ADJUST_PANEL_MIN_HEIGHT, adjustResize.height + event.clientY - adjustResize.startY), maxHeight);
+  const minWidth = Math.min(ADJUST_PANEL_MIN_WIDTH, maxWidth);
+  const minHeight = Math.min(ADJUST_PANEL_MIN_HEIGHT, maxHeight);
+  const width = Math.min(Math.max(minWidth, adjustResize.width + event.clientX - adjustResize.startX), maxWidth);
+  const height = Math.min(Math.max(minHeight, adjustResize.height + event.clientY - adjustResize.startY), maxHeight);
   adjustPanel.style.width = width + 'px';
   adjustPanel.style.height = height + 'px';
   clampAdjustPanel();
