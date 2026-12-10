@@ -789,7 +789,8 @@ function openAdjustPanel() {
   setAdjustCompare(false);
   syncAdjustPanel();
   restoreAdjustPanelPosition();
-  const firstSlider = adjustSliders.querySelector('.adjust-group[open] input[type="range"]:not(:disabled)');
+  adjustSliders.scrollTop = 0;
+  const firstSlider = adjustSliders.querySelector('input[type="range"]:not(:disabled)');
   (firstSlider || adjustCompare.querySelector('[aria-pressed="true"]')).focus({ preventScroll: true });
 }
 
@@ -1257,14 +1258,14 @@ function setAdjustFill(input, def, value) {
 function buildAdjustSliders() {
   const fragment = document.createDocumentFragment();
   for (const group of ['light', 'color', 'detail']) {
-    const section = document.createElement('details');
-    section.className = 'ui-accordion-item adjust-group';
-    section.name = 'adjustments';
+    const section = document.createElement('section');
+    section.className = 'adjust-group';
     section.dataset.adjustGroup = group;
-    section.open = group === 'light';
-    const title = document.createElement('summary');
-    title.className = 'ui-accordion-trigger adjust-group-trigger';
+    const title = document.createElement('h3');
+    title.id = 'adjust-' + group + '-heading';
+    title.className = 'adjust-group-title';
     title.textContent = group === 'light' ? 'Light' : group === 'color' ? 'Color' : 'Detail';
+    section.setAttribute('aria-labelledby', title.id);
     const content = document.createElement('div');
     content.className = 'adjust-group-content';
     section.append(title, content);

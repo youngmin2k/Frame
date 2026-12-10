@@ -976,19 +976,10 @@ body.canvas-only #board { grid-row: 1; }
   .adjust-panel-body { scrollbar-width: thin; scrollbar-color: var(--ui-border-strong) transparent; }
 }
 #adjust-source-status { padding-block: var(--ui-space-2); }
-.adjust-group > .adjust-group-trigger {
-  min-block-size: var(--ui-h-sm); padding: var(--ui-space-1) 0;
-  font-size: var(--ui-text-sm);
-}
-.adjust-group > .adjust-group-trigger:hover { color: var(--ui-fg); }
-.adjust-group-trigger::after {
-  opacity: 0;
-  transition: opacity var(--ui-dur-fast) var(--ui-ease), transform var(--ui-dur) var(--ui-ease-out);
-}
-.adjust-group[open] > .adjust-group-trigger::after,
-.adjust-group-trigger:is(:hover, :focus-visible)::after { opacity: 1; }
-.adjust-group-trigger:focus-visible {
-  outline: 1px solid var(--ui-highlight); outline-offset: calc(-1 * var(--ui-space-1));
+.adjust-group + .adjust-group { border-block-start: 1px solid var(--ui-border); }
+.adjust-group-title {
+  display: flex; align-items: center; min-block-size: var(--ui-h-sm); margin: 0;
+  font-size: var(--ui-text-sm); font-weight: var(--ui-weight-medium);
 }
 .adjust-group-content {
   display: grid; gap: var(--ui-space-1); padding-block: var(--ui-space-1) var(--ui-space-2);
