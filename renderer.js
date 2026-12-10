@@ -33,6 +33,7 @@ const adjustGrayscale = element('adjust-grayscale');
 const adjustPreviewCanvas = element('adjust-preview-canvas');
 const adjustPreviewEmpty = element('adjust-preview-empty');
 const adjustPreviewBadge = element('adjust-preview-badge');
+const adjustHistogram = element('adjust-histogram');
 let adjustOpen = false;
 const noteTranslateTarget = element('note-translate-target');
 const noteTranslateTargetLabel = element('note-translate-target-label');
@@ -888,7 +889,10 @@ function renderAdjustPreview() {
   adjustPreviewEmpty.hidden = Boolean(source);
   adjustPreviewBadge.hidden = images.length < 2;
   adjustPreviewBadge.textContent = `${images.length} images`;
-  if (!source) return;
+  if (!source) {
+    adjustHistogram.getContext('2d').clearRect(0, 0, adjustHistogram.width, adjustHistogram.height);
+    return;
+  }
   const output = renderAdjustedToCanvas(source, adjustOriginal ? null : images[0].adjustments, 1024);
   if (!output) return;
   const rect = adjustPreviewCanvas.getBoundingClientRect();
@@ -905,6 +909,45 @@ function renderAdjustPreview() {
   context.filter = adjustGrayscale.checked ? 'grayscale(1)' : 'none';
   context.drawImage(output, (width - drawWidth) / 2, (height - drawHeight) / 2, drawWidth, drawHeight);
   context.filter = 'none';
+  renderAdjustHistogram(output);
+}
+
+function renderAdjustHistogram(output) {
+  const canvas = adjustHistogram;
+  const rect = canvas.getBoundingClientRect();
+  const width = Math.max(1, Math.round(rect.width));
+  const height = Math.max(1, Math.round(rect.height));
+  if (canvas.width !== width) canvas.width = width;
+  if (canvas.height !== height) canvas.height = height;
+  const context = canvas.getContext('2d');
+  context.clearRect(0, 0, width, height);
+  let pixels;
+  try {
+    pixels = output.getContext('2d').getImageData(0, 0, output.width, output.height).data;
+  } catch {
+    return;
+  }
+  const bins = new Uint32Array(64);
+  const stride = Math.max(1, Math.floor((output.width * output.height) / 20000));
+  for (let index = 0; index < pixels.length; index += 4 * stride) {
+    const luma = (0.2126 * pixels[index] + 0.7152 * pixels[index + 1] + 0.0722 * pixels[index + 2]) / 255;
+    bins[Math.min(63, Math.floor(luma * 64))]++;
+  }
+  let maximum = 0;
+  for (const count of bins) maximum = Math.max(maximum, count);
+  maximum = maximum || 1;
+  context.beginPath();
+  context.moveTo(0, height);
+  for (let index = 0; index < bins.length; index++) {
+    const x = index / (bins.length - 1) * width;
+    context.lineTo(x, height - bins[index] / maximum * height);
+  }
+  context.lineTo(width, height);
+  context.closePath();
+  context.fillStyle = getComputedStyle(canvas).color;
+  context.globalAlpha = 0.55;
+  context.fill();
+  context.globalAlpha = 1;
 }
 
 element('adjust-panel-close').addEventListener('click', closeAdjustPanel);
