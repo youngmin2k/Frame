@@ -146,11 +146,22 @@ function documentIconButton(setIcon, icon, label) {
   return button;
 }
 
-function mountPdfDocument(item, viewport, status, { pdfPage, setIcon, onFirstPage }) {
+function mountPdfDocument(item, viewport, status, { pdfPage, setIcon, onCoverSize, onFirstPage }) {
   let current = 0;
   let count = 1;
   let busy = false;
   let image;
+  const placeholder = document.createElement('div');
+  placeholder.className = 'pdf-cover-placeholder';
+  placeholder.setAttribute('aria-hidden', 'true');
+  const coverIcon = document.createElement('i');
+  setIcon(coverIcon, 'pdf-cover');
+  coverIcon.firstElementChild.classList.add('ui-icon--xl');
+  const format = document.createElement('span');
+  format.className = 'ui-badge ui-mono';
+  format.textContent = 'PDF';
+  placeholder.append(coverIcon, format);
+  viewport.prepend(placeholder);
   const nav = document.createElement('div');
   nav.className = 'ui-pagination document-pages';
   nav.hidden = true;
@@ -173,16 +184,14 @@ function mountPdfDocument(item, viewport, status, { pdfPage, setIcon, onFirstPag
   }
 
   if (item.offlinePreview) {
-    image = setImage(item.offlinePreview, 0);
-    image.addEventListener('error', event => {
-      if (event.currentTarget !== image) return;
-      image.remove();
-      image = null;
-      status.textContent = 'Preview unavailable';
-      status.hidden = false;
-    });
-    viewport.prepend(image);
-    status.hidden = true;
+    const cached = setImage(item.offlinePreview, 0);
+    cached.addEventListener('load', () => {
+      if (image || !item.node.isConnected) return;
+      viewport.prepend(cached);
+      image = cached;
+      status.hidden = placeholder.hidden = true;
+      onCoverSize?.(item, cached.naturalWidth, cached.naturalHeight);
+    }, { once: true });
   }
 
   function updateNavigation() {
@@ -211,8 +220,11 @@ function mountPdfDocument(item, viewport, status, { pdfPage, setIcon, onFirstPag
       image = candidate;
       count = page.pageCount;
       current = index;
-      status.hidden = true;
-      if (index === 0) onFirstPage?.(item, candidate);
+      status.hidden = placeholder.hidden = true;
+      if (index === 0) {
+        onCoverSize?.(item, candidate.naturalWidth, candidate.naturalHeight);
+        onFirstPage?.(item, candidate);
+      }
     } catch {
       if (!image || index !== 0) {
         status.textContent = index === 0 ? 'Preview unavailable' : 'This page could not be opened';
@@ -233,6 +245,12 @@ function mountPdfDocument(item, viewport, status, { pdfPage, setIcon, onFirstPag
   }
   back.addEventListener('click', () => navigate(current - 1));
   next.addEventListener('click', () => navigate(current + 1));
+  nav.addEventListener('keydown', event => {
+    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    navigate(current + (event.key === 'ArrowLeft' ? -1 : 1));
+  });
   return () => showPage(0);
 }
 
@@ -288,13 +306,22 @@ function mountTextDocument(item, viewport, status, kind, signal) {
 
 function mountDocumentPreview(item, openButton, options) {
   const kind = documentPreviewKind(item.name);
-  if (!kind || kind === 'pdf' && !options.pdfPage && !item.offlinePreview) return false;
-  item.media.classList.add('document-card');
+  if (!kind) return false;
+  if (kind !== 'pdf') item.media.classList.add('document-card');
   openButton.className = 'ui-btn ui-btn--icon ui-btn--ghost ui-btn--sm document-open';
   openButton.type = 'button';
   openButton.setAttribute('aria-label', 'Open file');
   openButton.title = 'Open file';
   options.setIcon(openButton, 'open-link');
+  if (kind === 'pdf') {
+    const heading = document.createElement('div');
+    heading.className = 'pdf-card-heading';
+    const name = document.createElement('span');
+    name.className = 'ui-badge pdf-card-name';
+    name.textContent = name.title = item.name;
+    heading.append(name, openButton);
+    item.media.append(heading);
+  }
 
   const viewport = document.createElement('div');
   viewport.className = `document-viewport document-${kind}`;

@@ -563,7 +563,28 @@ i[data-icon] { display: inline-grid; place-items: center; flex: none; pointer-ev
   border-radius: var(--ui-radius-inner);
   background: var(--ui-surface-2);
 }
-.document-pdf-page { width: 100%; height: 100%; object-fit: contain; }
+.pdf-card { position: relative; height: 100%; border-radius: inherit; container: pdf-card / size; }
+.pdf-card .document-pdf { position: absolute; inset: 0; border-radius: inherit; background: transparent; }
+.pdf-card .document-pdf-page { position: absolute; inset: 0; object-fit: contain; }
+.pdf-cover-placeholder {
+  position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: var(--ui-space-2); background: var(--ui-surface-2); color: var(--ui-fg-muted);
+}
+.pdf-cover-placeholder .ui-icon { color: var(--ui-fg-muted); }
+.pdf-card-heading {
+  position: absolute; z-index: 1; inset: var(--ui-space-2) var(--ui-space-2) auto;
+  display: flex; align-items: center; justify-content: space-between; gap: var(--ui-space-1);
+  opacity: 0; pointer-events: none; transition: opacity var(--ui-dur-fast) var(--ui-ease);
+}
+.pdf-card-name {
+  display: block; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  background: var(--ui-surface); color: var(--ui-fg);
+}
+.pdf-card-heading .document-open {
+  flex: none; background: var(--ui-surface); border: 1px solid var(--ui-border); pointer-events: none;
+}
+.reference:is(:hover, :has(:focus-visible)) .pdf-card-heading { opacity: 1; }
+.reference:is(:hover, :has(:focus-visible)) .pdf-card-heading > * { pointer-events: auto; }
 .document-pages {
   position: absolute;
   inset-inline-start: 50%;
@@ -575,16 +596,22 @@ i[data-icon] { display: inline-grid; place-items: center; flex: none; pointer-ev
   border: 1px solid var(--ui-border);
   border-radius: var(--ui-radius-round);
   background: var(--ui-surface);
-  opacity: 0;
+  opacity: 0; pointer-events: none;
   transform: translateX(-50%);
   transition: opacity var(--ui-dur-fast) var(--ui-ease);
 }
-.document-pages[hidden] { display: none; }
-.reference:is(:hover, :focus-within) .document-pages { opacity: 1; }
+.reference:is(:hover, :has(:focus-visible)) .document-pages { opacity: 1; pointer-events: auto; }
 .document-page-number { white-space: nowrap; font-size: var(--ui-text-xs); }
 .document-status { margin: 0; padding: var(--ui-space-2); }
-.document-pdf .document-status { position: absolute; inset: 0; display: grid; place-items: center; }
-.document-pdf:has(.document-pdf-page) .document-status { inset: 0 0 auto; background: var(--ui-surface); }
+.document-pdf .document-status {
+  position: absolute; inset-inline: var(--ui-space-2); inset-block-end: calc(var(--ui-h-sm) + var(--ui-space-2));
+  text-align: center; background: var(--ui-surface); border-radius: var(--ui-radius-sm);
+  color: var(--ui-fg-muted); font-size: var(--ui-text-xs); pointer-events: none; opacity: 0;
+}
+.reference:is(:hover, :has(:focus-visible)) .document-pdf .document-status { opacity: 1; }
+@container pdf-card (max-width: 5rem) or (max-height: 5rem) {
+  .pdf-card-heading, .document-pages, .document-pdf .document-status { display: none; }
+}
 .document-scroll { overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--ui-border-strong) transparent; }
 .document-scroll:focus-visible { outline: 1px solid var(--ui-ring); outline-offset: -1px; }
 .document-scroll > pre { padding: var(--ui-space-2); color: var(--ui-fg); }
@@ -592,7 +619,7 @@ i[data-icon] { display: inline-grid; place-items: center; flex: none; pointer-ev
 .document-table .ui-table { font: var(--ui-text-xs)/var(--ui-leading) var(--ui-font-mono); }
 .document-table .ui-table td { padding: var(--ui-space-1) var(--ui-space-2); white-space: nowrap; }
 .document-table .ui-table td + td { border-inline-start: 1px solid var(--ui-border); }
-.canvas-only .document-pages { display: none; }
+.canvas-only .pdf-card :is(.pdf-card-heading, .document-pages, .document-status) { display: none; }
 #palette-swatches { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--ui-space-2); margin-top: var(--ui-space-3); }
 #palette-dialog footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: var(--ui-space-2); margin-top: var(--ui-space-3); }
 .palette-swatch { display: grid; gap: var(--ui-space-2); height: auto; padding: var(--ui-space-2); }

@@ -2724,6 +2724,22 @@ function initialMediaSize(item, width, height) {
   renderItem(item);
 }
 
+function fitPdfCover(item, width, height) {
+  if (!width || !height || isPositionLocked(item)) return;
+  if (deferSelectionMediaSize(item, fitPdfCover, width, height)) return;
+  if (item.autoSize) {
+    initialMediaSize(item, width, height);
+    return;
+  }
+  const scale = Math.min(item.width / width, item.height / height);
+  const nextWidth = Math.max(1, width * scale);
+  const nextHeight = Math.max(1, height * scale);
+  if (Math.abs(item.width - nextWidth) < 1 && Math.abs(item.height - nextHeight) < 1) return;
+  item.width = nextWidth;
+  item.height = nextHeight;
+  renderItem(item);
+}
+
 function applyVideoSize(item, width, height) {
   if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return;
   if (deferSelectionMediaSize(item, applyVideoSize, width, height)) return;
@@ -3174,6 +3190,8 @@ function addItem(data, position, id = ++nextID, sizeLimits) {
   if (data.maxWidth == null || data.maxHeight == null) sizeLimits ??= referenceSizeLimits();
   const defaultHeight = data.type === 'file' ? documentCardHeight(data.name) :
     ({ text: 126, tiktok: 384, audio: 116, model: 220, website: 225 }[data.type] || 180);
+  const defaultWidth = data.type === 'file' && documentPreviewKind(data.name) === 'pdf' ? 192 :
+    ({ text: 240, tiktok: 216, website: 400 }[data.type] || 320);
   const item = {
     ...data,
     id,
@@ -3185,7 +3203,7 @@ function addItem(data, position, id = ++nextID, sizeLimits) {
     blendMode: data.type === 'image' ? normalizeBlendMode(data.blendMode) : undefined,
     sectionId,
     sectionScale: sectionId && Number.isFinite(data.sectionScale) && data.sectionScale >= 0.000001 && data.sectionScale < 1 ? data.sectionScale : undefined,
-    width: data.width || ({ text: 240, tiktok: 216, website: 400 }[data.type] || 320),
+    width: data.width || defaultWidth,
     height: data.height || defaultHeight,
     loopPairs: data.loopPairs || [[0, 100]],
     activeLoopPair: data.activeLoopPair || 0,
@@ -3254,8 +3272,10 @@ function addItem(data, position, id = ++nextID, sizeLimits) {
     mountAudio(item);
   } else if (item.type === 'file') {
     mountFileCard(item);
-    if (item.offlinePreview && !/\.pdf$/i.test(item.name)) showFileThumbnail(item, item.offlinePreview);
-    else if (item.canPreviewFile && api.fileThumbnail) mediaObserver.observe(node);
+    if (documentPreviewKind(item.name) !== 'pdf') {
+      if (item.offlinePreview) showFileThumbnail(item, item.offlinePreview);
+      else if (item.canPreviewFile && api.fileThumbnail) mediaObserver.observe(node);
+    }
   } else if (item.type === 'website') {
     if (websiteCards.mount(item)) mediaObserver.observe(node);
   } else if (item.type === 'model') {
@@ -3572,12 +3592,13 @@ function applySound(item) {
 }
 
 function mountFileCard(item) {
-  item.media.className = 'ui-card mixed-card file-card';
-  fileHeading(item, 'File');
+  const pdf = documentPreviewKind(item.name) === 'pdf';
+  item.media.className = pdf ? 'pdf-card' : 'ui-card mixed-card file-card';
+  if (!pdf) fileHeading(item, 'File');
   const openButton = fileOpenButton(item);
   item.media.append(openButton);
   item.documentPreview = mountDocumentPreview(item, openButton, {
-    board, setIcon, pdfPage: api.documentPdfPage, onFirstPage: storeFilePreview,
+    board, setIcon, pdfPage: api.documentPdfPage, onCoverSize: fitPdfCover, onFirstPage: storeFilePreview,
   });
 }
 
