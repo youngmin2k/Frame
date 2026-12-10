@@ -573,29 +573,33 @@ i[data-icon] { display: inline-grid; place-items: center; flex: none; pointer-ev
 .pdf-cover-placeholder {
   inline-size: var(--ui-space-12); block-size: var(--ui-space-12);
 }
+.pdf-card :is(.pdf-card-heading, .document-pdf) { --pdf-control-inset: var(--ui-space-3); }
 .pdf-card-heading {
-  position: absolute; z-index: 1; inset: var(--ui-space-2) var(--ui-space-2) auto;
-  display: flex; align-items: center; justify-content: space-between; gap: var(--ui-space-1);
+  position: absolute; z-index: 1; inset-block-start: var(--pdf-control-inset); inset-inline: var(--pdf-control-inset);
+  display: flex; align-items: center; justify-content: space-between; gap: var(--ui-space-2);
   opacity: 0; pointer-events: none; transition: opacity var(--ui-dur-fast) var(--ui-ease);
 }
-.pdf-card-name {
-  min-inline-size: 0;
-  background: var(--ui-surface); color: var(--ui-fg);
-}
+.pdf-card-name { min-inline-size: 0; block-size: var(--ui-h-sm); }
 .pdf-card-name > span { overflow: hidden; text-overflow: ellipsis; }
-.pdf-card-heading .document-open {
-  flex: none; background: var(--ui-surface); border: 1px solid var(--ui-border); pointer-events: none;
+.pdf-card-name, .pdf-card-heading .document-open {
+  background: var(--ui-surface); border: 1px solid var(--ui-border); border-radius: var(--ui-radius-md);
 }
+.pdf-card-heading .document-open {
+  flex: none; pointer-events: none;
+}
+.pdf-card-heading .document-open:hover { background: var(--ui-surface-3); }
 .reference:is(:hover, :has(:focus-visible)) .pdf-card-heading { opacity: 1; }
 .reference:is(:hover, :has(:focus-visible)) .pdf-card-heading > * { pointer-events: auto; }
 .document-pages {
   position: absolute;
   inset-inline-start: 50%;
-  inset-block-end: var(--ui-space-1);
+  inset-block-end: var(--pdf-control-inset);
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
   inline-size: max-content;
+  max-inline-size: calc(100% - 2 * var(--pdf-control-inset));
+  padding: calc(var(--ui-space-1) / 2);
   border: 1px solid var(--ui-border);
   border-radius: var(--ui-radius-round);
   background: var(--ui-surface);
@@ -604,21 +608,36 @@ i[data-icon] { display: inline-grid; place-items: center; flex: none; pointer-ev
   transition: opacity var(--ui-dur-fast) var(--ui-ease);
 }
 .reference:is(:hover, :has(:focus-visible)) .document-pages { opacity: 1; pointer-events: auto; }
-.document-page-number { white-space: nowrap; font-size: var(--ui-text-xs); }
+.document-pages > .ui-btn { border-radius: var(--ui-radius-round); }
+.document-page-number {
+  display: block; inline-size: calc((2 * var(--pdf-page-digits, 1) + 2) * 1ch); min-inline-size: 0;
+  overflow: hidden; text-overflow: ellipsis; text-align: center;
+  font-size: var(--ui-text-xs); font-weight: var(--ui-weight-medium); line-height: 1;
+}
 .document-status { margin: 0; padding: var(--ui-space-2); }
 .document-pdf .document-status {
   padding: 0; text-align: center; overflow-wrap: anywhere;
   color: var(--ui-fg-muted); font-size: var(--ui-text-xs); pointer-events: none;
 }
 .document-pdf:has(.document-pdf-page) .document-status {
-  position: absolute; inset-inline: var(--ui-space-2); inset-block-end: calc(var(--ui-h-sm) + var(--ui-space-2));
+  position: absolute; inset-inline: var(--pdf-control-inset);
+  inset-block-end: calc(var(--pdf-control-inset) + var(--ui-h-sm) + var(--ui-space-3));
   inline-size: fit-content; margin-inline: auto; padding: var(--ui-space-1) var(--ui-space-2);
   background: var(--ui-surface); border-radius: var(--ui-radius-sm); opacity: 0;
 }
 .reference:is(:hover, :has(:focus-visible)) .document-pdf:has(.document-pdf-page) .document-status { opacity: 1; }
 @container pdf-card (max-width: 8rem) or (max-height: 10rem) {
+  .pdf-card :is(.pdf-card-heading, .document-pdf) { --pdf-control-inset: var(--ui-space-2); }
   .document-pdf:has(.pdf-cover-placeholder:not([hidden])) { padding-block-start: calc(var(--ui-h-sm) + var(--ui-space-3)); }
   .pdf-cover-placeholder { inline-size: var(--ui-h-md); block-size: var(--ui-h-md); }
+}
+@container pdf-card (max-width: 8rem) {
+  .document-pages > .ui-btn { flex: none; inline-size: var(--ui-space-6); block-size: var(--ui-space-6); }
+}
+@container pdf-card (max-width: 6rem) {
+  .pdf-card :is(.pdf-card-heading, .document-pdf) { --pdf-control-inset: var(--ui-space-1); }
+  .document-pages { gap: 0; padding: 0; }
+  .document-pages > .ui-btn { inline-size: var(--ui-space-5); block-size: var(--ui-space-5); }
 }
 @container pdf-card (max-height: 7rem) {
   .document-pdf:has(.pdf-cover-placeholder:not([hidden])) .document-status { display: none; }

@@ -165,7 +165,7 @@ function mountPdfDocument(item, viewport, status, { pdfPage, setIcon, onCoverSiz
   const back = documentIconButton(setIcon, 'chevron-left', 'Previous page');
   const next = documentIconButton(setIcon, 'chevron-right', 'Next page');
   const number = document.createElement('output');
-  number.className = 'ui-mono document-page-number';
+  number.className = 'timecode document-page-number';
   nav.append(back, number, next);
   viewport.append(nav);
 
@@ -191,6 +191,7 @@ function mountPdfDocument(item, viewport, status, { pdfPage, setIcon, onCoverSiz
 
   function updateNavigation() {
     number.textContent = `${current + 1} / ${count}`;
+    number.style.setProperty('--pdf-page-digits', String(count).length);
     number.setAttribute('aria-label', `Page ${current + 1} of ${count}`);
     back.setAttribute('aria-disabled', String(busy || current <= 0));
     next.setAttribute('aria-disabled', String(busy || current + 1 >= count));
