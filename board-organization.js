@@ -266,9 +266,7 @@ function createBoardOrganization({ panel, layer, viewport, exitButton, view, get
 
   function coverSource(item) {
     if (item.type === 'image') return item.offlinePreview || item.thumbnail || item.media;
-    if (isVideo(item)) return item.offlineImage || item.node.querySelector('.native-video-still') ||
-      item.cachedPoster || item.thumbnail || item.media.poster || null;
-    return searchPreview(item) || item.thumbnail || null;
+    return item.cachedPoster || item.thumbnail || searchPreview(item) || null;
   }
 
   function renderCover(preview, cover) {

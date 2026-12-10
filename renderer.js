@@ -54,6 +54,7 @@ const blendPicker = element('blend-picker');
 const blendList = element('blend-list');
 let adjustOpen = false;
 let adjustInvoker = null;
+let adjustCamera;
 const noteTranslateTarget = element('note-translate-target');
 const noteTranslateTargetLabel = element('note-translate-target-label');
 const noteTranslatePopover = element('note-translate-popover');
@@ -275,12 +276,10 @@ function refreshStatus() {
   const note = single?.type === 'text';
   element('menu-edit-note').hidden = !note && !labelShape(single);
   element('menu-edit-note').querySelector('span').textContent = note ? 'Edit note…' : 'Edit shape label…';
-  const paletteButton = element('extract-palette');
-  paletteButton.hidden = element('menu-palette').hidden = !image;
+  const paletteButton = element('menu-palette');
+  paletteButton.hidden = !image;
   const paletteLabel = single?.palette?.length ? 'Image palette' : 'Extract color palette';
-  paletteButton.title = paletteButton.dataset.tip = paletteLabel;
-  paletteButton.setAttribute('aria-label', paletteLabel);
-  element('menu-palette').querySelector('span').textContent = paletteLabel + '…';
+  paletteButton.querySelector('span').textContent = paletteLabel + '…';
   const compress = element('compress-video');
   compress.hidden = !canCompress(single);
   compress.lastChild.textContent = single?.videoFailed ? 'Create playback copy…' : 'Compress video…';
@@ -326,8 +325,9 @@ function refreshStatus() {
   }
   element('isolate-selection').hidden = !hasSelection && !selectedSections.size;
   for (const group of selectionMenu.querySelectorAll('details')) {
-    group.hidden = !group.querySelector('button:not([hidden])');
+    group.hidden = !group.querySelector('button:not([hidden], .selection-toolbar-action)');
   }
+  for (const item of selected) item.node.classList.toggle('section-member-selected', selectedSections.has(item.sectionId));
   empty.hidden = !showCanvasWelcome || Boolean(boardPath) || items.length > 0 ||
     organization.hasFixedSections() || Boolean(drawingHint);
   refreshSelectionStyle();
@@ -551,7 +551,7 @@ function setSelection(next, sections = []) {
       item.marqueePlayback = false;
       playbackChanges.add(item);
     }
-    item.node.classList.remove('selected');
+    item.node.classList.remove('selected', 'section-member-selected');
   }
   for (const item of selected) {
     if (!previous.has(item)) item.node.classList.add('selected');
@@ -568,6 +568,7 @@ function setSelection(next, sections = []) {
   renderSelectionFrame();
   refreshShelfOptions(single);
   refreshStatus();
+  if (adjustOpen && !sameSelection(previous, selected)) revealAdjustedImages();
 }
 
 function moveSelectionLayer(toFront) {
@@ -790,25 +791,36 @@ function openAdjustPanel() {
   if (!selectedImages().length) return;
   adjustInvoker = document.activeElement;
   adjustOpen = true;
+  board.setAttribute('data-adjust-docked', '');
   setAdjustCompare(false);
   syncAdjustPanel();
   placeAdjustPanelOnRight();
+  revealAdjustedImages();
   adjustSliders.scrollTop = 0;
   const firstSlider = adjustSliders.querySelector('input[type="range"]:not(:disabled)');
   (firstSlider || adjustCompare.querySelector('[aria-pressed="true"]')).focus({ preventScroll: true });
 }
 
-function closeAdjustPanel() {
+function closeAdjustPanel({ restoreView = false } = {}) {
   const focused = document.activeElement;
   const restoreFocus = [adjustPanel, adjustMorePicker, blendPicker].some(surface => surface.contains(focused));
+  const previousView = restoreView && adjustCamera?.before;
+  adjustCamera = undefined;
   adjustOpen = false;
   adjustPanel.hidden = true;
+  board.removeAttribute('data-adjust-docked');
+  board.style.removeProperty('--adjust-panel-reserved');
+  placeShelfOptions();
   adjustSaveForm.hidden = true;
   adjustGrayscale.checked = false;
   setAdjustHistogramVisible(false);
   setAdjustCompare(false);
   if (blendPicker.matches(':popover-open')) blendPicker.hidePopover();
   if (adjustMorePicker.matches(':popover-open')) adjustMorePicker.hidePopover();
+  if (previousView) {
+    Object.assign(view, previousView);
+    renderView();
+  }
   if (restoreFocus) {
     const adjustButton = element('adjust-image');
     const trigger = [adjustInvoker, adjustButton].find(node => node && node !== document.body && node.getClientRects().length);
@@ -828,7 +840,7 @@ function syncAdjustPanel() {
     return;
   }
   adjustPanel.hidden = false;
-  clampAdjustPanel();
+  if (!document.body.classList.contains('canvas-only')) clampAdjustPanel();
   syncAdjustValues();
   syncBlendMenu();
   syncAdjustView();
@@ -848,8 +860,8 @@ function adjustPanelBounds() {
 function adjustPanelLimits() {
   const bounds = adjustPanelBounds();
   return {
-    maxWidth: Math.max(200, Math.min(560, bounds.width - 2 * ADJUST_PANEL_MARGIN)),
-    maxHeight: Math.max(240, Math.min(860, bounds.height - 2 * ADJUST_PANEL_MARGIN)),
+    maxWidth: Math.min(bounds.width - 2 * ADJUST_PANEL_MARGIN, clamp(bounds.width * .55, ADJUST_PANEL_MIN_WIDTH, 560)),
+    maxHeight: Math.min(860, bounds.height - 2 * ADJUST_PANEL_MARGIN),
   };
 }
 
@@ -869,10 +881,13 @@ function clampAdjustPanel() {
   adjustPanel.style.height = height + 'px';
   const minLeft = bounds.left + margin;
   const minTop = bounds.top + margin;
-  const left = Math.min(Math.max(minLeft, adjustPanel.offsetLeft), Math.max(minLeft, bounds.left + bounds.width - width - margin));
+  const right = bounds.left + bounds.width - width - margin;
+  const docked = board.hasAttribute('data-adjust-docked');
+  const left = docked ? right : clamp(adjustPanel.offsetLeft, minLeft, right);
   const top = Math.min(Math.max(minTop, adjustPanel.offsetTop), Math.max(minTop, bounds.top + bounds.height - height - margin));
   adjustPanel.style.left = left + 'px';
   adjustPanel.style.top = top + 'px';
+  if (docked) board.style.setProperty('--adjust-panel-reserved', width + 2 * margin + 'px');
   scheduleAdjustHistogram();
 }
 
@@ -889,6 +904,29 @@ function placeAdjustPanelOnRight() {
   adjustPanel.style.height = height + 'px';
   adjustPanel.style.left = bounds.left + bounds.width - width - ADJUST_PANEL_MARGIN + 'px';
   adjustPanel.style.top = bounds.top + ADJUST_PANEL_MARGIN + 'px';
+  board.style.setProperty('--adjust-panel-reserved', width + 2 * ADJUST_PANEL_MARGIN + 'px');
+  placeShelfOptions();
+}
+
+function revealAdjustedImages() {
+  if (!board.hasAttribute('data-adjust-docked') || document.body.classList.contains('canvas-only')) return;
+  const images = selectedImages();
+  if (!images.length) return;
+  const { left, top, right, bottom } = boundsOf(images);
+  const margin = 2 * ADJUST_PANEL_MARGIN;
+  const availableRight = adjustPanel.offsetLeft - board.offsetLeft - margin;
+  const availableBottom = board.clientHeight - shelf.offsetHeight - 2 * margin;
+  if (availableRight <= margin || availableBottom <= margin) return;
+  const scale = clamp(Math.min(view.scale, (availableRight - margin) / (right - left),
+    (availableBottom - margin) / (bottom - top)), 0.01, 8);
+  const x = scale === view.scale ? clamp(view.x, margin - left * scale, availableRight - right * scale) :
+    (margin + availableRight - (left + right) * scale) / 2;
+  const y = scale === view.scale ? clamp(view.y, margin - top * scale, availableBottom - bottom * scale) :
+    (margin + availableBottom - (top + bottom) * scale) / 2;
+  if (sameCamera(view, { x, y, scale })) return;
+  adjustCamera = { before: adjustCamera?.before || { ...view }, revealed: { x, y, scale } };
+  Object.assign(view, adjustCamera.revealed);
+  renderView();
 }
 
 let adjustDrag = null;
@@ -902,6 +940,11 @@ adjustPanelHandle.addEventListener('pointerdown', event => {
 });
 adjustPanelHandle.addEventListener('pointermove', event => {
   if (!adjustDrag || event.pointerId !== adjustDrag.pointer) return;
+  if (event.clientX !== adjustDrag.startX || event.clientY !== adjustDrag.startY) {
+    board.removeAttribute('data-adjust-docked');
+    board.style.removeProperty('--adjust-panel-reserved');
+    placeShelfOptions();
+  }
   const margin = ADJUST_PANEL_MARGIN;
   const bounds = adjustPanelBounds();
   const minLeft = bounds.left + margin;
@@ -934,7 +977,8 @@ adjustResizeHandle.addEventListener('pointermove', event => {
   const { maxWidth, maxHeight } = adjustPanelLimits();
   const minWidth = Math.min(ADJUST_PANEL_MIN_WIDTH, maxWidth);
   const minHeight = Math.min(ADJUST_PANEL_MIN_HEIGHT, maxHeight);
-  const width = Math.min(Math.max(minWidth, adjustResize.width + event.clientX - adjustResize.startX), maxWidth);
+  const horizontal = board.hasAttribute('data-adjust-docked') ? adjustResize.startX - event.clientX : event.clientX - adjustResize.startX;
+  const width = Math.min(Math.max(minWidth, adjustResize.width + horizontal), maxWidth);
   const height = Math.min(Math.max(minHeight, adjustResize.height + event.clientY - adjustResize.startY), maxHeight);
   adjustPanel.style.width = width + 'px';
   adjustPanel.style.height = height + 'px';
@@ -946,9 +990,16 @@ for (const type of ['pointerup', 'pointercancel']) {
     adjustResize = null;
     adjustPanel.classList.remove('resizing');
     saveAdjustPanelSize();
+    revealAdjustedImages();
+    placeShelfOptions();
   });
 }
-window.addEventListener('resize', () => { if (!adjustPanel.hidden) clampAdjustPanel(); });
+window.addEventListener('resize', () => {
+  if (adjustPanel.hidden || document.body.classList.contains('canvas-only')) return;
+  clampAdjustPanel();
+  revealAdjustedImages();
+  placeShelfOptions();
+});
 
 let adjustOriginal = false;
 function setAdjustCompare(original) {
@@ -1065,13 +1116,13 @@ function renderAdjustHistogram(output) {
   context.globalAlpha = 1;
 }
 
-element('adjust-panel-close').addEventListener('click', closeAdjustPanel);
+element('adjust-panel-close').addEventListener('click', () => closeAdjustPanel({ restoreView: true }));
 adjustPanel.addEventListener('keydown', event => {
   if (event.key !== 'Escape' || event.defaultPrevented) return;
   if ([blendPicker, adjustMorePicker].some(popup => popup.matches(':popover-open'))) return;
   event.preventDefault();
   event.stopPropagation();
-  closeAdjustPanel();
+  closeAdjustPanel({ restoreView: true });
 });
 buildAdjustSliders();
 adjustMenuReset.addEventListener('click', () => {
@@ -1959,7 +2010,9 @@ function placeShelfOptions() {
   const width = shelfOptions.getBoundingClientRect().width;
   const left = shelfBounds.left - boardBounds.left;
   const centered = left + (shelfBounds.width - width) / 2;
-  const safeLeft = clamp(centered, edge, Math.max(edge, boardBounds.width - width - edge));
+  const availableWidth = !shelfPosition && board.hasAttribute('data-adjust-docked') ?
+    adjustPanel.offsetLeft - boardBounds.left : boardBounds.width;
+  const safeLeft = clamp(centered, edge, Math.max(edge, availableWidth - width - edge));
   shelfOptions.style.left = (safeLeft - left - shelf.clientLeft) + 'px';
   shelf.toggleAttribute('data-options-below', shelf.offsetTop < shelfOptions.offsetHeight + 20);
 }
@@ -2082,6 +2135,7 @@ shelf.addEventListener('keydown', event => {
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 function renderView() {
   if (sectionFocus && !sameCamera(view, sectionFocus.focused)) sectionFocus = undefined;
+  if (adjustCamera && !sameCamera(view, adjustCamera.revealed)) adjustCamera = undefined;
   if (videoNoteMenu.matches(':popover-open')) videoNoteMenu.hidePopover();
   if (shapePicker.matches(':popover-open')) shapePicker.hidePopover();
   world.style.transform = 'translate(' + view.x + 'px,' + view.y + 'px) scale(' + view.scale + ')';
@@ -2125,6 +2179,11 @@ function toggleCanvasOnly() {
     if (tool !== 'select' && tool !== 'hand') setTool('select');
     setModelOrbit(null);
   } else {
+    if (adjustOpen) {
+      clampAdjustPanel();
+      revealAdjustedImages();
+      placeShelfOptions();
+    }
     scheduleAdjustHistogram();
   }
   if (document.activeElement !== canvasToggle) board.focus({ preventScroll: true });
@@ -2948,6 +3007,7 @@ function keepNativeVideoStill(item) {
   if (nativeVideoStills.size >= 24) discardNativeVideoStill(nativeVideoStills.keys().next().value);
   media.after(still);
   nativeVideoStills.set(item, still);
+  if (organization.isCollapsed(item.sectionId)) organization.invalidate();
 }
 
 function releaseNativeVideos() {
@@ -5303,7 +5363,7 @@ function renderVideoNotes(item) {
   track.replaceChildren();
   const duration = hasDuration(item) ? item.duration : Math.max(1, item.videoNotes.at(-1)?.time ?? 0);
   const groups = [];
-  const minSpacing = 17 / Math.max(item.width - 90, 1);
+  const minSpacing = 25 / Math.max(item.width - (item.videoCardSnapshot ? 122 : 90), 1);
   for (const note of item.videoNotes) {
     const position = clamp(note.time / duration, 0, 1);
     const previous = groups.at(-1);
@@ -5524,18 +5584,30 @@ scrub.addEventListener('input', () => {
 
 function openLoop(item) {
   if (!isVideo(item)) return;
+  loopItem?.node.removeAttribute('data-loop-editing');
   loopItem = item;
+  item.node.setAttribute('data-loop-editing', '');
+  item.videoNotePopover.hidden = true;
   syncVideoPlayback(item);
   loopPanel.hidden = false;
   slider.noUiSlider.set(rangeOf(item));
   refreshLoop();
+  element('loop-play').focus({ preventScroll: true });
 }
 
 function closeLoop() {
   const item = loopItem;
+  const restoreFocus = loopPanel.contains(document.activeElement);
   loopItem = null;
   loopPanel.hidden = true;
-  if (item) syncVideoPlayback(item);
+  if (item) {
+    item.node.removeAttribute('data-loop-editing');
+    syncVideoPlayback(item);
+  }
+  if (restoreFocus) {
+    const trigger = element('open-loop');
+    (selected.size === 1 && selected.has(item) && trigger.getClientRects().length ? trigger : board).focus({ preventScroll: true });
+  }
 }
 
 function setPlayback(item, playing, { batch = false } = {}) {
@@ -7152,6 +7224,11 @@ document.addEventListener('keydown', event => {
     if (document.body.classList.contains('canvas-only')) {
       event.preventDefault();
       run('canvas-only');
+      return;
+    }
+    if (adjustOpen) {
+      event.preventDefault();
+      closeAdjustPanel({ restoreView: true });
       return;
     }
     closeLoop();

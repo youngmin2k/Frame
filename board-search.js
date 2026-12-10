@@ -23,16 +23,22 @@ function findCanvasMatches(items, query, formatTime, sectionNames, getSource, ge
   for (const item of items) {
     const label = searchItemLabels[item.type] || 'Reference';
     const path = item.path || '';
-    const source = getSource(item) || (['text', 'drawing'].includes(item.type) || /^(?:data|blob):/i.test(path) ? '' : path);
+    const source = getSource(item);
+    const localPath = ['text', 'drawing'].includes(item.type) || /^(?:data|blob):|[\\/]frame-media-[^\\/]+[\\/]/i.test(path) ? '' : path;
     const title = item.type === 'text' ? String(item.path || '').trim() || label : item.name || label;
     const titleKey = normalizeSearchText(title);
     const recognized = getText(item);
-    const fields = normalizeSearchText([title, source, item.shapeLabel, sectionNames.get(item.sectionId), ...(item.tags || [])].join(' '));
+    const section = sectionNames.get(item.sectionId);
+    const tags = item.tags || [];
+    const fields = normalizeSearchText([title, source || localPath, item.shapeLabel, section, ...tags].join(' '));
     if (terms.every(term => fields.includes(term) || recognized?.normalized.includes(term))) {
       const textMatch = terms.some(term => recognized?.normalized.includes(term));
       const rank = titleKey === query ? 0 : terms.every(term => titleKey.includes(term)) ? 1 :
         terms.every(term => fields.includes(term)) ? 2 : 3;
-      matches.push({ item, title, label, detail: textMatch ? recognized.text : item.shapeLabel || source, rank });
+      const domain = source && new URL(source).hostname.replace(/^www\./, '');
+      const matchingTags = tags.filter(tag => terms.some(term => normalizeSearchText(tag).includes(term)));
+      const context = [section, domain, ...matchingTags].filter(Boolean).join(' · ');
+      matches.push({ item, title, label, detail: textMatch ? recognized.text : item.shapeLabel || context, rank });
     }
     for (const note of item.videoNotes || []) {
       const time = formatTime(note.time);
@@ -54,6 +60,10 @@ function createBoardSearch(dialog, { getItems, getSections, getSource, formatTim
   const previous = actions.querySelector('[data-previous]');
   const next = actions.querySelector('[data-next]');
   const filters = Object.fromEntries([...dialog.querySelectorAll('[data-filter]')].map(field => [field.dataset.filter, field]));
+  const filterToggle = dialog.querySelector('#reference-filter-toggle');
+  const advancedFilters = dialog.querySelector('#reference-search-filters');
+  const filterCount = dialog.querySelector('#reference-filter-count');
+  const filterTags = dialog.querySelector('#reference-filter-tags');
   const pageSize = 6;
   let matches = [];
   let terms = [];
@@ -74,6 +84,32 @@ function createBoardSearch(dialog, { getItems, getSections, getSource, formatTim
       ['text', 'drawing'].includes(item.type) ? 'Canvas' : item.path?.startsWith('data:') ? 'Clipboard' : 'Local files';
   };
 
+  function showAdvancedFilters(visible) {
+    advancedFilters.hidden = !visible;
+    filterToggle.setAttribute('aria-expanded', String(visible));
+  }
+
+  function refreshFilterTags() {
+    const activeFilters = Object.entries(filters).filter(([key, field]) => key !== 'type' && field.value);
+    filterCount.textContent = activeFilters.length;
+    filterCount.hidden = filterTags.hidden = !activeFilters.length;
+    const chips = activeFilters.map(([key, field]) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'ui-chip ui-chip--sm';
+      button.dataset.clearFilter = key;
+      const label = document.createElement('span');
+      label.textContent = field.selectedOptions[0].label;
+      button.setAttribute('aria-label', 'Clear ' + field.getAttribute('aria-label').toLowerCase() + ' filter: ' + label.textContent);
+      const icon = document.createElement('i');
+      setIcon(icon, 'close');
+      icon.firstElementChild.classList.add('ui-icon--sm');
+      button.append(label, icon);
+      return button;
+    });
+    filterTags.replaceChildren(...chips);
+  }
+
   function refreshOptions() {
     const items = getItems();
     sectionNames = new Map(getSections().map(({ id, name }) => [id, name]));
@@ -89,6 +125,7 @@ function createBoardSearch(dialog, { getItems, getSections, getSource, formatTim
       field.replaceChildren(field.options[0], ...sorted.map(([value, label]) => new Option(label, value)));
       field.value = options[key].has(selected) ? selected : '';
     }
+    refreshFilterTags();
   }
 
   function render() {
@@ -168,7 +205,19 @@ function createBoardSearch(dialog, { getItems, getSections, getSource, formatTim
 
   input.addEventListener('input', event => { if (!event.isComposing) refresh(); });
   input.addEventListener('compositionend', () => refresh());
-  for (const field of Object.values(filters)) field.addEventListener('change', () => refresh());
+  for (const field of Object.values(filters)) field.addEventListener('change', () => {
+    refreshFilterTags();
+    refresh();
+  });
+  filterToggle.addEventListener('click', () => showAdvancedFilters(advancedFilters.hidden));
+  filterTags.addEventListener('click', event => {
+    const chip = event.target.closest('[data-clear-filter]');
+    if (!chip) return;
+    filters[chip.dataset.clearFilter].value = '';
+    refreshFilterTags();
+    filterToggle.focus();
+    refresh();
+  });
   input.addEventListener('keydown', event => {
     if (event.isComposing || !['ArrowUp', 'ArrowDown', 'Enter', 'Escape'].includes(event.key)) return;
     event.preventDefault();
@@ -182,7 +231,11 @@ function createBoardSearch(dialog, { getItems, getSections, getSource, formatTim
   });
   previous.addEventListener('click', () => move(-1));
   next.addEventListener('click', () => move(1));
-  dialog.addEventListener('close', () => { if (!dialog.open) textIndex.update([]); });
+  dialog.addEventListener('close', () => {
+    if (dialog.open) return;
+    showAdvancedFilters(false);
+    textIndex.update([]);
+  });
 
   return {
     open() {

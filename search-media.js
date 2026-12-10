@@ -3,11 +3,12 @@
 function searchPreview(item) {
   if (item.type === 'image') return item.media;
   if (item.type === 'website') return item.websitePreview?.querySelector('.website-snapshot, img');
+  if (item.type === 'file') return item.node.querySelector('.document-pdf-page');
   if (item.type === 'drawing') return item.media;
   if (item.type === 'model') return item.disposeMedia ? item.media : null;
   if (!isVideo(item)) return null;
   const still = item.offlineImage || item.node.querySelector('.native-video-still') || item.poster;
-  if (still?.naturalWidth) return still;
+  if (still?.naturalWidth || still instanceof HTMLCanvasElement) return still;
   if (item.videoHasFrame || item.media instanceof HTMLVideoElement && item.media.readyState >= 2) return item.media;
   if (item.type === 'youtube' && /^[\w-]{11}$/.test(item.videoId)) return `https://i.ytimg.com/vi/${item.videoId}/hqdefault.jpg`;
   return still || item.media.poster;
