@@ -224,6 +224,7 @@
         <button class="ui-segmented-item" type="button" data-compare="original" aria-pressed="false">Original</button>
       </div>
       <div class="adjust-tools-actions">
+        <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="adjust-blend" type="button" aria-label="Blend mode" title="Blend mode" aria-haspopup="dialog"><i data-icon="eclipse"></i></button>
         <label class="adjust-view-toggle" title="Grayscale preview">
           <input class="ui-switch" id="adjust-grayscale" type="checkbox" aria-label="Grayscale preview">
           <span>B&amp;W</span>
@@ -650,6 +651,9 @@
     <div class="translate-picker-footer" id="note-translate-footer" hidden>
       <button class="ui-menu-item ui-menu-item--danger" id="note-translate-clear-all" type="button"><i data-icon="trash"></i><span>Clear all cache</span></button>
     </div>
+  </div>
+  <div class="ui-popup blend-picker" id="blend-picker" popover role="dialog" aria-label="Blend mode">
+    <div id="blend-list" role="listbox" aria-label="Blend modes"></div>
   </div>
   <div class="ui-popup status-menu" id="video-note-menu" popover role="group" aria-label="Video note actions"></div>
   <dialog class="ui-dialog" id="video-note-editor" aria-labelledby="video-note-title">

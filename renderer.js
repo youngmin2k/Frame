@@ -44,6 +44,9 @@ const adjustDeletePreset = element('adjust-delete-preset');
 const adjustSaveForm = element('adjust-save-form');
 const adjustPresetName = element('adjust-preset-name');
 const adjustPresetCancel = element('adjust-preset-cancel');
+const adjustBlend = element('adjust-blend');
+const blendPicker = element('blend-picker');
+const blendList = element('blend-list');
 let adjustOpen = false;
 const noteTranslateTarget = element('note-translate-target');
 const noteTranslateTargetLabel = element('note-translate-target-label');
@@ -775,6 +778,7 @@ function closeAdjustPanel() {
   document.body.classList.remove('adjust-showing-original');
   adjustGrayscale.checked = false;
   applyGrayscalePreview();
+  if (blendPicker.matches(':popover-open')) blendPicker.hidePopover();
 }
 
 function syncAdjustPanel() {
@@ -794,6 +798,7 @@ function syncAdjustPanel() {
   clampAdjustPanel();
   adjustPanelTitle.textContent = 'Adjust image';
   syncAdjustValues();
+  syncBlendMenu();
   scheduleAdjustPreview();
   applyGrayscalePreview();
 }
@@ -1296,6 +1301,76 @@ function syncAdjustValues() {
     setAdjustFill(input, def, Number(input.value));
   }
 }
+
+function buildBlendMenu() {
+  if (blendList.childElementCount) return;
+  for (const [mode, label] of BLEND_MODES) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'ui-menu-item';
+    button.dataset.blend = mode;
+    button.setAttribute('role', 'option');
+    const text = document.createElement('span');
+    text.textContent = label;
+    button.append(text);
+    button.addEventListener('click', () => {
+      setBlendMode(mode);
+      blendPicker.hidePopover();
+    });
+    blendList.append(button);
+  }
+}
+
+function selectedBlendMode() {
+  const modes = selectedImages().map(item => item.blendMode || 'normal');
+  return modes.every(mode => mode === modes[0]) ? modes[0] : '';
+}
+
+function syncBlendMenu() {
+  const current = selectedBlendMode();
+  for (const button of blendList.querySelectorAll('[data-blend]')) {
+    const selected = button.dataset.blend === current;
+    button.setAttribute('aria-selected', String(selected));
+    const existing = button.querySelector('[data-icon="check"]');
+    if (selected && !existing) {
+      const check = document.createElement('i');
+      setIcon(check, 'check');
+      button.append(check);
+    } else if (!selected && existing) {
+      existing.remove();
+    }
+  }
+  adjustBlend.title = current && current !== 'normal' ? `Blend mode: ${BLEND_MODES.find(([mode]) => mode === current)?.[1]}` : 'Blend mode';
+}
+
+function setBlendMode(mode) {
+  const images = selectedImages();
+  if (!images.length) return;
+  const next = mode === 'normal' ? undefined : mode;
+  if (images.every(item => (item.blendMode || 'normal') === mode)) return;
+  const before = historyState();
+  for (const item of images) {
+    item.blendMode = next;
+    item.node.style.mixBlendMode = item.blendMode || '';
+  }
+  syncBlendMenu();
+  changed(before);
+}
+
+adjustBlend.addEventListener('click', () => {
+  if (!selectedImages().length) return;
+  if (blendPicker.matches(':popover-open')) { blendPicker.hidePopover(); return; }
+  buildBlendMenu();
+  syncBlendMenu();
+  blendPicker.showPopover({ source: adjustBlend });
+  const rect = adjustBlend.getBoundingClientRect();
+  const width = blendPicker.offsetWidth;
+  const height = blendPicker.offsetHeight;
+  const left = Math.min(Math.max(8, rect.left), Math.max(8, innerWidth - width - 8));
+  const above = rect.top - height - 6;
+  blendPicker.style.left = left + 'px';
+  blendPicker.style.top = Math.max(8, above >= 8 ? above : rect.bottom + 6) + 'px';
+});
 
 function shapeCornerGeometry(item) {
   if (item?.shape !== 'rectangle' || item.node.hidden || editingNote) return null;

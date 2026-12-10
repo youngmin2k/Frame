@@ -175,6 +175,10 @@ i[data-icon] { display: inline-grid; place-items: center; flex: none; pointer-ev
 .translate-lang-action:disabled { opacity: 0.45; pointer-events: none; }
 .translate-picker-footer { padding-top: var(--ui-space-2); margin-top: var(--ui-space-1); border-top: 1px solid var(--ui-border); }
 #note-translate-clear-all { min-height: var(--ui-h-sm); padding: var(--ui-space-1) var(--ui-space-2); font-size: var(--ui-text-sm); }
+.blend-picker { position: fixed; inset: auto; margin: 0; width: 12rem; }
+.blend-picker:popover-open { display: grid; gap: 2px; }
+.blend-picker .ui-menu-item[aria-selected="true"] { background: var(--ui-ink-soft); }
+.blend-picker .ui-menu-item > [data-icon="check"] { margin-inline-start: auto; color: var(--ui-ink); }
 @media (max-width: 680px) {
   .selection-style, .selection-style-group, .selection-align { gap: calc(var(--ui-space-1) / 2); }
   #selected-text-size { min-width: 4.5rem; padding-inline: var(--ui-space-2); }

@@ -1,5 +1,5 @@
 import {
-  createElement, AlignCenter, AlignLeft, AlignRight, ArrowUpRight, Bold, Bug, Camera, Check, ChevronDown, ChevronUp, Circle, CircleHelp, Clapperboard, ClipboardPaste, Copy, Diamond, Download, Ellipsis, Eraser, Focus, FolderOpen,
+  createElement, AlignCenter, AlignLeft, AlignRight, ArrowUpRight, Bold, Bug, Camera, Check, ChevronDown, ChevronUp, Circle, CircleHelp, Clapperboard, ClipboardPaste, Copy, Diamond, Download, Eclipse, Ellipsis, Eraser, Focus, FolderOpen,
   BringToFront, Globe, Grid2X2, Group, Highlighter, Image, ImagePlus, Link2, LockKeyhole, LockKeyholeOpen, Maximize, MessageSquarePlus, Minimize, Minus, Minimize2, Paintbrush, Palette, PanelTopClose, PanelTopOpen, Pause, Pencil, Pin, Pipette, Play, Plus, SendToBack, Tag,
   RectangleHorizontal, Repeat2, Replace, RotateCw, Save, Search, Shapes, ShieldCheck, SkipBack, SlidersHorizontal, Trash2, Type, Volume2, VolumeX, X,
   Crop, FlipHorizontal2, FlipVertical2, Library, Scissors, SquareLetterS, StepBack, StepForward, Triangle, Ungroup, ZoomIn, ZoomOut,
@@ -15,7 +15,7 @@ const controls = {
   restore: Minimize, close: X, pen: Pencil, marker: Highlighter, eraser: Eraser, note: Type, shape: Shapes,
   'shape-style': Paintbrush, crop: Crop, 'remove-background': Scissors,
   'flip-x': FlipHorizontal2, 'flip-y': FlipVertical2, library: Library,
-  palette: Palette, adjust: SlidersHorizontal, eyedropper: Pipette, compress: Minimize2, website: Globe, 'open-link': ArrowUpRight, 'replace-link': Replace,
+  palette: Palette, adjust: SlidersHorizontal, eclipse: Eclipse, eyedropper: Pipette, compress: Minimize2, website: Globe, 'open-link': ArrowUpRight, 'replace-link': Replace,
   'video-note': MessageSquarePlus, 'timeline-note': timelineMarker, snapshot: Camera, download: Download,
   rectangle: RectangleHorizontal, ellipse: Circle, diamond: Diamond, triangle: Triangle, line: Minus, arrow: ArrowUpRight, folder: FolderOpen,
   bold: Bold, 'align-left': AlignLeft, 'align-center': AlignCenter, 'align-right': AlignRight,
