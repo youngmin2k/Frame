@@ -881,7 +881,7 @@ function adjustPreviewSource(item) {
 }
 
 function renderAdjustPreview() {
-  if (!adjustOpen || adjustPanel.hidden) return;
+  if (!adjustOpen || adjustPanel.hidden || document.body.classList.contains('canvas-only')) return;
   const images = selectedImages();
   if (!images.length) return;
   const source = adjustPreviewSource(images[0]);
@@ -1667,10 +1667,11 @@ function toggleCanvasOnly() {
     if (adjustGrayscale.checked) {
       adjustGrayscale.checked = false;
       applyGrayscalePreview();
-      scheduleAdjustPreview();
     }
     if (tool !== 'select' && tool !== 'hand') setTool('select');
     setModelOrbit(null);
+  } else {
+    scheduleAdjustPreview();
   }
   if (document.activeElement !== canvasToggle) board.focus({ preventScroll: true });
 }
