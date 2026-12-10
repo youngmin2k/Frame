@@ -31,3 +31,182 @@ function normalizeAdjustments(value) {
 function hasAdjustments(item) {
   return item?.type === 'image' && Boolean(item.adjustments);
 }
+
+const ADJUST_VERTEX = `#version 300 es
+in vec2 aPos;
+out vec2 vUV;
+void main() {
+  vUV = vec2(aPos.x * 0.5 + 0.5, 0.5 - aPos.y * 0.5);
+  gl_Position = vec4(aPos, 0.0, 1.0);
+}`;
+
+const ADJUST_FRAGMENT = `#version 300 es
+precision highp float;
+in vec2 vUV;
+out vec4 outColor;
+uniform sampler2D uImage;
+uniform float uExposure;
+uniform float uContrast;
+uniform float uHighlights;
+uniform float uShadows;
+uniform float uWhites;
+uniform float uBlacks;
+uniform float uTemperature;
+uniform float uTint;
+uniform float uSaturation;
+uniform float uVibrance;
+const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
+void main() {
+  vec3 color = texture(uImage, vUV).rgb;
+  color.r *= 1.0 + 0.25 * uTemperature + 0.05 * uTint;
+  color.b *= 1.0 - 0.25 * uTemperature + 0.05 * uTint;
+  color.g *= 1.0 - 0.10 * uTint;
+  color *= exp2(uExposure);
+  color = (color - 0.1 * uBlacks) / max(0.0001, 1.0 + 0.1 * uWhites - 0.1 * uBlacks);
+  float luma = dot(clamp(color, 0.0, 1.0), LUMA);
+  color += uShadows * 0.5 * pow(1.0 - luma, 2.0);
+  color += uHighlights * 0.5 * pow(luma, 2.0);
+  color = (color - 0.5) * (1.0 + uContrast) + 0.5;
+  float grey = dot(color, LUMA);
+  float chroma = max(max(color.r, color.g), color.b) - min(min(color.r, color.g), color.b);
+  float vibrance = uVibrance * (1.0 - clamp(chroma, 0.0, 1.0));
+  color = mix(vec3(grey), color, 1.0 + uSaturation + vibrance);
+  outColor = vec4(clamp(color, 0.0, 1.0), 1.0);
+}`;
+
+let adjustContextCache = null;
+
+function adjustContext() {
+  if (adjustContextCache !== null) return adjustContextCache;
+  const canvas = document.createElement('canvas');
+  const gl = canvas.getContext('webgl2', { preserveDrawingBuffer: true });
+  if (!gl) return (adjustContextCache = false);
+  const compile = (type, source) => {
+    const shader = gl.createShader(type);
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
+    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader));
+    return shader;
+  };
+  const program = gl.createProgram();
+  gl.attachShader(program, compile(gl.VERTEX_SHADER, ADJUST_VERTEX));
+  gl.attachShader(program, compile(gl.FRAGMENT_SHADER, ADJUST_FRAGMENT));
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
+  gl.useProgram(program);
+  const buffer = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+  const position = gl.getAttribLocation(program, 'aPos');
+  gl.enableVertexAttribArray(position);
+  gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 0, 0);
+  const texture = gl.createTexture();
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, texture);
+  gl.uniform1i(gl.getUniformLocation(program, 'uImage'), 0);
+  const uniforms = {};
+  for (const key of ADJUST_KEYS) {
+    const name = 'u' + key[0].toUpperCase() + key.slice(1);
+    uniforms[key] = gl.getUniformLocation(program, name);
+  }
+  return (adjustContextCache = { gl, canvas, program, texture, uniforms });
+}
+
+function renderAdjustedToCanvas(source, adjustments, maxSide) {
+  const context = adjustContext();
+  if (!context) return null;
+  const sourceWidth = source.naturalWidth || source.width;
+  const sourceHeight = source.naturalHeight || source.height;
+  if (!sourceWidth || !sourceHeight) return null;
+  const scale = Math.min(1, maxSide / Math.max(sourceWidth, sourceHeight));
+  const width = Math.max(1, Math.round(sourceWidth * scale));
+  const height = Math.max(1, Math.round(sourceHeight * scale));
+  const { gl, canvas, program, texture, uniforms } = context;
+  canvas.width = width;
+  canvas.height = height;
+  gl.viewport(0, 0, width, height);
+  gl.useProgram(program);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, texture);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  for (const key of ADJUST_KEYS) {
+    const raw = adjustments?.[key] || 0;
+    gl.uniform1f(uniforms[key], key === 'exposure' ? raw : raw / 100);
+  }
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  const output = document.createElement('canvas');
+  output.width = width;
+  output.height = height;
+  output.getContext('2d').drawImage(canvas, 0, 0);
+  return output;
+}
+
+function removeAdjustLayer(item) {
+  item.adjustLayer?.remove();
+  item.adjustLayer = null;
+  item.adjustKey = null;
+}
+
+function refreshAdjustPreview(item) {
+  if (!item.adjustments || !item.adjustLayer) return;
+  const key = (item.src || item.offlinePreview) + '|' + JSON.stringify(item.adjustments);
+  if (item.adjustKey === key && item.adjustLayer.width) return;
+  const media = item.media;
+  if (!media?.naturalWidth) return;
+  if (!item.adjustSource || item.adjustSourceKey !== (item.src || item.offlinePreview)) {
+    const scale = Math.min(1, 2048 / Math.max(media.naturalWidth, media.naturalHeight));
+    const proxy = document.createElement('canvas');
+    proxy.width = Math.max(1, Math.round(media.naturalWidth * scale));
+    proxy.height = Math.max(1, Math.round(media.naturalHeight * scale));
+    proxy.getContext('2d').drawImage(media, 0, 0, proxy.width, proxy.height);
+    item.adjustSource = proxy;
+    item.adjustSourceKey = item.src || item.offlinePreview;
+  }
+  const output = renderAdjustedToCanvas(item.adjustSource, item.adjustments, 2048);
+  if (!output) {
+    removeAdjustLayer(item);
+    return;
+  }
+  item.adjustLayer.width = output.width;
+  item.adjustLayer.height = output.height;
+  item.adjustLayer.getContext('2d').drawImage(output, 0, 0);
+  item.adjustKey = key;
+}
+
+function syncAdjustLayer(item) {
+  if (item.type !== 'image') return;
+  if (!item.adjustments) {
+    removeAdjustLayer(item);
+    return;
+  }
+  if (!item.imageWindow || !item.media.style.width) return;
+  if (!item.adjustLayer) {
+    item.adjustLayer = document.createElement('canvas');
+    item.adjustLayer.className = 'image-adjust-layer';
+    item.adjustLayer.setAttribute('aria-hidden', 'true');
+    item.imageWindow.append(item.adjustLayer);
+  }
+  const media = item.media;
+  item.adjustLayer.style.width = media.style.width;
+  item.adjustLayer.style.height = media.style.height;
+  item.adjustLayer.style.left = media.style.left;
+  item.adjustLayer.style.top = media.style.top;
+  refreshAdjustPreview(item);
+}
+
+async function adjustedImageSource(item) {
+  if (!item?.adjustments) return null;
+  let source = item.media;
+  if (!source?.naturalWidth) {
+    source = new Image();
+    source.crossOrigin = 'anonymous';
+    source.src = item.src || item.offlinePreview;
+    await source.decode().catch(() => {});
+  }
+  if (!source.naturalWidth) return null;
+  return renderAdjustedToCanvas(source, item.adjustments, 16384);
+}

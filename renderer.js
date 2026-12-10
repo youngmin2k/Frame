@@ -461,6 +461,7 @@ function restoreHistory(from, to) {
     }
     if (item.type === 'drawing') paintDrawing(item);
     if (item.type === 'image') renderImagePalette(item);
+    if (item.type === 'image') syncAdjustLayer(item);
     if (isVideo(item)) {
       applyVideoSize(item, item.videoWidth, item.videoHeight);
       applyRange(item);
@@ -1635,7 +1636,10 @@ function renderItem(item) {
   item.node.style.height = item.height + 'px';
   if (item.type === 'text') item.media.style.fontSize = noteTextSize(item) + 'px';
   if (item.labelNode) renderTextAppearance(item, item.labelNode);
-  if (item.type === 'image') renderImageView(item);
+  if (item.type === 'image') {
+    renderImageView(item);
+    syncAdjustLayer(item);
+  }
   if (selected.size > 1 && selected.has(item) && !selectionFrameUpdate) {
     selectionFrameUpdate = requestAnimationFrame(() => {
       selectionFrameUpdate = 0;
@@ -2444,6 +2448,7 @@ function addItem(data, position, id = ++nextID) {
           const { width, height } = imageViewGeometry(media.naturalWidth, media.naturalHeight, item.imageView);
           initialMediaSize(item, width, height);
         } else renderItem(item);
+        if (item.adjustments) syncAdjustLayer(item);
       });
       media.src = item.offlinePreview || item.src;
     } else {

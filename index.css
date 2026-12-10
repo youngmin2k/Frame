@@ -380,6 +380,11 @@ i[data-icon] { display: inline-grid; place-items: center; flex: none; pointer-ev
 #drag-original:active { cursor: grabbing; }
 .image-window { position: absolute; left: 50%; top: 50%; overflow: hidden; border-radius: inherit; pointer-events: none; }
 .reference .image-window img { position: absolute; max-width: none; max-height: none; object-fit: fill; border-radius: 0; }
+.reference .image-window canvas.image-adjust-layer {
+  position: absolute; max-width: none; max-height: none; width: auto; height: auto;
+  display: block; border: 0; pointer-events: none; border-radius: 0;
+}
+body.adjust-showing-original .image-adjust-layer { visibility: hidden; }
 .image-crop-form { display: grid; gap: var(--ui-space-3); }
 .image-crop-form footer, .crop-options, .crop-options label { display: flex; align-items: center; gap: var(--ui-space-2); }
 .image-crop-form footer, .crop-options { justify-content: space-between; flex-wrap: wrap; }
