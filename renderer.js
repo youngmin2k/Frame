@@ -931,6 +931,10 @@ function formatAdjustValue(def, value) {
   return value > 0 ? `+${Math.round(value)}` : String(Math.round(value));
 }
 
+function adjustNumberText(def, value) {
+  return def.key === 'exposure' ? String(Number(value.toFixed(2))) : String(Math.round(value));
+}
+
 function setAdjustFill(input, def, value) {
   const percent = (value - def.min) / (def.max - def.min) * 100;
   input.style.setProperty('--value', percent);
@@ -953,9 +957,15 @@ function buildAdjustSliders() {
       head.className = 'adjust-row-head';
       const name = document.createElement('span');
       name.textContent = def.label;
-      const output = document.createElement('output');
-      output.textContent = formatAdjustValue(def, 0);
-      head.append(name, output);
+      const valueField = document.createElement('input');
+      valueField.type = 'number';
+      valueField.className = 'ui-input ui-input--sm adjust-number';
+      valueField.min = def.min;
+      valueField.max = def.max;
+      valueField.step = def.step;
+      valueField.value = '0';
+      valueField.setAttribute('aria-label', def.label + ' value');
+      head.append(name, valueField);
       const input = document.createElement('input');
       input.type = 'range';
       input.className = 'ui-range';
@@ -969,7 +979,7 @@ function buildAdjustSliders() {
         if (!adjustBefore) adjustBefore = historyState();
         const value = Number(input.value);
         row.removeAttribute('data-mixed');
-        output.textContent = formatAdjustValue(def, value);
+        valueField.value = adjustNumberText(def, value);
         setAdjustFill(input, def, value);
         applyAdjustment(def.key, value);
       });
@@ -987,13 +997,34 @@ function buildAdjustSliders() {
         const recent = lastAdjustCommit?.input === input && performance.now() - lastAdjustCommit.time < 500;
         const before = recent ? lastAdjustCommit.before : historyState();
         input.value = 0;
-        output.textContent = formatAdjustValue(def, 0);
+        valueField.value = '0';
         setAdjustFill(input, def, 0);
         row.removeAttribute('data-mixed');
         applyAdjustment(def.key, 0);
         if (atDefault) return;
         if (recent) undoStack.pop();
         changed(before);
+      });
+      valueField.addEventListener('keydown', event => {
+        if (event.key === 'Enter') { event.preventDefault(); valueField.blur(); }
+        if (event.key === 'Escape') { syncAdjustValues(); valueField.blur(); }
+      });
+      valueField.addEventListener('change', () => {
+        const images = selectedImages();
+        if (!images.length) return;
+        const parsed = Number(valueField.value);
+        if (!Number.isFinite(parsed)) { syncAdjustValues(); return; }
+        const clamped = Math.min(def.max, Math.max(def.min, parsed));
+        const rounded = Math.round(clamped / def.step) * def.step;
+        const current = images[0].adjustments?.[def.key] || 0;
+        if (Math.abs(rounded - current) < 0.0001) { syncAdjustValues(); return; }
+        const before = historyState();
+        row.removeAttribute('data-mixed');
+        input.value = rounded;
+        setAdjustFill(input, def, rounded);
+        applyAdjustment(def.key, rounded);
+        changed(before);
+        syncAdjustValues();
       });
       row.append(head, input);
       section.append(row);
@@ -1036,16 +1067,18 @@ function syncAdjustValues() {
     const values = images.map(item => item.adjustments?.[def.key] || 0);
     const first = values[0];
     const mixed = values.some(value => Math.abs(value - first) > 0.0001);
-    const input = row.querySelector('input');
-    const output = row.querySelector('output');
+    const input = row.querySelector('input[type="range"]');
+    const valueField = row.querySelector('.adjust-number');
     if (mixed) {
       row.setAttribute('data-mixed', '');
       input.value = 0;
-      output.textContent = '—';
+      valueField.value = '';
+      valueField.placeholder = '—';
     } else {
       row.removeAttribute('data-mixed');
       input.value = first;
-      output.textContent = formatAdjustValue(def, first);
+      valueField.value = adjustNumberText(def, first);
+      valueField.placeholder = '';
     }
     setAdjustFill(input, def, Number(input.value));
   }
