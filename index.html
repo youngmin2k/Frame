@@ -380,17 +380,14 @@
     <p class="board-tool-hint" id="recovery-status" role="status"></p>
     <ul class="board-tool-list"></ul>
   </dialog>
-  <dialog class="ui-dialog" id="board-search" aria-label="Find on canvas">
-    <header>
-      <div class="ui-input-group"><i data-icon="search" aria-hidden="true"></i><input id="board-search-query" type="search" role="combobox" aria-label="Find on canvas" aria-controls="board-search-results" aria-expanded="false" aria-autocomplete="list" placeholder="Find on canvas…" autocomplete="off" spellcheck="false" autofocus></div>
-      <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" type="button" data-action="dialog-close" data-tip-side="bottom" aria-label="Close search" title="Close search (Esc)"><i data-icon="close"></i></button>
-    </header>
-    <div class="reference-search-options">
-      <div class="reference-search-filter-row" role="group" aria-label="Reference filters">
+  <dialog class="ui-dialog" id="board-search" aria-label="Find on canvas" closedby="any">
+    <div class="board-search-controls">
+      <header>
+        <div class="ui-input-group"><i data-icon="search" aria-hidden="true"></i><input id="board-search-query" type="search" role="combobox" aria-label="Find on canvas" aria-controls="board-search-results" aria-expanded="false" aria-autocomplete="list" placeholder="Find on canvas…" autocomplete="off" spellcheck="false" autofocus></div>
+        <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="reference-filter-toggle" type="button" aria-label="Filters" aria-expanded="false" aria-controls="reference-search-filters" data-tip="Filters" data-tip-side="bottom"><i data-icon="adjust"></i></button>
+      </header>
+      <div id="reference-search-filters" role="group" aria-label="Reference filters" hidden>
         <select class="ui-input ui-input--sm" data-filter="type" aria-label="Media type"><option value="">All types</option></select>
-        <button class="ui-btn ui-btn--sm ui-btn--ghost" id="reference-filter-toggle" type="button" aria-expanded="false" aria-controls="reference-search-filters"><i data-icon="adjust"></i>Filters<span class="ui-mono" id="reference-filter-count" hidden></span></button>
-      </div>
-      <div id="reference-search-filters" role="group" aria-label="Advanced reference filters" hidden>
         <select class="ui-input ui-input--sm" data-filter="section" aria-label="Section"><option value="">All sections</option></select>
         <select class="ui-input ui-input--sm" data-filter="source" aria-label="Source"><option value="">All sources</option></select>
         <select class="ui-input ui-input--sm" data-filter="tag" aria-label="Tag"><option value="">All tags</option></select>
@@ -400,6 +397,7 @@
     <ul id="board-search-results" role="listbox" aria-label="Matching references" hidden></ul>
     <footer class="search-footer">
       <span role="status"></span>
+      <span class="search-shortcuts" aria-hidden="true" hidden><kbd class="ui-kbd">↑</kbd><kbd class="ui-kbd">↓</kbd> Navigate <kbd class="ui-kbd">↵</kbd> Go to card</span>
       <div class="ui-toolbar search-navigation" role="group" aria-label="Browse search results" hidden>
         <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" type="button" data-previous aria-label="Previous result" title="Previous result (↑)"><i data-icon="up"></i></button>
         <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" type="button" data-next aria-label="Next result" title="Next result (↓)"><i data-icon="chevron"></i></button>
