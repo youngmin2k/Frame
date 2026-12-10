@@ -786,6 +786,7 @@ function syncAdjustPanel() {
   if (!images.length) {
     adjustOpen = false;
     adjustPanel.hidden = true;
+    if (blendPicker.matches(':popover-open')) blendPicker.hidePopover();
     adjustGrayscale.checked = false;
     for (const item of items) item.node?.toggleAttribute('data-grayscale', false);
     return;
@@ -1368,8 +1369,9 @@ adjustBlend.addEventListener('click', () => {
   const height = blendPicker.offsetHeight;
   const left = Math.min(Math.max(8, rect.left), Math.max(8, innerWidth - width - 8));
   const above = rect.top - height - 6;
+  const top = Math.min(Math.max(8, above >= 8 ? above : rect.bottom + 6), Math.max(8, innerHeight - height - 8));
   blendPicker.style.left = left + 'px';
-  blendPicker.style.top = Math.max(8, above >= 8 ? above : rect.bottom + 6) + 'px';
+  blendPicker.style.top = top + 'px';
 });
 
 function shapeCornerGeometry(item) {
