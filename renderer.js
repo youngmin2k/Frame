@@ -1006,8 +1006,8 @@ function buildAdjustSliders() {
         changed(before);
       });
       valueField.addEventListener('keydown', event => {
-        if (event.key === 'Enter') { event.preventDefault(); valueField.blur(); }
-        if (event.key === 'Escape') { syncAdjustValues(); valueField.blur(); }
+        if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); valueField.blur(); }
+        if (event.key === 'Escape') { event.stopPropagation(); syncAdjustValues(); valueField.blur(); }
       });
       valueField.addEventListener('change', () => {
         const images = selectedImages();
@@ -1017,7 +1017,8 @@ function buildAdjustSliders() {
         const clamped = Math.min(def.max, Math.max(def.min, parsed));
         const rounded = Math.round(clamped / def.step) * def.step;
         const current = images[0].adjustments?.[def.key] || 0;
-        if (Math.abs(rounded - current) < 0.0001) { syncAdjustValues(); return; }
+        const mixed = row.hasAttribute('data-mixed');
+        if (!mixed && Math.abs(rounded - current) < 0.0001) { syncAdjustValues(); return; }
         const before = historyState();
         row.removeAttribute('data-mixed');
         input.value = rounded;
