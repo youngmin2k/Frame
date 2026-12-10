@@ -153,28 +153,36 @@ function removeAdjustLayer(item) {
 
 function refreshAdjustPreview(item) {
   if (!item.adjustments || !item.adjustLayer) return;
-  const key = (item.src || item.offlinePreview) + '|' + JSON.stringify(item.adjustments);
+  const source = item.src || item.offlinePreview;
+  if (item.adjustUnsupported && item.adjustSourceKey === source) return;
+  const key = source + '|' + JSON.stringify(item.adjustments);
   if (item.adjustKey === key && item.adjustLayer.width) return;
   const media = item.media;
   if (!media?.naturalWidth) return;
-  if (!item.adjustSource || item.adjustSourceKey !== (item.src || item.offlinePreview)) {
-    const scale = Math.min(1, 2048 / Math.max(media.naturalWidth, media.naturalHeight));
-    const proxy = document.createElement('canvas');
-    proxy.width = Math.max(1, Math.round(media.naturalWidth * scale));
-    proxy.height = Math.max(1, Math.round(media.naturalHeight * scale));
-    proxy.getContext('2d').drawImage(media, 0, 0, proxy.width, proxy.height);
-    item.adjustSource = proxy;
-    item.adjustSourceKey = item.src || item.offlinePreview;
-  }
-  const output = renderAdjustedToCanvas(item.adjustSource, item.adjustments, 2048);
-  if (!output) {
+  try {
+    if (!item.adjustSource || item.adjustSourceKey !== source) {
+      item.adjustUnsupported = false;
+      const scale = Math.min(1, 2048 / Math.max(media.naturalWidth, media.naturalHeight));
+      const proxy = document.createElement('canvas');
+      proxy.width = Math.max(1, Math.round(media.naturalWidth * scale));
+      proxy.height = Math.max(1, Math.round(media.naturalHeight * scale));
+      proxy.getContext('2d').drawImage(media, 0, 0, proxy.width, proxy.height);
+      item.adjustSource = proxy;
+      item.adjustSourceKey = source;
+    }
+    const output = renderAdjustedToCanvas(item.adjustSource, item.adjustments, 2048);
+    if (!output) {
+      removeAdjustLayer(item);
+      return;
+    }
+    item.adjustLayer.width = output.width;
+    item.adjustLayer.height = output.height;
+    item.adjustLayer.getContext('2d').drawImage(output, 0, 0);
+    item.adjustKey = key;
+  } catch {
     removeAdjustLayer(item);
-    return;
+    item.adjustUnsupported = true;
   }
-  item.adjustLayer.width = output.width;
-  item.adjustLayer.height = output.height;
-  item.adjustLayer.getContext('2d').drawImage(output, 0, 0);
-  item.adjustKey = key;
 }
 
 function syncAdjustLayer(item) {
@@ -184,18 +192,22 @@ function syncAdjustLayer(item) {
     return;
   }
   if (!item.imageWindow || !item.media.style.width) return;
-  if (!item.adjustLayer) {
-    item.adjustLayer = document.createElement('canvas');
-    item.adjustLayer.className = 'image-adjust-layer';
-    item.adjustLayer.setAttribute('aria-hidden', 'true');
-    item.imageWindow.append(item.adjustLayer);
+  try {
+    if (!item.adjustLayer) {
+      item.adjustLayer = document.createElement('canvas');
+      item.adjustLayer.className = 'image-adjust-layer';
+      item.adjustLayer.setAttribute('aria-hidden', 'true');
+      item.imageWindow.append(item.adjustLayer);
+    }
+    const media = item.media;
+    item.adjustLayer.style.width = media.style.width;
+    item.adjustLayer.style.height = media.style.height;
+    item.adjustLayer.style.left = media.style.left;
+    item.adjustLayer.style.top = media.style.top;
+    refreshAdjustPreview(item);
+  } catch {
+    removeAdjustLayer(item);
   }
-  const media = item.media;
-  item.adjustLayer.style.width = media.style.width;
-  item.adjustLayer.style.height = media.style.height;
-  item.adjustLayer.style.left = media.style.left;
-  item.adjustLayer.style.top = media.style.top;
-  refreshAdjustPreview(item);
 }
 
 async function adjustedImageSource(item) {
@@ -208,5 +220,9 @@ async function adjustedImageSource(item) {
     await source.decode().catch(() => {});
   }
   if (!source.naturalWidth) return null;
-  return renderAdjustedToCanvas(source, item.adjustments, 16384);
+  try {
+    return renderAdjustedToCanvas(source, item.adjustments, 16384);
+  } catch {
+    return null;
+  }
 }
