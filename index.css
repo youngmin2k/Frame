@@ -920,7 +920,6 @@ body.canvas-only #board { grid-row: 1; }
 .adjust-panel-header {
   display: flex; align-items: center; justify-content: space-between; gap: var(--ui-space-2);
   padding: var(--ui-space-2) var(--adjust-gutter) var(--ui-space-1);
-  border-block-end: 1px solid var(--ui-border);
   cursor: grab; touch-action: none;
 }
 .adjust-panel.dragging .adjust-panel-header { cursor: grabbing; }

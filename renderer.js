@@ -788,7 +788,7 @@ function openAdjustPanel() {
   adjustOpen = true;
   setAdjustCompare(false);
   syncAdjustPanel();
-  restoreAdjustPanelPosition();
+  placeAdjustPanelOnRight();
   adjustSliders.scrollTop = 0;
   const firstSlider = adjustSliders.querySelector('input[type="range"]:not(:disabled)');
   (firstSlider || adjustCompare.querySelector('[aria-pressed="true"]')).focus({ preventScroll: true });
@@ -831,7 +831,8 @@ function syncAdjustPanel() {
   scheduleAdjustHistogram();
 }
 
-const ADJUST_PANEL_POSITION_KEY = 'frame.adjust.panel';
+const ADJUST_PANEL_SIZE_KEY = 'frame.adjust.panel';
+const ADJUST_PANEL_MARGIN = 8;
 const ADJUST_PANEL_MIN_WIDTH = 280;
 const ADJUST_PANEL_MIN_HEIGHT = 360;
 
@@ -843,20 +844,19 @@ function adjustPanelBounds() {
 function adjustPanelLimits() {
   const bounds = adjustPanelBounds();
   return {
-    maxWidth: Math.max(200, Math.min(560, bounds.width - 16)),
-    maxHeight: Math.max(240, Math.min(860, bounds.height - 16)),
+    maxWidth: Math.max(200, Math.min(560, bounds.width - 2 * ADJUST_PANEL_MARGIN)),
+    maxHeight: Math.max(240, Math.min(860, bounds.height - 2 * ADJUST_PANEL_MARGIN)),
   };
 }
 
-function saveAdjustPanelGeometry() {
-  localStorage.setItem(ADJUST_PANEL_POSITION_KEY, JSON.stringify({
-    left: adjustPanel.offsetLeft, top: adjustPanel.offsetTop,
+function saveAdjustPanelSize() {
+  localStorage.setItem(ADJUST_PANEL_SIZE_KEY, JSON.stringify({
     width: adjustPanel.offsetWidth, height: adjustPanel.offsetHeight,
   }));
 }
 
 function clampAdjustPanel() {
-  const margin = 8;
+  const margin = ADJUST_PANEL_MARGIN;
   const bounds = adjustPanelBounds();
   const { maxWidth, maxHeight } = adjustPanelLimits();
   const width = Math.min(Math.max(Math.min(ADJUST_PANEL_MIN_WIDTH, maxWidth), adjustPanel.offsetWidth || 304), maxWidth);
@@ -872,25 +872,19 @@ function clampAdjustPanel() {
   scheduleAdjustHistogram();
 }
 
-function restoreAdjustPanelPosition() {
+function placeAdjustPanelOnRight() {
   let saved = null;
-  try { saved = JSON.parse(localStorage.getItem(ADJUST_PANEL_POSITION_KEY) || 'null'); } catch {}
+  try { saved = JSON.parse(localStorage.getItem(ADJUST_PANEL_SIZE_KEY) || 'null'); } catch {}
   const bounds = adjustPanelBounds();
   const { maxWidth, maxHeight } = adjustPanelLimits();
-  if (Number.isFinite(saved?.width) && Number.isFinite(saved?.height)) {
-    adjustPanel.style.width = Math.min(Math.max(Math.min(ADJUST_PANEL_MIN_WIDTH, maxWidth), saved.width), maxWidth) + 'px';
-    adjustPanel.style.height = Math.min(Math.max(Math.min(ADJUST_PANEL_MIN_HEIGHT, maxHeight), saved.height), maxHeight) + 'px';
-  }
-  if (Number.isFinite(saved?.left) && Number.isFinite(saved?.top)) {
-    adjustPanel.style.left = saved.left + 'px';
-    adjustPanel.style.top = saved.top + 'px';
-  } else {
-    const width = adjustPanel.offsetWidth || 304;
-    adjustPanel.style.left = Math.max(bounds.left + 8, bounds.left + bounds.width - width - 24) + 'px';
-    adjustPanel.style.top = (bounds.top + 24) + 'px';
-  }
-  if (!Number.isFinite(saved?.height)) adjustPanel.style.height = maxHeight + 'px';
-  clampAdjustPanel();
+  const width = clamp(Number.isFinite(saved?.width) ? saved.width : adjustPanel.offsetWidth,
+    Math.min(ADJUST_PANEL_MIN_WIDTH, maxWidth), maxWidth);
+  const height = clamp(Number.isFinite(saved?.height) ? saved.height : maxHeight,
+    Math.min(ADJUST_PANEL_MIN_HEIGHT, maxHeight), maxHeight);
+  adjustPanel.style.width = width + 'px';
+  adjustPanel.style.height = height + 'px';
+  adjustPanel.style.left = bounds.left + bounds.width - width - ADJUST_PANEL_MARGIN + 'px';
+  adjustPanel.style.top = bounds.top + ADJUST_PANEL_MARGIN + 'px';
 }
 
 let adjustDrag = null;
@@ -904,7 +898,7 @@ adjustPanelHandle.addEventListener('pointerdown', event => {
 });
 adjustPanelHandle.addEventListener('pointermove', event => {
   if (!adjustDrag || event.pointerId !== adjustDrag.pointer) return;
-  const margin = 8;
+  const margin = ADJUST_PANEL_MARGIN;
   const bounds = adjustPanelBounds();
   const minLeft = bounds.left + margin;
   const minTop = bounds.top + margin;
@@ -918,7 +912,6 @@ for (const type of ['pointerup', 'pointercancel']) {
     if (!adjustDrag || event.pointerId !== adjustDrag.pointer) return;
     adjustDrag = null;
     adjustPanel.classList.remove('dragging');
-    saveAdjustPanelGeometry();
   });
 }
 
@@ -948,7 +941,7 @@ for (const type of ['pointerup', 'pointercancel']) {
     if (!adjustResize || event.pointerId !== adjustResize.pointer) return;
     adjustResize = null;
     adjustPanel.classList.remove('resizing');
-    saveAdjustPanelGeometry();
+    saveAdjustPanelSize();
   });
 }
 window.addEventListener('resize', () => { if (!adjustPanel.hidden) clampAdjustPanel(); });
