@@ -910,18 +910,13 @@ body.canvas-only #board { grid-row: 1; }
 .adjust-panel[hidden] { display: none; }
 .adjust-panel-header {
   display: flex; align-items: center; justify-content: space-between; gap: var(--ui-space-2);
-  padding: var(--ui-space-2); border-bottom: 1px solid var(--ui-border);
+  padding: var(--ui-space-2) var(--ui-space-2) var(--ui-space-2) var(--ui-space-3); border-bottom: 1px solid var(--ui-border);
   cursor: grab; touch-action: none;
 }
 .adjust-panel.dragging .adjust-panel-header { cursor: grabbing; }
-.adjust-panel-heading { display: flex; align-items: center; gap: var(--ui-space-2); min-width: 0; }
-.adjust-panel-mark {
-  display: grid; place-items: center; flex: none;
-  inline-size: var(--ui-h-sm); block-size: var(--ui-h-sm);
-  border-radius: var(--ui-radius-sm); color: var(--ui-primary); background: var(--ui-primary-soft);
-}
+.adjust-panel-heading { display: flex; align-items: center; min-width: 0; }
 .adjust-panel-labels { min-width: 0; }
-.adjust-panel-title { margin: 0; font-size: var(--ui-text-sm); font-weight: var(--ui-weight-heading); --ui-icon-weight: var(--ui-icon-medium); }
+.adjust-panel-title { margin: 0; font-size: var(--ui-text-lg); font-weight: var(--ui-weight-heading); --ui-icon-weight: var(--ui-icon-medium); }
 .adjust-preview {
   position: relative; flex: none; margin: var(--ui-space-2) var(--ui-space-2) 0;
   border: 1px solid var(--ui-border); border-radius: var(--ui-radius-md); overflow: hidden;
