@@ -530,6 +530,7 @@ body.adjust-showing-original .reference .image-window img { visibility: visible 
   width: max-content; max-width: none; flex-wrap: nowrap; gap: 0;
   transform: translateX(-50%) scale(min(2, calc(1 / var(--scale)))); transform-origin: center bottom;
 }
+.reference[data-blend] .image-palette { display: none; }
 .image-swatch::before {
   content: ""; width: var(--ui-space-4); aspect-ratio: 1;
   background: var(--swatch); border-radius: var(--ui-radius-full); border: 1px solid var(--ui-border-hover);

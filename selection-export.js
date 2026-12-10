@@ -168,15 +168,10 @@ async function drawSelection(selection, options, captureVideo, cancelled) {
     }
   }
   if (options.white || options.board) {
-    const backdrop = document.createElement('canvas');
-    backdrop.width = canvas.width;
-    backdrop.height = canvas.height;
-    const backdropContext = backdrop.getContext('2d');
-    if (!backdropContext) throw new Error('The selection is too large to render.');
-    backdropContext.fillStyle = options.white ? '#fff' : options.blendSurface;
-    backdropContext.fillRect(0, 0, backdrop.width, backdrop.height);
-    backdropContext.drawImage(canvas, 0, 0);
-    return { canvas: backdrop, placeholders };
+    context.globalCompositeOperation = 'destination-over';
+    context.fillStyle = options.white ? '#fff' : options.blendSurface;
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.globalCompositeOperation = 'source-over';
   }
   return { canvas, placeholders };
 }
