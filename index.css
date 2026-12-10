@@ -959,4 +959,6 @@ body.canvas-only #board { grid-row: 1; }
 .adjust-row[data-adjust="saturation"] .ui-range::-moz-range-track { background: linear-gradient(90deg, #8a8a8a, var(--ui-surface-3) 35%, #d05656 70%, #d0a756); }
 .adjust-row[data-adjust="vibrance"] .ui-range::-webkit-slider-runnable-track { background: linear-gradient(90deg, #8a8a8a, var(--ui-surface-3) 35%, #6bb36b 70%, #5b9dff); }
 .adjust-row[data-adjust="vibrance"] .ui-range::-moz-range-track { background: linear-gradient(90deg, #8a8a8a, var(--ui-surface-3) 35%, #6bb36b 70%, #5b9dff); }
+.adjust-row[data-adjust="hue"] .ui-range::-webkit-slider-runnable-track { background: linear-gradient(90deg, #ff5b5b, #ffd25b, #5bff7a, #5bd8ff, #7a5bff, #ff5bd8, #ff5b5b); }
+.adjust-row[data-adjust="hue"] .ui-range::-moz-range-track { background: linear-gradient(90deg, #ff5b5b, #ffd25b, #5bff7a, #5bd8ff, #7a5bff, #ff5bd8, #ff5b5b); }
 body.canvas-only .adjust-panel { display: none; }
