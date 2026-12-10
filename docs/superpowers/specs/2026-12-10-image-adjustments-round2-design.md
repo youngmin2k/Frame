@@ -14,7 +14,7 @@ Four additions to the floating Adjust image panel:
 
 ## Architecture
 
-- The panel is a resizable floating window: drag the header to move, drag the bottom-right grip to resize (min 280×360, max 560 px wide / 860 px tall, clamped to the window). Position and size persist in `localStorage`. The preview has a capped height (120–200 px) so widening the panel does not consume vertical space; the histogram is a 36 px strip; the compare row keeps Adjusted/Original plus a compact B&W switch and an icon-only reset.
+- The panel is a resizable floating window: drag the header to move, drag the bottom-right grip to resize (min 280×360, max 560 px wide / 860 px tall, clamped to the window). Position and size persist in `localStorage`. The preview has a capped height (104–168 px) so widening the panel does not consume vertical space; the histogram is a 28 px strip; the compare row keeps Adjusted/Original plus a compact B&W switch, and Reset sits in the footer beside Done so the slider area keeps as much height as possible.
 - `hue` joins `ADJUST_DEFS` (group `color`, step 1) and the Rust `adjustments()` whitelist with a ±180 clamp. The shader gains a YIQ hue-rotation block after contrast and before saturation. `renderAdjustedToCanvas` maps hue to ±1 by dividing by 180 while the other colour/tone keys divide by 100.
 - Numeric fields replace `<output>` in each slider row with an inline `input.ui-input--sm`; the existing input/change/dblclick machinery is reused, adding a numeric commit path that captures one history snapshot.
 - The histogram canvas samples the rendered preview output (≤1024px) into 64 luma bins and draws a filled path; it reuses `renderAdjustPreview` so every edit updates it.

@@ -845,6 +845,7 @@ function restoreAdjustPanelPosition() {
     adjustPanel.style.left = Math.max(8, innerWidth - width - 24) + 'px';
     adjustPanel.style.top = '72px';
   }
+  if (!Number.isFinite(saved?.height)) adjustPanel.style.height = maxHeight + 'px';
   clampAdjustPanel();
 }
 
