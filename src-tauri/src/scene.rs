@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use url::Url;
 use uuid::Uuid;
@@ -126,9 +127,13 @@ const IMAGES: &[&str] = &[
     "png", "jpg", "jpeg", "gif", "webp", "avif", "svg", "bmp", "ico", "apng", "jfif", "tif",
     "tiff", "psd", "heic", "heif", "heics",
 ];
-const VIDEO: &[&str] = &["mp4", "webm", "mov", "m4v", "ogv", "ogg"];
+const VIDEO: &[&str] = &[
+    "mp4", "webm", "mov", "m4v", "ogv", "ogg", "mkv", "avi", "3gp", "3g2", "mpeg", "mpg",
+    "m2ts", "mts", "wmv", "flv",
+];
 const AUDIO: &[&str] = &[
-    "mp3", "aac", "m4a", "wav", "flac", "aiff", "aif", "caf", "opus", "oga",
+    "mp3", "aac", "m4a", "wav", "flac", "aiff", "aif", "caf", "opus", "oga", "mka", "aifc",
+    "wma", "ac3", "eac3", "mp2",
 ];
 const MODELS: &[&str] = &["glb", "gltf", "fbx", "obj", "stl", "ply", "usdz", "3mf"];
 
@@ -199,6 +204,42 @@ pub fn media_kind(location: &str) -> Option<&'static str> {
     } else {
         None
     }
+}
+
+fn local_media_kind(path: &Path) -> &'static str {
+    let name = path.to_string_lossy();
+    if let Some(kind) = media_kind(&name).filter(|_| extension(&name) != "ogg") {
+        return kind;
+    }
+    let mut header = [0; 512];
+    let count = std::fs::File::open(path)
+        .and_then(|mut file| file.read(&mut header))
+        .unwrap_or(0);
+    let header = &header[..count];
+    if header.starts_with(b"OggS") {
+        let packet = header
+            .get(26)
+            .and_then(|segments| header.get(27 + usize::from(*segments)..));
+        if packet.is_some_and(|packet| {
+            packet.starts_with(b"OpusHead")
+                || packet.starts_with(b"\x01vorbis")
+                || packet.starts_with(b"\x7fFLAC")
+        }) {
+            return "audio";
+        }
+        return "video";
+    }
+    if [b"\x89PNG\r\n\x1a\n".as_slice(), b"\xff\xd8\xff", b"GIF87a", b"GIF89a"]
+        .iter()
+        .any(|signature| header.starts_with(signature))
+        || header.starts_with(b"RIFF") && header.get(8..12) == Some(b"WEBP")
+    {
+        return "image";
+    }
+    if header.starts_with(b"fLaC") || header.starts_with(b"RIFF") && header.get(8..12) == Some(b"WAVE") {
+        return "audio";
+    }
+    media_kind(&name).unwrap_or("file")
 }
 
 pub fn web_url(value: &str) -> Option<Url> {
@@ -394,7 +435,7 @@ pub fn describe(value: &str, hint: Option<&str>, directory: Option<&Path>) -> Op
         directory?.join(input)
     };
     let path = local.to_string_lossy();
-    let kind = media_kind(&path).unwrap_or("file");
+    let kind = local_media_kind(&local);
     let name = local.file_name()?.to_string_lossy();
     let mut media = Media::new(kind, path, name);
     media.size = local
@@ -490,7 +531,7 @@ pub fn items(
                 }).take(20).collect();
                 if !tags.is_empty() { result["tags"] = json!(tags); }
             }
-            if matches!(kind, Some("image" | "website" | "video" | "webvideo" | "youtube" | "tiktok")) {
+            if matches!(kind, Some("file" | "image" | "website" | "video" | "webvideo" | "youtube" | "tiktok")) {
                 if let Some(preview) = offline_preview(&entry["offlinePreview"]) {
                     result["offlinePreview"] = json!(preview);
                 }
@@ -632,6 +673,26 @@ pub fn items(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn detects_image_signatures_and_audio_ogg_without_losing_generic_files() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut opus = vec![0; 28];
+        opus[..4].copy_from_slice(b"OggS");
+        opus[26] = 1;
+        opus.extend_from_slice(b"OpusHead");
+        let samples = [
+            ("unlabeled", b"\x89PNG\r\n\x1a\n".as_slice(), "image"),
+            ("voice.ogg", &opus, "audio"),
+            ("document.docx", b"PK\x03\x04", "file"),
+            ("clip.mkv", b"\x1a\x45\xdf\xa3", "video"),
+        ];
+        for (name, signature, kind) in samples {
+            let path = folder.path().join(name);
+            std::fs::write(&path, signature).unwrap();
+            assert_eq!(describe(path.to_str().unwrap(), None, None).unwrap().kind, kind);
+        }
+    }
 
     #[test]
     fn keeps_valid_adjustments_and_clamps_extremes() {

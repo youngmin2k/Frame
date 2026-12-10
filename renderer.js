@@ -281,7 +281,9 @@ function refreshStatus() {
   paletteButton.title = paletteButton.dataset.tip = paletteLabel;
   paletteButton.setAttribute('aria-label', paletteLabel);
   element('menu-palette').querySelector('span').textContent = paletteLabel + '…';
-  element('compress-video').hidden = !canCompress(single);
+  const compress = element('compress-video');
+  compress.hidden = !canCompress(single);
+  compress.lastChild.textContent = single?.videoFailed ? 'Create playback copy…' : 'Compress video…';
   element('crop-image').hidden = element('menu-crop').hidden = !image;
   element('adjust-image').hidden = element('menu-adjust-image').hidden = !anyImageSelected;
   element('remove-background-action').hidden = !image || !api.removeBackground;
@@ -301,6 +303,7 @@ function refreshStatus() {
   element('tag-selection').hidden = !selected.size;
   const source = sourceMenuState(single);
   element('open-original-selection').hidden = source['open-original'].hidden;
+  element('open-local-selection').hidden = source['open-local'].hidden;
   const offlineButton = element('offline-reference');
   offlineButton.hidden = source['offline-reference'].hidden;
   offlineButton.disabled = savingOfflinePreview;
@@ -455,8 +458,8 @@ function historyState() {
 }
 
 function itemState(item) {
-  const { id, name, src, videoId, cachedPoster, size, autoSize, centerOnLoad, maxWidth, maxHeight } = item;
-  return { ...referenceSnapshot(item), id, name, src, videoId, cachedPoster, size, autoSize, centerOnLoad, maxWidth, maxHeight };
+  const { id, name, src, videoId, cachedPoster, size, canPreviewFile, autoSize, centerOnLoad, maxWidth, maxHeight } = item;
+  return { ...referenceSnapshot(item), id, name, src, videoId, cachedPoster, size, canPreviewFile, autoSize, centerOnLoad, maxWidth, maxHeight };
 }
 
 function changed(before) {
@@ -2575,7 +2578,15 @@ function showMediaError(item, detail) {
       error.replaceChildren();
     }
     error.append(open);
-  } else if (api.openLocalFile && item.src?.startsWith('http://asset.localhost/')) {
+  } else if (canOpenLocal(item)) {
+    if (canCompress(item)) {
+      const copy = document.createElement('button');
+      copy.type = 'button';
+      copy.className = 'ui-btn ui-btn--sm ui-btn--default button preview-button';
+      copy.textContent = 'Create playback copy…';
+      copy.addEventListener('click', () => showCompression(item));
+      error.append(copy);
+    }
     error.append(fileOpenButton(item));
   }
   item.media.hidden = true;
@@ -2812,6 +2823,13 @@ const mediaObserver = new IntersectionObserver(entries => {
       websiteCards.visibility(item, visible);
       continue;
     }
+    if (item.type === 'file') {
+      if (visible) {
+        mediaObserver.unobserve(item.node);
+        void loadFileThumbnail(item);
+      }
+      continue;
+    }
     if (item.type === 'model') {
       item.modelVisible = visible;
       if (visible && !item.modelMounted) {
@@ -2983,7 +3001,7 @@ function removeReference(item) {
     if (orbitItem === item) setModelOrbit(null);
     else syncModelPlayback();
   }
-  if (isVideo(item) || item.type === 'model' || item.type === 'website') mediaObserver.unobserve(item.node);
+  if (isVideo(item) || item.type === 'model' || item.type === 'website' || item.type === 'file') mediaObserver.unobserve(item.node);
   if (item.type === 'website') websiteCards.remove(item);
   item.disposeMedia?.();
   if (isVideo(item)) {
@@ -3089,6 +3107,8 @@ function referenceSizeLimits() {
 function addItem(data, position, id = ++nextID, sizeLimits) {
   const sectionId = organization.hasSection(data.sectionId) ? data.sectionId : undefined;
   if (data.maxWidth == null || data.maxHeight == null) sizeLimits ??= referenceSizeLimits();
+  const defaultHeight = data.type === 'file' ? documentCardHeight(data.name) :
+    ({ text: 126, tiktok: 384, audio: 116, model: 220, website: 225 }[data.type] || 180);
   const item = {
     ...data,
     id,
@@ -3101,7 +3121,7 @@ function addItem(data, position, id = ++nextID, sizeLimits) {
     sectionId,
     sectionScale: sectionId && Number.isFinite(data.sectionScale) && data.sectionScale >= 0.000001 && data.sectionScale < 1 ? data.sectionScale : undefined,
     width: data.width || ({ text: 240, tiktok: 216, website: 400 }[data.type] || 320),
-    height: data.height || ({ text: 126, tiktok: 384, audio: 116, file: 126, model: 220, website: 225 }[data.type] || 180),
+    height: data.height || defaultHeight,
     loopPairs: data.loopPairs || [[0, 100]],
     activeLoopPair: data.activeLoopPair || 0,
     loopEnabled: data.loopEnabled !== false,
@@ -3169,6 +3189,8 @@ function addItem(data, position, id = ++nextID, sizeLimits) {
     mountAudio(item);
   } else if (item.type === 'file') {
     mountFileCard(item);
+    if (item.offlinePreview && !/\.pdf$/i.test(item.name)) showFileThumbnail(item, item.offlinePreview);
+    else if (item.canPreviewFile && api.fileThumbnail) mediaObserver.observe(node);
   } else if (item.type === 'website') {
     if (websiteCards.mount(item)) mediaObserver.observe(node);
   } else if (item.type === 'model') {
@@ -3355,7 +3377,8 @@ function referenceSnapshot(item) {
     isVideo(item) && (isPinterestLink(path) || isXPostLink(path));
   return { type, path, x, y, width, height, points, stroke, lineWidth, opacity, shape, fill, outline, cornerRadius: cornerRadius || undefined,
     loopPairs, activeLoopPair, loopEnabled, videoNotes, textColor, textSize, noteFill, textBold, textAlign, shapeLabel, palette, groupId, sourceUrl,
-    tags: tags?.length ? tags : undefined, locked: locked === true || undefined, offlinePreview, sectionId: item.sectionId, sectionScale, imageView,
+    tags: tags?.length ? tags : undefined, locked: locked === true || undefined, offlinePreview: offlinePreview || item.filePreviewSnapshot,
+    sectionId: item.sectionId, sectionScale, imageView,
     adjustments: type === 'image' ? adjustments : undefined,
     blendMode: type === 'image' ? blendMode : undefined,
     ...(type === 'website' && { name: item.name, thumbnail: item.thumbnail }),
@@ -3368,6 +3391,42 @@ function fileOpenButton(item) {
   button.textContent = 'Open file';
   button.addEventListener('click', () => api.openLocalFile?.(item.path).catch(error => toast(String(error))));
   return button;
+}
+
+async function storeFilePreview(item, image) {
+  if (item.offlinePreview || item.filePreviewSnapshot || !item.node.isConnected) return;
+  const preview = await encodeOfflinePreview(image, 320, 64 * 1024).catch(() => null);
+  if (preview && item.node.isConnected) item.filePreviewSnapshot = preview;
+}
+
+function showFileThumbnail(item, source) {
+  const image = item.fileThumbnail || new Image();
+  if (!item.fileThumbnail) {
+    image.alt = '';
+    image.crossOrigin = 'anonymous';
+    image.className = 'file-thumbnail';
+    item.fileThumbnail = image;
+    item.media.prepend(image);
+  }
+  image.onload = () => {
+    if (!item.node.isConnected) return;
+    item.media.classList.add('has-thumbnail');
+    void storeFilePreview(item, image);
+  };
+  image.onerror = () => {
+    item.media.classList.remove('has-thumbnail');
+    image.remove();
+    item.fileThumbnail = null;
+    if (item.offlinePreview && item.canPreviewFile && !item.fileThumbnailRequested) void loadFileThumbnail(item);
+  };
+  image.src = source;
+}
+
+async function loadFileThumbnail(item) {
+  if (item.fileThumbnailRequested) return;
+  item.fileThumbnailRequested = true;
+  const source = await api.fileThumbnail(item.path).catch(() => null);
+  if (source && item.node.isConnected) showFileThumbnail(item, source);
 }
 
 function fileHeading(item, kind) {
@@ -3447,22 +3506,11 @@ function applySound(item) {
 function mountFileCard(item) {
   item.media.className = 'ui-card mixed-card file-card';
   fileHeading(item, 'File');
-  item.media.append(fileOpenButton(item));
-  if (!/\.(txt|md|csv|tsv|json|js|ts|rs|py|css|html|toml|yaml|yml|xml)$/i.test(item.name)) return;
-  fetch(item.src, { headers: { Range: 'bytes=0-8191' } }).then(async response => {
-    if (!response.ok || !item.node.isConnected) return;
-    const stream = response.body?.getReader();
-    if (!stream) return;
-    try {
-      const { value } = await stream.read();
-      if (!value) return;
-      const excerpt = document.createElement('pre');
-      excerpt.textContent = new TextDecoder().decode(value.slice(0, 512)).trim();
-      if (excerpt.textContent) item.media.append(excerpt);
-    } finally {
-      await stream.cancel();
-    }
-  }).catch(() => {});
+  const openButton = fileOpenButton(item);
+  item.media.append(openButton);
+  item.documentPreview = mountDocumentPreview(item, openButton, {
+    board, setIcon, pdfPage: api.documentPdfPage, onFirstPage: storeFilePreview,
+  });
 }
 
 function mountModelCard(item) {
@@ -4478,6 +4526,7 @@ for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) board.a
 
 board.addEventListener('wheel', event => {
   if (event.target.closest('#loop-panel, .tool-shelf, .selection-style, .model-canvas.orbiting, .model-actions, .video-card-controls, .video-note-popover')) return;
+  if (!space && !event.ctrlKey && !event.metaKey && event.target.closest('.document-scroll')) return;
   event.preventDefault();
   if (gesture || cornerDrag) return;
   const delta = event.deltaY * (event.deltaMode ? 14 : 1);
@@ -4527,6 +4576,7 @@ board.addEventListener('pointerup', event => {
 function sourceMenuState(item) {
   return {
     'open-original': { hidden: !api.openWebsite || !originalReferenceLink(item) },
+    'open-local': { hidden: !canOpenLocal(item) },
     'offline-reference': {
       hidden: !canSaveOfflinePreview(item),
       label: item?.offlinePreview ? 'Remove offline preview' : 'Save offline preview',
@@ -5869,7 +5919,12 @@ element('palette-swatches').addEventListener('click', async event => {
 });
 
 function canCompress(item) {
-  return Boolean(api.beginCompression && item?.type === 'video' && item.size && !/^https?:/i.test(item.path));
+  return Boolean(api.beginCompression && item?.type === 'video' && item.size && canOpenLocal(item));
+}
+
+function canOpenLocal(item) {
+  return Boolean(api.openLocalFile && item?.type !== 'text' && item?.type !== 'drawing' &&
+    /^(?:[a-z]:[\\/]|\\\\|\/)/i.test(item?.path || ''));
 }
 
 function canReview(item) {
@@ -6049,14 +6104,17 @@ let compressionItem;
 let cancelCompression;
 
 function showCompression(item) {
+  if (compressionDialog.open || cancelCompression) return;
   compressionItem = item;
+  element('compression-title').textContent = item.videoFailed ? 'Create playback copy' : 'Compress video';
+  element('compression-start').textContent = item.videoFailed ? 'Create copy' : 'Compress';
   element('compression-source').textContent = item.name + ' · ' + fileSize(item.size);
   element('compression-status').hidden = true;
   element('compression-progress').hidden = true;
   compressionDialog.showModal();
 }
 
-async function compressVideo(item, profile, onProgress, signal) {
+async function compressVideo(item, profile, onProgress, signal, asCopy) {
   const worker = new Worker('video-compression.js', { type: 'module' });
   let transfer;
   let pending = Promise.resolve();
@@ -6074,8 +6132,9 @@ async function compressVideo(item, profile, onProgress, signal) {
           pending = pending.then(async () => {
             if (stopped) return;
             if (data.type === 'begin') {
-              const name = item.name.replace(/\.[^.]+$/, '') + ' (compressed).' + data.extension;
-              transfer = await api.beginCompression(name, item.path);
+              const suffix = asCopy ? ' (playback).' : ' (compressed).';
+              const name = item.name.replace(/\.[^.]+$/, '') + suffix + data.extension;
+              transfer = await api.beginCompression(name, asCopy ? undefined : item.path);
             } else if (data.type === 'write') {
               await api.writeMediaChunk(transfer, data.position, data.data);
             }
@@ -6165,6 +6224,7 @@ element('compression-form').addEventListener('submit', async event => {
   event.preventDefault();
   if (cancelCompression || !compressionItem) return;
   const source = compressionItem;
+  const asCopy = source.videoFailed;
   const progress = element('compression-progress');
   const status = element('compression-status');
   const start = element('compression-start');
@@ -6180,16 +6240,22 @@ element('compression-form').addEventListener('submit', async event => {
   try {
     const result = await compressVideo(source, profile.value, percent => {
       progress.value = percent;
-      status.textContent = 'Compressing · ' + percent + '%';
-    }, controller.signal);
+      status.textContent = (asCopy ? 'Creating copy' : 'Compressing') + ' · ' + percent + '%';
+    }, controller.signal, asCopy);
     if (controller.signal.aborted || !items.includes(source)) return;
     if (!result) {
       status.textContent = 'This profile did not make the video smaller. The original stays on the board.';
       return;
     }
-    replaceVideo(source, result);
+    if (asCopy) {
+      const before = historyState();
+      const copy = addItem({ ...referenceSnapshot(source), ...result, ...besideCard(source, source.width, source.height),
+        offlinePreview: undefined, groupId: undefined, sectionId: undefined, sectionScale: undefined, locked: false });
+      setSelection([copy]);
+      changed(before);
+    } else replaceVideo(source, result);
     compressionDialog.close();
-    toast('Video compressed · saved ' + fileSize(source.size - result.size));
+    toast(asCopy ? 'Playback copy added' : 'Video compressed · saved ' + fileSize(source.size - result.size));
   } catch (error) {
     if (!controller.signal.aborted) status.textContent = error.message || String(error);
   } finally {
@@ -6722,6 +6788,11 @@ async function run(action, value) {
         if (url && api.openWebsite) await api.openWebsite(url);
         break;
       }
+      case 'open-local': {
+        const item = value?.source || single;
+        if (canOpenLocal(item)) await api.openLocalFile(item.path);
+        break;
+      }
       case 'note-edit': if ((single?.type === 'text' || labelShape(single)) && !editingNote) editNote(single); break;
       case 'undo': restoreHistory(undoStack, redoStack); break;
       case 'redo': restoreHistory(redoStack, undoStack); break;
@@ -7115,6 +7186,9 @@ function syncOfflineVideoPoster(item) {
 function refreshOfflinePreview(item) {
   if (item.type === 'website') {
     websiteCards.offlineChanged(item);
+  } else if (item.type === 'file') {
+    const source = item.offlinePreview || item.filePreviewSnapshot;
+    if (source && !/\.pdf$/i.test(item.name) && !item.fileThumbnail) showFileThumbnail(item, source);
   } else if (item.type === 'image') {
     const source = item.offlinePreview || item.src;
     if (source && item.media.getAttribute('src') !== source) {

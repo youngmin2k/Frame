@@ -217,6 +217,10 @@ async function exportCardSource(item, captureVideo, test) {
   if (item.type === 'website') {
     return [...item.websitePreview.querySelectorAll('canvas, img:not([hidden])')].reverse().find(source => isExportable(source, test));
   }
+  if (item.type === 'file') {
+    const preview = item.media.querySelector('.file-thumbnail, .document-pdf-page');
+    return isExportable(preview, test) ? preview : null;
+  }
   if (item.type === 'model') return item.disposeMedia && isExportable(item.media, test) ? item.media : null;
   const hasWebFrame = item.videoHasFrame && item.media instanceof HTMLCanvasElement;
   if (hasWebFrame || item.media instanceof HTMLVideoElement) {

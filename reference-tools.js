@@ -10,20 +10,20 @@ function validOfflinePreview(value) {
     /^data:image\/webp;base64,[A-Za-z0-9+/]+={0,2}$/.test(value);
 }
 
-async function encodeOfflinePreview(source) {
+async function encodeOfflinePreview(source, maxSide = 1600, maxBytes = offlinePreviewLimit) {
   const [width, height] = exportSourceSize(source);
   if (!width || !height) throw new Error('Wait for the preview to load first.');
   const canvas = document.createElement('canvas');
   const context = canvas.getContext('2d');
   if (!context) throw new Error('This preview could not be encoded.');
-  let scale = Math.min(1, 1600 / Math.max(width, height));
+  let scale = Math.min(1, maxSide / Math.max(width, height));
   for (let attempt = 0; attempt < 4; attempt++) {
     canvas.width = Math.max(1, Math.round(width * scale));
     canvas.height = Math.max(1, Math.round(height * scale));
     context.drawImage(source, 0, 0, canvas.width, canvas.height);
     const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/webp', .88));
     if (!blob || blob.type !== 'image/webp') throw new Error('This preview could not be encoded.');
-    if (blob.size <= (offlinePreviewLimit - 32) * 0.75) {
+    if (blob.size <= (maxBytes - 32) * 0.75) {
       return new Promise((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => resolve(reader.result);

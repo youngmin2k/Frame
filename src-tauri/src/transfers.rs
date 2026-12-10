@@ -33,7 +33,8 @@ fn valid_media_name(name: &str) -> bool {
     !name.is_empty()
         && !name.chars().any(|ch| ch.is_control() || "/\\:*?\"<>|".contains(ch))
         && !name.ends_with('.')
-        && scene::media_kind(name).is_some()
+        && !scene::is_board(Path::new(name))
+        && scene::extension(name) != "pur"
 }
 
 pub fn begin(state: &Runtime, value: &Value) -> Result<Value, String> {

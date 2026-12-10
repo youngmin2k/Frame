@@ -162,6 +162,11 @@
     finishCompression: id => call('transfer-finish', { id }),
     cancelCompression: id => request('transfer-cancel', { id }),
     openLocalFile: path => request('open-file', { path }),
+    documentPdfPage: (path, page) => request('document-pdf-page', { path, page }),
+    fileThumbnail: async path => {
+      const thumbnail = await request('file-thumbnail', { path });
+      return thumbnail ? core.convertFileSrc(thumbnail) : null;
+    },
     localAsset: path => core.convertFileSrc(path),
     copy: elements => request('copy', { elements }),
     copyColor: color => request('copy-color', { color }),

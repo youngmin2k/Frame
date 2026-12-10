@@ -2,11 +2,16 @@
 
 mod board_bundle;
 mod card_ocr;
+#[cfg(windows)]
+mod clipboard_media;
 mod library;
 #[cfg(windows)]
 mod document_association;
 #[cfg(windows)]
+mod document_preview;
+#[cfg(windows)]
 mod eyedropper;
+mod file_thumbnail;
 mod model_assets;
 mod pinterest;
 mod pur_import;
@@ -24,6 +29,7 @@ mod web_video;
 mod website_preview;
 mod x_video;
 
+#[cfg(not(windows))]
 use base64::{Engine, engine::general_purpose::STANDARD};
 use rfd::{AsyncFileDialog, AsyncMessageDialog, MessageButtons, MessageDialogResult, MessageLevel};
 use scene::{Media, describe, is_board, web_url};
@@ -48,6 +54,7 @@ struct Runtime {
     recent: Mutex<Vec<PathBuf>>,
     allowed: Mutex<HashSet<PathBuf>>,
     previews: Mutex<HashMap<PathBuf, PathBuf>>,
+    file_thumbnails: file_thumbnail::FileThumbnails,
     video_posters: Arc<video_posters::VideoPosters>,
     player_origin: String,
     profile: PathBuf,
@@ -110,6 +117,9 @@ fn authorize(app: &AppHandle, state: &Runtime, media: &Media, result: &mut Value
     }
     if matches!(ext.as_str(), "heic" | "heif" | "heics") {
         result["type"] = json!("file");
+    }
+    if result["type"] == "file" && file_thumbnail::eligible(&ext) {
+        result["canPreviewFile"] = json!(true);
     }
 }
 
@@ -678,7 +688,7 @@ fn copy_refs(elements: &Value) -> Result<(), String> {
 
 async fn paste(app: &AppHandle, state: &Runtime) -> Result<Value, String> {
     #[cfg(windows)]
-    {
+    let text = {
         use clipboard_win::{
             formats::{FileList, RawData},
             get_clipboard, register_format,
@@ -695,33 +705,46 @@ async fn paste(app: &AppHandle, state: &Runtime) -> Result<Value, String> {
                 return Ok(first);
             }
         }
-    }
-    let mut clipboard = arboard::Clipboard::new().map_err(err)?;
-    let text = clipboard.get_text().unwrap_or_default();
+        let cache = state.package_cache.clone();
+        match tauri::async_runtime::spawn_blocking(move || clipboard_media::read(&cache))
+            .await
+            .map_err(err)??
+        {
+            clipboard_media::PastedMedia::Image(path) => {
+                let media = describe(&path.to_string_lossy(), None, None)
+                    .ok_or("This clipboard image could not be imported.")?;
+                return Ok(playable(app, state, media));
+            }
+            clipboard_media::PastedMedia::Text(text) => text,
+        }
+    };
+    #[cfg(not(windows))]
+    let text = {
+        let mut clipboard = arboard::Clipboard::new().map_err(err)?;
+        let text = clipboard.get_text().unwrap_or_default();
+        if web_url(text.trim()).is_none() {
+            if let Ok(image) = clipboard.get_image() {
+                let mut bytes = Vec::new();
+                let mut encoder = png::Encoder::new(&mut bytes, image.width as u32, image.height as u32);
+                encoder.set_color(png::ColorType::Rgba);
+                encoder.set_depth(png::BitDepth::Eight);
+                encoder.write_header().map_err(err)?.write_image_data(&image.bytes).map_err(err)?;
+                return Ok(json!(describe(
+                    &format!("data:image/png;base64,{}", STANDARD.encode(bytes)),
+                    None,
+                    None
+                )));
+            }
+        }
+        text
+    };
     if let Some(url) = web_url(text.trim()) {
-        drop(clipboard);
         if pinterest::board_path(&url).is_some() || pinterest::short_link(&url) {
             return Ok(json!({"pinterestLink": url.as_str()}));
         }
         return Ok(resolve_link(state, &text, None)
             .await?
             .map_or(Value::Null, |media| playable(app, state, media)));
-    }
-    if let Ok(image) = clipboard.get_image() {
-        let mut bytes = Vec::new();
-        let mut encoder = png::Encoder::new(&mut bytes, image.width as u32, image.height as u32);
-        encoder.set_color(png::ColorType::Rgba);
-        encoder.set_depth(png::BitDepth::Eight);
-        encoder
-            .write_header()
-            .map_err(err)?
-            .write_image_data(&image.bytes)
-            .map_err(err)?;
-        return Ok(json!(describe(
-            &format!("data:image/png;base64,{}", STANDARD.encode(bytes)),
-            None,
-            None
-        )));
     }
     Ok(json!(describe(&text, Some("text"), None)))
 }
@@ -1152,6 +1175,20 @@ async fn frame_request(
             popup(&window, state, &payload)?;
             Ok(Value::Null)
         }
+        #[cfg(windows)]
+        "document-pdf-page" => {
+            let path = PathBuf::from(input(&payload, "path"));
+            if scene::extension(&path.to_string_lossy()) != "pdf"
+                || !state.allowed.lock().map_err(err)?.contains(&path)
+            {
+                return Err("Choose a PDF from the board first.".into());
+            }
+            let page = payload["page"].as_u64().and_then(|page| u32::try_from(page).ok())
+                .ok_or("Invalid PDF page.")?;
+            tauri::async_runtime::spawn_blocking(move || document_preview::pdf_page(&path, page))
+                .await
+                .map_err(err)?
+        }
         "open-file" => {
             let path = PathBuf::from(input(&payload, "path"));
             if !state.allowed.lock().map_err(err)?.contains(&path) {
@@ -1159,6 +1196,18 @@ async fn frame_request(
             }
             open::that_detached(path).map_err(err)?;
             Ok(Value::Null)
+        }
+        "file-thumbnail" => {
+            let path = PathBuf::from(input(&payload, "path"));
+            if !state.allowed.lock().map_err(err)?.contains(&path) {
+                return Err("Choose this file from the board first.".into());
+            }
+            let cache = state.package_cache.join("file-thumbnails");
+            let Some(preview) = state.file_thumbnails.get(path, cache).await else {
+                return Ok(Value::Null);
+            };
+            app.asset_protocol_scope().allow_file(&preview).map_err(err)?;
+            Ok(json!(preview))
         }
         "web-video-control" => {
             web_video::control(app, &payload)?;
@@ -1271,6 +1320,7 @@ fn main() {
                 recent: Mutex::new(recent),
                 allowed: Mutex::new(HashSet::new()),
                 previews: Mutex::new(HashMap::new()),
+                file_thumbnails: file_thumbnail::FileThumbnails::default(),
                 video_posters: Arc::new(video_posters::VideoPosters::new(&profile)),
                 player_origin: origin,
                 library: Arc::new(Mutex::new(library::Library::new(&profile))),

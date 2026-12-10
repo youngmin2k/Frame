@@ -1,5 +1,5 @@
 import {
-  createElement, AlignCenter, AlignLeft, AlignRight, ArrowUpRight, Bold, Bug, Camera, Check, ChevronDown, ChevronUp, Circle, CircleHelp, Clapperboard, ClipboardPaste, Copy, Diamond, Download, Eclipse, Ellipsis, Eraser, Focus, FolderOpen,
+  createElement, AlignCenter, AlignLeft, AlignRight, ArrowUpRight, Bold, Bug, Camera, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Circle, CircleHelp, Clapperboard, ClipboardPaste, Copy, Diamond, Download, Eclipse, Ellipsis, Eraser, Focus, FolderOpen,
   BringToFront, Globe, Grid2X2, Group, Highlighter, Image, ImagePlus, Link2, LockKeyhole, LockKeyholeOpen, Maximize, MessageSquarePlus, Minimize, Minus, Minimize2, Paintbrush, Palette, PanelTopClose, PanelTopOpen, Pause, Pencil, Pin, Pipette, Play, Plus, SendToBack, Tag,
   RectangleHorizontal, Repeat2, Replace, RotateCw, Save, Search, Shapes, ShieldCheck, SkipBack, SlidersHorizontal, Trash2, Type, Volume2, VolumeX, X,
   Crop, FlipHorizontal2, FlipVertical2, Library, Scissors, SquareLetterS, StepBack, StepForward, Triangle, Ungroup, ZoomIn, ZoomOut,
@@ -24,7 +24,7 @@ const controls = {
   restart: SkipBack, reload: RotateCw, 'sound-on': Volume2, 'sound-off': VolumeX,
   'zoom-in': ZoomIn, 'zoom-out': ZoomOut,
   'hide-interface': PanelTopClose, 'show-interface': PanelTopOpen,
-  search: Search, up: ChevronUp,
+  search: Search, up: ChevronUp, 'chevron-left': ChevronLeft, 'chevron-right': ChevronRight,
   bug: Bug, group: Group, ungroup: Ungroup,
   arrange: Grid2X2, tag: Tag, lock: LockKeyhole, unlock: LockKeyholeOpen,
   section: SquareLetterS,

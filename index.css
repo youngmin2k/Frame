@@ -422,6 +422,15 @@ i[data-icon] { display: inline-grid; place-items: center; flex: none; pointer-ev
 .mixed-card { height: 100%; overflow: hidden; display: grid; align-content: start; gap: var(--ui-space-1); padding: var(--ui-pad); }
 .mixed-card strong, .mixed-card small { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mixed-card small { color: var(--ui-fg-muted); font-size: var(--ui-text-xs); }
+.file-card.has-thumbnail { position: relative; padding: 0; background: var(--ui-surface-2); }
+.file-card.has-thumbnail :is(strong, small) { display: none; }
+.reference .file-thumbnail { position: absolute; inset: 0; object-fit: contain; }
+.file-card.has-thumbnail > button {
+  position: absolute; inset-block-start: var(--ui-space-2); inset-inline-end: var(--ui-space-2);
+  opacity: 0; pointer-events: none;
+}
+.reference:hover .file-card.has-thumbnail > button,
+.file-card.has-thumbnail > button:focus-visible { opacity: 1; pointer-events: auto; }
 .website-card { position: relative; display: block; padding: 0; }
 .website-preview { position: relative; display: grid; place-items: center; min-height: 0; background: var(--ui-ink-soft); color: var(--ui-fg-muted); overflow: hidden; border-radius: inherit; }
 .website-card .website-preview { height: 100%; }
@@ -521,6 +530,58 @@ i[data-icon] { display: inline-grid; place-items: center; flex: none; pointer-ev
 .video-note-popover button.ui-menu-item { width: 100%; text-align: start; overflow-wrap: anywhere; }
 .mixed-card button { justify-self: start; }
 .mixed-card pre { white-space: pre-wrap; overflow-wrap: anywhere; overflow: hidden; color: var(--ui-fg-muted); font: var(--ui-text-xs)/var(--ui-leading) var(--ui-font-mono); margin: 0; }
+.document-card {
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: min-content min-content minmax(0, 1fr);
+  align-content: stretch;
+}
+.document-card > :is(strong, small) { grid-column: 1; }
+.document-card > .document-open {
+  grid-column: 2;
+  grid-row: 1 / 3;
+  align-self: center;
+  opacity: 0;
+  transition: opacity var(--ui-dur-fast) var(--ui-ease);
+}
+.reference:is(:hover, :focus-within) .document-open { opacity: 1; }
+.document-viewport {
+  grid-column: 1 / -1;
+  min-height: 0;
+  min-width: 0;
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--ui-radius-inner);
+  background: var(--ui-surface-2);
+}
+.document-pdf-page { width: 100%; height: 100%; object-fit: contain; }
+.document-pages {
+  position: absolute;
+  inset-inline-start: 50%;
+  inset-block-end: var(--ui-space-1);
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-1);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-round);
+  background: var(--ui-surface);
+  opacity: 0;
+  transform: translateX(-50%);
+  transition: opacity var(--ui-dur-fast) var(--ui-ease);
+}
+.document-pages[hidden] { display: none; }
+.reference:is(:hover, :focus-within) .document-pages { opacity: 1; }
+.document-page-number { white-space: nowrap; font-size: var(--ui-text-xs); }
+.document-status { margin: 0; padding: var(--ui-space-2); }
+.document-pdf .document-status { position: absolute; inset: 0; display: grid; place-items: center; }
+.document-pdf:has(.document-pdf-page) .document-status { inset: 0 0 auto; background: var(--ui-surface); }
+.document-scroll { overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--ui-border-strong) transparent; }
+.document-scroll:focus-visible { outline: 1px solid var(--ui-ring); outline-offset: -1px; }
+.document-scroll > pre { padding: var(--ui-space-2); color: var(--ui-fg); }
+.document-table-wrap { overflow: visible; border: 0; border-radius: 0; background: none; }
+.document-table .ui-table { font: var(--ui-text-xs)/var(--ui-leading) var(--ui-font-mono); }
+.document-table .ui-table td { padding: var(--ui-space-1) var(--ui-space-2); white-space: nowrap; }
+.document-table .ui-table td + td { border-inline-start: 1px solid var(--ui-border); }
+.canvas-only .document-pages { display: none; }
 #palette-swatches { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--ui-space-2); margin-top: var(--ui-space-3); }
 #palette-dialog footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: var(--ui-space-2); margin-top: var(--ui-space-3); }
 .palette-swatch { display: grid; gap: var(--ui-space-2); height: auto; padding: var(--ui-space-2); }
