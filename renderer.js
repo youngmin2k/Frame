@@ -35,6 +35,7 @@ const adjustPreviewEmpty = element('adjust-preview-empty');
 const adjustPreviewBadge = element('adjust-preview-badge');
 const adjustHistogram = element('adjust-histogram');
 const adjustPresets = element('adjust-presets');
+const adjustApplyPreset = element('adjust-apply-preset');
 const adjustCopy = element('adjust-copy');
 const adjustPaste = element('adjust-paste');
 const adjustSavePreset = element('adjust-save-preset');
@@ -998,6 +999,7 @@ function renderAdjustPresets(selected = '') {
   adjustPresets.replaceChildren(new Option('Presets…', ''));
   for (const preset of loadAdjustPresets()) adjustPresets.append(new Option(preset.name, preset.name));
   adjustPresets.value = selected;
+  adjustApplyPreset.disabled = !selected;
   adjustDeletePreset.hidden = !selected;
 }
 
@@ -1036,7 +1038,14 @@ adjustPaste.addEventListener('click', () => {
 });
 adjustPresets.addEventListener('change', () => {
   const name = adjustPresets.value;
+  adjustApplyPreset.disabled = !name;
   adjustDeletePreset.hidden = !name;
+  if (!name) return;
+  const preset = loadAdjustPresets().find(entry => entry.name === name);
+  if (preset) applyAdjustmentsToSelection(preset.adjustments, `Preset “${name}” applied`);
+});
+adjustApplyPreset.addEventListener('click', () => {
+  const name = adjustPresets.value;
   if (!name) return;
   const preset = loadAdjustPresets().find(entry => entry.name === name);
   if (preset) applyAdjustmentsToSelection(preset.adjustments, `Preset “${name}” applied`);
