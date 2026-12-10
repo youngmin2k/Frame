@@ -27,7 +27,6 @@ const selectionStyle = element('selection-style');
 const adjustPanel = element('adjust-panel');
 const adjustPanelHandle = element('adjust-panel-handle');
 const adjustPanelTitle = element('adjust-panel-title');
-const adjustPanelSubtitle = element('adjust-panel-subtitle');
 const adjustSliders = element('adjust-sliders');
 const adjustCompare = element('adjust-compare');
 const adjustPreviewCanvas = element('adjust-preview-canvas');
@@ -776,8 +775,7 @@ function syncAdjustPanel() {
   }
   adjustPanel.hidden = false;
   clampAdjustPanel();
-  adjustPanelTitle.textContent = images.length > 1 ? `Adjust ${images.length} images` : 'Adjust image';
-  adjustPanelSubtitle.textContent = images.map(item => item.name).join(', ');
+  adjustPanelTitle.textContent = 'Adjust image';
   syncAdjustValues();
   scheduleAdjustPreview();
 }

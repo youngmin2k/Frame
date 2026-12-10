@@ -922,7 +922,6 @@ body.canvas-only #board { grid-row: 1; }
 }
 .adjust-panel-labels { min-width: 0; }
 .adjust-panel-title { margin: 0; font-size: var(--ui-text-sm); font-weight: var(--ui-weight-heading); --ui-icon-weight: var(--ui-icon-medium); }
-.adjust-panel-subtitle { margin: 0; color: var(--ui-fg-muted); font-size: var(--ui-text-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 12rem; }
 .adjust-preview {
   position: relative; flex: none; margin: var(--ui-space-2) var(--ui-space-2) 0;
   border: 1px solid var(--ui-border); border-radius: var(--ui-radius-md); overflow: hidden;
