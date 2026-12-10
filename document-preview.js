@@ -151,16 +151,11 @@ function mountPdfDocument(item, viewport, status, { pdfPage, setIcon, onCoverSiz
   let count = 1;
   let busy = false;
   let image;
-  const placeholder = document.createElement('div');
-  placeholder.className = 'pdf-cover-placeholder';
+  const placeholder = document.createElement('i');
+  placeholder.className = 'ui-icon-tile pdf-cover-placeholder';
   placeholder.setAttribute('aria-hidden', 'true');
-  const coverIcon = document.createElement('i');
-  setIcon(coverIcon, 'pdf-cover');
-  coverIcon.firstElementChild.classList.add('ui-icon--xl');
-  const format = document.createElement('span');
-  format.className = 'ui-badge ui-mono';
-  format.textContent = 'PDF';
-  placeholder.append(coverIcon, format);
+  setIcon(placeholder, 'pdf-cover');
+  placeholder.firstElementChild.classList.add('ui-icon--lg');
   viewport.prepend(placeholder);
   const nav = document.createElement('div');
   nav.className = 'ui-pagination document-pages';
@@ -318,7 +313,9 @@ function mountDocumentPreview(item, openButton, options) {
     heading.className = 'pdf-card-heading';
     const name = document.createElement('span');
     name.className = 'ui-badge pdf-card-name';
-    name.textContent = name.title = item.name;
+    const filename = document.createElement('span');
+    filename.textContent = name.title = item.name;
+    name.append(filename);
     heading.append(name, openButton);
     item.media.append(heading);
   }
