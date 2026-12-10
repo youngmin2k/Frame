@@ -15,21 +15,17 @@ function createFrameSelectionExporter(dialog, { captureVideo, encodeCanvas, save
   function options() {
     const padding = paddingField.valueAsNumber;
     const { left, top, right, bottom } = selection.bounds;
-    const blended = selection.cards.some(card => card.item.type === 'image' && card.item.blendMode);
     return { padding, width: Math.ceil(right - left) + 2 * padding, height: Math.ceil(bottom - top) + 2 * padding,
       format: format.value,
       white: format.value === 'jpg' || background.value === 'white',
-      board: background.value === 'board' || (blended && background.value === 'transparent'),
-      blended };
+      board: background.value === 'board' };
   }
 
   function update() {
     if (!selection) return;
-    const blended = selection.cards.some(card => card.item.type === 'image' && card.item.blendMode);
-    background.options[0].disabled = blended || format.value === 'jpg';
+    background.options[0].disabled = format.value === 'jpg';
     background.options[2].disabled = false;
     if (format.value === 'jpg') background.value = 'white';
-    else if (blended && background.value === 'transparent') background.value = 'board';
     const { width, height } = options();
     const validPadding = paddingField.validity.valid;
     const fits = width <= 16384 && height <= 16384 && width * height <= 64000000;
@@ -94,13 +90,6 @@ async function drawSelection(selection, options, captureVideo, cancelled) {
   canvas.height = options.height;
   const context = canvas.getContext('2d');
   if (!context) throw new Error('The selection is too large to render.');
-  if (options.white) {
-    context.fillStyle = '#fff';
-    context.fillRect(0, 0, canvas.width, canvas.height);
-  } else if (options.board) {
-    context.fillStyle = options.blendSurface;
-    context.fillRect(0, 0, canvas.width, canvas.height);
-  }
   await document.fonts.ready;
   const probe = document.createElement('canvas');
   probe.width = probe.height = 1;
@@ -177,6 +166,17 @@ async function drawSelection(selection, options, captureVideo, cancelled) {
     } finally {
       context.restore();
     }
+  }
+  if (options.white || options.board) {
+    const backdrop = document.createElement('canvas');
+    backdrop.width = canvas.width;
+    backdrop.height = canvas.height;
+    const backdropContext = backdrop.getContext('2d');
+    if (!backdropContext) throw new Error('The selection is too large to render.');
+    backdropContext.fillStyle = options.white ? '#fff' : options.blendSurface;
+    backdropContext.fillRect(0, 0, backdrop.width, backdrop.height);
+    backdropContext.drawImage(canvas, 0, 0);
+    return { canvas: backdrop, placeholders };
   }
   return { canvas, placeholders };
 }
