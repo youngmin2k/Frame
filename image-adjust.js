@@ -57,7 +57,14 @@ uniform float uTemperature;
 uniform float uTint;
 uniform float uSaturation;
 uniform float uVibrance;
+uniform float uClarity;
+uniform float uSharpen;
+uniform vec2 uTexel;
+uniform float uClarityRadius;
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
+float lumaAt(vec2 uv) {
+  return dot(texture(uImage, uv).rgb, LUMA);
+}
 void main() {
   vec4 texel = texture(uImage, vUV);
   vec3 color = texel.rgb;
@@ -74,6 +81,22 @@ void main() {
   float chroma = max(max(color.r, color.g), color.b) - min(min(color.r, color.g), color.b);
   float vibrance = uVibrance * (1.0 - clamp(chroma, 0.0, 1.0));
   color = mix(vec3(grey), color, 1.0 + uSaturation + vibrance);
+  float centerLuma = clamp(dot(texture(uImage, vUV).rgb, LUMA), 0.0, 1.0);
+  float sharpBlur = (
+    lumaAt(vUV + vec2(uTexel.x, 0.0)) + lumaAt(vUV - vec2(uTexel.x, 0.0)) +
+    lumaAt(vUV + vec2(0.0, uTexel.y)) + lumaAt(vUV - vec2(0.0, uTexel.y))
+  ) * 0.25;
+  vec2 ring = uTexel * uClarityRadius;
+  float clarityBlur = (
+    lumaAt(vUV + vec2(ring.x, 0.0)) + lumaAt(vUV - vec2(ring.x, 0.0)) +
+    lumaAt(vUV + vec2(0.0, ring.y)) + lumaAt(vUV - vec2(0.0, ring.y)) +
+    lumaAt(vUV + ring) + lumaAt(vUV - ring) +
+    lumaAt(vUV + vec2(ring.x, -ring.y)) + lumaAt(vUV + vec2(-ring.x, ring.y))
+  ) * 0.125;
+  float midtone = 1.0 - abs(centerLuma * 2.0 - 1.0);
+  float detail = (centerLuma - sharpBlur) * uSharpen +
+    (centerLuma - clarityBlur) * uClarity * midtone;
+  color += vec3(detail);
   outColor = vec4(clamp(color, 0.0, 1.0), texel.a);
 }`;
 
@@ -112,6 +135,8 @@ function adjustContext() {
     const name = 'u' + key[0].toUpperCase() + key.slice(1);
     uniforms[key] = gl.getUniformLocation(program, name);
   }
+  uniforms.texel = gl.getUniformLocation(program, 'uTexel');
+  uniforms.clarityRadius = gl.getUniformLocation(program, 'uClarityRadius');
   return (adjustContextCache = { gl, canvas, program, texture, uniforms });
 }
 
@@ -154,6 +179,8 @@ function renderAdjustedToCanvas(source, adjustments, maxSide) {
     const raw = adjustments?.[key] || 0;
     gl.uniform1f(uniforms[key], key === 'exposure' ? raw : raw / 100);
   }
+  gl.uniform2f(uniforms.texel, 1 / width, 1 / height);
+  gl.uniform1f(uniforms.clarityRadius, Math.max(2, Math.min(width, height) * 0.004));
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   const output = document.createElement('canvas');
   output.width = width;
