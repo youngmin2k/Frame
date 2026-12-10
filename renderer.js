@@ -3883,12 +3883,14 @@ async function pasteReferences(point) {
 
 async function importClipboardSvg(svg) {
   const image = new Image();
-  const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+  const vector = new Blob([svg], { type: 'image/svg+xml' });
+  const url = URL.createObjectURL(vector);
   try {
     image.src = url;
     await image.decode().catch(() => { throw new Error('This SVG could not be read. Try Copy as PNG.'); });
     const { naturalWidth: width, naturalHeight: height } = image;
     if (!width || !height) throw new Error('This SVG has no visible dimensions. Try Copy as PNG.');
+    if (isStaticClipboardSvg(svg)) return await api.importImage(vector, 'Pasted SVG.svg');
     const scale = Math.min(1, 8192 / Math.max(width, height), Math.sqrt(24_000_000 / (width * height)));
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.round(width * scale));
@@ -3899,6 +3901,36 @@ async function importClipboardSvg(svg) {
   } finally {
     URL.revokeObjectURL(url);
   }
+}
+
+function isStaticClipboardSvg(svg) {
+  const document = new DOMParser().parseFromString(svg, 'image/svg+xml');
+  const namespace = 'http://www.w3.org/2000/svg';
+  if (document.documentElement.localName !== 'svg' || document.documentElement.namespaceURI !== namespace ||
+      document.doctype || document.createTreeWalker(document, NodeFilter.SHOW_PROCESSING_INSTRUCTION).nextNode()) return false;
+  // Preserve self-contained art as a vector. Other SVGs stay isolated in the raster preview path.
+  const elements = new Set([
+    'svg', 'g', 'defs', 'title', 'desc', 'symbol', 'use', 'image', 'path', 'rect', 'circle', 'ellipse',
+    'line', 'polyline', 'polygon', 'text', 'tspan', 'textPath', 'clipPath', 'mask', 'pattern',
+    'linearGradient', 'radialGradient', 'stop', 'filter', 'feBlend', 'feColorMatrix', 'feComponentTransfer',
+    'feComposite', 'feConvolveMatrix', 'feDiffuseLighting', 'feDisplacementMap', 'feDistantLight',
+    'feDropShadow', 'feFlood', 'feFuncA', 'feFuncB', 'feFuncG', 'feFuncR', 'feGaussianBlur', 'feImage',
+    'feMerge', 'feMergeNode', 'feMorphology', 'feOffset', 'fePointLight', 'feSpecularLighting',
+    'feSpotLight', 'feTile', 'feTurbulence',
+  ]);
+  const localUrl = /^url\(\s*['"]?#[\w.:-]+['"]?\s*\)$/i;
+  const embeddedImage = /^data:image\/(?:png|jpeg|gif|webp);base64,[\sA-Za-z0-9+/]+={0,2}$/i;
+  for (const element of document.querySelectorAll('*')) {
+    if (element.namespaceURI !== namespace || !elements.has(element.localName)) return false;
+    for (const { localName, namespaceURI, value } of element.attributes) {
+      if (namespaceURI === 'http://www.w3.org/2000/xmlns/') continue;
+      if (/^(?:on|style$|base$)/i.test(localName) || value.includes('\\')) return false;
+      if (/url\s*\(/i.test(value) && !localUrl.test(value.trim())) return false;
+      if (/^(?:href|src)$/i.test(localName) && !/^#[\w.:-]+$/.test(value) &&
+          !(['image', 'feImage'].includes(element.localName) && embeddedImage.test(value))) return false;
+    }
+  }
+  return true;
 }
 
 function includeGroups(references) {

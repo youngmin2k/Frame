@@ -28,6 +28,7 @@ pub(crate) enum PastedMedia {
 struct ClipboardFormats {
     text: String,
     html: Option<Vec<u8>>,
+    original_image: Option<ClipboardImage>,
     image: Option<ClipboardImage>,
     svg: Option<String>,
 }
@@ -73,20 +74,55 @@ fn registered_bytes(name: &str, limit: usize) -> Option<Vec<u8>> {
     get(RawData(format)).ok()
 }
 
+fn web_custom_format<'a>(map: &'a serde_json::Value, mime: &str) -> Option<&'a str> {
+    let format = map[mime].as_str()?;
+    let index = format.strip_prefix("Web Custom Format")?;
+    (!index.is_empty() && index.len() <= 4 && index.bytes().all(|byte| byte.is_ascii_digit()))
+        .then_some(format)
+}
+
 fn read_formats() -> SysResult<ClipboardFormats> {
     let _clipboard = Clipboard::new_attempts(10)?;
     let text = get(Unicode).unwrap_or_default();
     let html = registered_bytes("HTML Format", MAX_HTML_BYTES);
-    let image = ["GIF", "image/gif", "PNG", "image/png", "JFIF"]
-        .iter()
+    let web_map = registered_bytes("Web Custom Format Map", 16 * 1024)
+        .and_then(|bytes| {
+            let end = bytes.iter().rposition(|byte| *byte != 0)? + 1;
+            serde_json::from_slice::<serde_json::Value>(&bytes[..end]).ok()
+        })
+        .unwrap_or_default();
+    // Chromium can provide an original alongside its converted Windows bitmap and PNG formats.
+    let original_images = ["image/png", "image/jpeg", "image/webp", "image/avif"];
+    let original_image = web_custom_format(&web_map, "image/gif")
+        .into_iter()
+        .chain(["GIF", "image/gif"])
+        .chain(
+            original_images
+                .into_iter()
+                .filter_map(|mime| web_custom_format(&web_map, mime)),
+        )
         .find_map(|name| ClipboardImage::from_bytes(registered_bytes(name, MAX_IMAGE_BYTES)?));
-    let svg = ["image/svg+xml", "SVG"]
-        .iter()
+    let image = if original_image.is_some() {
+        None
+    } else {
+        ["PNG", "image/png", "JFIF"]
+            .into_iter()
+            .find_map(|name| ClipboardImage::from_bytes(registered_bytes(name, MAX_IMAGE_BYTES)?))
+    };
+    let svg = web_custom_format(&web_map, "image/svg+xml")
+        .into_iter()
+        .chain(["image/svg+xml", "SVG"])
         .find_map(|name| {
             let source = String::from_utf8(registered_bytes(name, MAX_SVG_BYTES)?).ok()?;
             svg_markup(&source).map(str::to_owned)
         });
-    Ok(ClipboardFormats { text, html, image, svg })
+    Ok(ClipboardFormats {
+        text,
+        html,
+        original_image,
+        image,
+        svg,
+    })
 }
 
 fn svg_markup(text: &str) -> Option<&str> {
@@ -221,23 +257,29 @@ fn encode_bitmap(image: arboard::ImageData<'_>) -> Result<ClipboardImage, String
 }
 
 pub(crate) fn read(cache: &Path) -> Result<PastedMedia, String> {
-    let ClipboardFormats { text, html, image: native_image, svg } = read_formats().map_err(crate::err)?;
+    let ClipboardFormats {
+        text,
+        html,
+        original_image,
+        image,
+        svg,
+    } = read_formats().map_err(crate::err)?;
     let html_image = html.as_deref().and_then(html_image);
     let svg = svg.as_deref().or_else(|| svg_markup(&text));
-    if html_image.is_none() && svg.is_none() && crate::scene::web_url(text.trim()).is_some() {
+    if html_image.is_none()
+        && original_image.is_none()
+        && svg.is_none()
+        && crate::scene::web_url(text.trim()).is_some()
+    {
         return Ok(PastedMedia::Text(text));
     }
     let (image_only, embedded) = html_image.unwrap_or_default();
-    let image = match (native_image, embedded) {
-        (Some(native), _) if native.extension == "gif" => Some(native),
-        (_, Some(embedded)) => Some(embedded),
-        (native, None) => native,
-    };
+    let image = original_image.or(embedded).or(image);
+    if let Some(svg) = svg.filter(|_| image.as_ref().is_none_or(|image| image.extension != "gif")) {
+        return Ok(PastedMedia::Svg(svg.to_owned()));
+    }
     if let Some(image) = image {
         return image.save(cache);
-    }
-    if let Some(svg) = svg {
-        return Ok(PastedMedia::Svg(svg.to_owned()));
     }
     let bitmap = arboard::Clipboard::new().map_err(crate::err)?.get_image();
     if let Ok(image) = bitmap {
@@ -257,6 +299,20 @@ mod tests {
     use super::*;
 
     const GIF: &str = "R0lGODlhAQABAPAAAP///wAAACH5BAAAAAAALAAAAAABAAEAAAICRAEAOw==";
+
+    #[test]
+    fn recognizes_chromium_image_formats_without_following_unrelated_format_names() {
+        let map = serde_json::json!({
+            "image/png": "Web Custom Format0",
+            "image/svg+xml": "Web Custom Format12",
+            "image/jpeg": "FileNameW",
+            "image/webp": "Web Custom Format2 extra"
+        });
+        assert_eq!(web_custom_format(&map, "image/png"), Some("Web Custom Format0"));
+        assert_eq!(web_custom_format(&map, "image/svg+xml"), Some("Web Custom Format12"));
+        assert_eq!(web_custom_format(&map, "image/jpeg"), None);
+        assert_eq!(web_custom_format(&map, "image/webp"), None);
+    }
 
     #[test]
     fn recognizes_figma_layers_and_svg_exports() {
