@@ -194,38 +194,21 @@
     <header class="adjust-panel-header" id="adjust-panel-handle">
       <h2 class="adjust-panel-title" id="adjust-panel-title">Adjust image</h2>
       <div class="adjust-header-actions">
-        <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="adjust-preview-toggle" type="button" aria-label="Preview and histogram" aria-controls="adjust-preview-disclosure" aria-expanded="false" data-tip="Preview and histogram" data-tip-side="bottom"><i data-icon="image"></i></button>
         <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="adjust-more" type="button" aria-label="More adjustment actions" data-tip="More actions" data-tip-side="bottom" aria-haspopup="dialog"><i data-icon="more"></i></button>
         <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="adjust-panel-close" type="button" aria-label="Close image adjustments" data-tip="Close" data-tip-side="bottom"><i data-icon="close"></i></button>
       </div>
     </header>
-    <div class="adjust-preview-disclosure" id="adjust-preview-disclosure" hidden>
-      <div class="adjust-preview" id="adjust-preview">
-        <canvas id="adjust-preview-canvas" aria-hidden="true"></canvas>
-        <span class="adjust-preview-empty" id="adjust-preview-empty" hidden>Preview unavailable</span>
-        <span class="adjust-preview-badge" id="adjust-preview-badge" hidden></span>
-      </div>
-      <canvas class="adjust-histogram" id="adjust-histogram" aria-hidden="true"></canvas>
+    <div class="adjust-histogram-panel" id="adjust-histogram-panel" hidden>
+      <canvas class="adjust-histogram" id="adjust-histogram" role="img" aria-label="Luminance histogram"></canvas>
     </div>
     <div class="adjust-panel-tools">
       <div class="ui-segmented" id="adjust-compare" role="group" aria-label="Compare with original">
         <button class="ui-segmented-item" type="button" data-compare="adjusted" aria-pressed="true">Adjusted</button>
         <button class="ui-segmented-item" type="button" data-compare="original" aria-pressed="false">Original</button>
       </div>
-      <button class="ui-btn ui-btn--sm ui-btn--ghost adjust-blend-button" id="adjust-blend" type="button" aria-label="Blend mode" title="Blend mode" aria-haspopup="dialog">
-        <i data-icon="eclipse"></i><span class="adjust-blend-caption">Blend</span><span id="adjust-blend-label">Normal</span>
+      <button class="ui-btn ui-btn--sm ui-btn--ghost adjust-blend-button" id="adjust-blend" type="button" aria-labelledby="adjust-blend-caption adjust-blend-label" aria-haspopup="dialog" aria-expanded="false">
+        <i data-icon="eclipse"></i><span id="adjust-blend-caption" class="ui-sr-only">Blend mode</span><span id="adjust-blend-label">Normal</span>
       </button>
-    </div>
-    <div class="adjust-context-row">
-      <div class="adjust-actions-row" id="adjust-preset-row">
-        <select class="ui-input ui-input--sm" id="adjust-presets" aria-label="Presets"><option value="">Presets…</option></select>
-        <button class="ui-btn ui-btn--sm" id="adjust-apply-preset" type="button" aria-label="Apply preset" hidden disabled>Apply</button>
-      </div>
-      <form class="adjust-actions-row" id="adjust-save-form" hidden>
-        <input class="ui-input ui-input--sm" id="adjust-preset-name" aria-label="Preset name" maxlength="40" placeholder="Preset name" autocomplete="off" required>
-        <button class="ui-btn ui-btn--sm ui-btn--primary" type="submit">Save</button>
-        <button class="ui-btn ui-btn--sm ui-btn--ghost" id="adjust-preset-cancel" type="button">Cancel</button>
-      </form>
     </div>
     <div class="adjust-panel-body" id="adjust-sliders">
       <p class="ui-small ui-muted" id="adjust-source-status" role="status" hidden></p>
@@ -654,10 +637,20 @@
     <div id="blend-list" role="listbox" aria-label="Blend modes"></div>
   </div>
   <div class="ui-popup adjust-more-picker" id="adjust-more-picker" popover role="dialog" aria-label="More adjustment actions">
+    <div class="adjust-actions-row" id="adjust-preset-row" hidden>
+      <select class="ui-input ui-input--sm" id="adjust-presets" aria-label="Presets"><option value="">Presets…</option></select>
+      <button class="ui-btn ui-btn--sm" id="adjust-apply-preset" type="button" aria-label="Apply preset" hidden disabled>Apply</button>
+    </div>
+    <form class="adjust-actions-row" id="adjust-save-form" hidden>
+      <input class="ui-input ui-input--sm" id="adjust-preset-name" aria-label="Preset name" maxlength="40" placeholder="Preset name" autocomplete="off" required>
+      <button class="ui-btn ui-btn--sm" type="submit">Save</button>
+      <button class="ui-btn ui-btn--sm ui-btn--ghost" id="adjust-preset-cancel" type="button">Cancel</button>
+    </form>
     <button class="ui-menu-item" id="adjust-menu-save" type="button"><i data-icon="plus"></i><span>Save preset…</span></button>
     <button class="ui-menu-item" id="adjust-menu-delete" type="button" disabled><i data-icon="trash"></i><span>Delete preset</span></button>
     <button class="ui-menu-item" id="adjust-menu-copy" type="button"><i data-icon="copy"></i><span>Copy settings</span></button>
     <button class="ui-menu-item" id="adjust-menu-paste" type="button"><i data-icon="paste"></i><span>Paste settings</span></button>
+    <button class="ui-menu-item" id="adjust-histogram-toggle" type="button" aria-controls="adjust-histogram-panel" aria-expanded="false">Show histogram</button>
     <button class="ui-menu-item" id="adjust-reset" type="button"><i data-icon="reload"></i><span>Reset adjustments</span></button>
   </div>
   <div class="ui-popup status-menu" id="video-note-menu" popover role="group" aria-label="Video note actions"></div>
