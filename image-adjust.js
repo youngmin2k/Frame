@@ -118,10 +118,23 @@ function renderAdjustedToCanvas(source, adjustments, maxSide) {
   const sourceWidth = source.naturalWidth || source.width;
   const sourceHeight = source.naturalHeight || source.height;
   if (!sourceWidth || !sourceHeight) return null;
-  maxSide = Math.min(maxSide, context.gl.getParameter(context.gl.MAX_TEXTURE_SIZE));
-  const scale = Math.min(1, maxSide / Math.max(sourceWidth, sourceHeight));
-  const width = Math.max(1, Math.round(sourceWidth * scale));
-  const height = Math.max(1, Math.round(sourceHeight * scale));
+  const maxTexture = context.gl.getParameter(context.gl.MAX_TEXTURE_SIZE);
+  maxSide = Math.min(maxSide, maxTexture);
+  let upload = source;
+  let uploadWidth = sourceWidth;
+  let uploadHeight = sourceHeight;
+  if (sourceWidth > maxTexture || sourceHeight > maxTexture) {
+    const uploadScale = Math.min(1, maxTexture / Math.max(sourceWidth, sourceHeight));
+    uploadWidth = Math.max(1, Math.round(sourceWidth * uploadScale));
+    uploadHeight = Math.max(1, Math.round(sourceHeight * uploadScale));
+    upload = document.createElement('canvas');
+    upload.width = uploadWidth;
+    upload.height = uploadHeight;
+    upload.getContext('2d').drawImage(source, 0, 0, uploadWidth, uploadHeight);
+  }
+  const scale = Math.min(1, maxSide / Math.max(uploadWidth, uploadHeight));
+  const width = Math.max(1, Math.round(uploadWidth * scale));
+  const height = Math.max(1, Math.round(uploadHeight * scale));
   const { gl, canvas, program, texture, uniforms } = context;
   canvas.width = width;
   canvas.height = height;
@@ -129,7 +142,7 @@ function renderAdjustedToCanvas(source, adjustments, maxSide) {
   gl.useProgram(program);
   gl.activeTexture(gl.TEXTURE0);
   gl.bindTexture(gl.TEXTURE_2D, texture);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, upload);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
