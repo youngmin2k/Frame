@@ -1011,7 +1011,10 @@ function applyAdjustmentsToSelection(adjustments, message) {
   const images = selectedImages();
   if (!images.length) return;
   const normalized = normalizeAdjustments(adjustments);
-  if (images.every(item => sameAdjustments(item.adjustments, normalized))) return;
+  if (images.every(item => sameAdjustments(item.adjustments, normalized))) {
+    if (message) toast(message);
+    return;
+  }
   const before = historyState();
   for (const item of images) {
     item.adjustments = normalized ? { ...normalized } : undefined;
