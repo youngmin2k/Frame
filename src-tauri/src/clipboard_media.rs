@@ -17,10 +17,19 @@ use std::{
 
 const MAX_IMAGE_BYTES: usize = 64 * 1024 * 1024;
 const MAX_HTML_BYTES: usize = MAX_IMAGE_BYTES * 4 / 3 + 64 * 1024;
+const MAX_SVG_BYTES: usize = 8 * 1024 * 1024;
 
 pub(crate) enum PastedMedia {
     Image(PathBuf),
+    Svg(String),
     Text(String),
+}
+
+struct ClipboardFormats {
+    text: String,
+    html: Option<Vec<u8>>,
+    image: Option<ClipboardImage>,
+    svg: Option<String>,
 }
 
 struct ClipboardImage {
@@ -64,14 +73,40 @@ fn registered_bytes(name: &str, limit: usize) -> Option<Vec<u8>> {
     get(RawData(format)).ok()
 }
 
-fn read_formats() -> SysResult<(String, Option<Vec<u8>>, Option<ClipboardImage>)> {
+fn read_formats() -> SysResult<ClipboardFormats> {
     let _clipboard = Clipboard::new_attempts(10)?;
     let text = get(Unicode).unwrap_or_default();
     let html = registered_bytes("HTML Format", MAX_HTML_BYTES);
     let image = ["GIF", "image/gif", "PNG", "image/png", "JFIF"]
         .iter()
         .find_map(|name| ClipboardImage::from_bytes(registered_bytes(name, MAX_IMAGE_BYTES)?));
-    Ok((text, html, image))
+    let svg = ["image/svg+xml", "SVG"]
+        .iter()
+        .find_map(|name| {
+            let source = String::from_utf8(registered_bytes(name, MAX_SVG_BYTES)?).ok()?;
+            svg_markup(&source).map(str::to_owned)
+        });
+    Ok(ClipboardFormats { text, html, image, svg })
+}
+
+fn svg_markup(text: &str) -> Option<&str> {
+    if text.len() > MAX_SVG_BYTES {
+        return None;
+    }
+    let source = text.trim_matches(|ch: char| ch.is_whitespace() || matches!(ch, '\u{feff}' | '\0'));
+    let root = if source.starts_with("<?xml") {
+        source.split_once("?>")?.1.trim_start()
+    } else {
+        source
+    };
+    root.strip_prefix("<svg")?
+        .chars().next()
+        .filter(|ch| ch.is_ascii_whitespace() || matches!(ch, '>' | '/'))?;
+    Some(source)
+}
+
+fn figma_layers(html: &[u8]) -> bool {
+    std::str::from_utf8(html).is_ok_and(|html| html.contains("(figma)") && html.contains("(figmeta)"))
 }
 
 fn html_fragment(raw: &[u8]) -> Option<&str> {
@@ -186,9 +221,10 @@ fn encode_bitmap(image: arboard::ImageData<'_>) -> Result<ClipboardImage, String
 }
 
 pub(crate) fn read(cache: &Path) -> Result<PastedMedia, String> {
-    let (text, html, native_image) = read_formats().map_err(crate::err)?;
+    let ClipboardFormats { text, html, image: native_image, svg } = read_formats().map_err(crate::err)?;
     let html_image = html.as_deref().and_then(html_image);
-    if html_image.is_none() && crate::scene::web_url(text.trim()).is_some() {
+    let svg = svg.as_deref().or_else(|| svg_markup(&text));
+    if html_image.is_none() && svg.is_none() && crate::scene::web_url(text.trim()).is_some() {
         return Ok(PastedMedia::Text(text));
     }
     let (image_only, embedded) = html_image.unwrap_or_default();
@@ -200,9 +236,15 @@ pub(crate) fn read(cache: &Path) -> Result<PastedMedia, String> {
     if let Some(image) = image {
         return image.save(cache);
     }
+    if let Some(svg) = svg {
+        return Ok(PastedMedia::Svg(svg.to_owned()));
+    }
     let bitmap = arboard::Clipboard::new().map_err(crate::err)?.get_image();
     if let Ok(image) = bitmap {
         return encode_bitmap(image)?.save(cache);
+    }
+    if html.as_deref().is_some_and(figma_layers) {
+        return Err("In Figma, use Copy/Paste as → Copy as PNG or Copy as SVG, then paste into Frame.".into());
     }
     if image_only {
         return Err("The browser copied a picture reference without its image data. Save the image and drop it into Frame.".into());
@@ -215,6 +257,17 @@ mod tests {
     use super::*;
 
     const GIF: &str = "R0lGODlhAQABAPAAAP///wAAACH5BAAAAAAALAAAAAABAAEAAAICRAEAOw==";
+
+    #[test]
+    fn recognizes_figma_layers_and_svg_exports() {
+        assert!(figma_layers(b"<span data-metadata='<!--(figmeta)sample-->' data-buffer='<!--(figma)sample-->'></span>"));
+        assert!(!figma_layers(b"<p>Copy from Figma</p>"));
+        assert!(!figma_layers(b"<p>(figma)</p>"));
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"/>"#;
+        assert_eq!(svg_markup(svg), Some(svg));
+        assert!(svg_markup(&format!("\u{feff}<?xml version='1.0'?>\n{svg}\0")).is_some());
+        assert!(svg_markup("<svgExample />").is_none());
+    }
 
     #[test]
     fn uses_cf_html_byte_offsets_before_decoding_office_image() {

@@ -3850,7 +3850,11 @@ function deleteSelection() {
 async function pasteReferences(point) {
   const input = await api.paste();
   if (!input) return;
-  if (input.pinterestLink) {
+  if (input.clipboardSvg) {
+    const media = await importClipboardSvg(input.clipboardSvg);
+    if (!media) throw new Error('The clipboard image could not be imported.');
+    addGroup([media], point);
+  } else if (input.pinterestLink) {
     if (!await importPinterestSection(input.pinterestLink, point)) {
       const media = await api.resolveLink(input.pinterestLink);
       if (media) addGroup([media], point);
@@ -3874,6 +3878,26 @@ async function pasteReferences(point) {
   } else {
     clipboardOffset = 0;
     addGroup([input], point);
+  }
+}
+
+async function importClipboardSvg(svg) {
+  const image = new Image();
+  const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+  try {
+    image.src = url;
+    await image.decode().catch(() => { throw new Error('This SVG could not be read. Try Copy as PNG.'); });
+    const { naturalWidth: width, naturalHeight: height } = image;
+    if (!width || !height) throw new Error('This SVG has no visible dimensions. Try Copy as PNG.');
+    const scale = Math.min(1, 8192 / Math.max(width, height), Math.sqrt(24_000_000 / (width * height)));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
+    canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
+    const blob = await encodeCanvas(canvas, 'png');
+    return await api.importImage(blob, 'Pasted SVG.png');
+  } finally {
+    URL.revokeObjectURL(url);
   }
 }
 

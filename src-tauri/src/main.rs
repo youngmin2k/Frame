@@ -715,6 +715,7 @@ async fn paste(app: &AppHandle, state: &Runtime) -> Result<Value, String> {
                     .ok_or("This clipboard image could not be imported.")?;
                 return Ok(playable(app, state, media));
             }
+            clipboard_media::PastedMedia::Svg(svg) => return Ok(json!({"clipboardSvg": svg})),
             clipboard_media::PastedMedia::Text(text) => text,
         }
     };
