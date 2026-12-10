@@ -770,6 +770,8 @@ function syncAdjustPanel() {
   if (!images.length) {
     adjustOpen = false;
     adjustPanel.hidden = true;
+    adjustGrayscale.checked = false;
+    for (const item of items) item.node?.toggleAttribute('data-grayscale', false);
     return;
   }
   if (!adjustOpen) {
