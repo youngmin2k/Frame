@@ -487,9 +487,10 @@ function restoreHistory(from, to) {
       continue;
     }
     const previousOffline = item.offlinePreview;
+    const previousSource = item.src;
     Object.assign(item, data);
     organization.restoreItemVisibility(item);
-    if (previousOffline !== item.offlinePreview) refreshOfflinePreview(item);
+    if (previousOffline !== item.offlinePreview || item.type === 'image' && previousSource !== item.src) refreshOfflinePreview(item);
     if (item.type === 'text') {
       item.media.textContent = item.path;
       renderNoteColors(item);
@@ -2099,6 +2100,7 @@ function renderView() {
   if (selected.size === 1) positionVideoNote(selected.values().next().value);
   organization.cameraChanged();
   if (styledSelection()) positionSelectionStyle();
+  scheduleAdjustPreviewDetail();
   const previewScale = videoPreviewScale();
   if (lastVideoPreviewScale !== previewScale) {
     lastVideoPreviewScale = previewScale;
@@ -2424,6 +2426,7 @@ function renderItemPosition(item) {
     if (styledSelection() === item) positionSelectionStyle();
   }
   if (item.videoCanvasVisible) scheduleWebVideoPreviews();
+  if (item.adjustLayer) scheduleAdjustPreviewDetail();
 }
 
 function renderItem(item) {
@@ -2988,7 +2991,9 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) parkedVideoPlayers.forEach((_, item) => closeVideoPlayer(item));
   syncModelPlayback();
   items.forEach(syncVideoPlayback);
+  scheduleAdjustPreviewDetail();
 });
+window.addEventListener('resize', scheduleAdjustPreviewDetail);
 
 function removeReference(item) {
   if (item.type === 'image') {
@@ -3254,9 +3259,12 @@ function addItem(data, position, id = ++nextID, sizeLimits) {
     attachPlayer(item).catch(() => showMediaError(item, item.name + ' player could not start.'));
   } else {
     media.addEventListener('error', () => {
-      if (item.type === 'image' && item.offlinePreview && media.getAttribute('src') === item.offlinePreview && item.src) {
-        media.src = item.src;
-        return;
+      if (item.type === 'image' && item.src && media.getAttribute('src') === item.src) {
+        item.failedImageSource = item.src;
+        if (item.offlinePreview && item.offlinePreview !== item.src) {
+          refreshImageSource(item);
+          return;
+        }
       }
       showMediaError(item, /^https?:/.test(item.path) ? 'This media link could not be loaded.' : item.name);
     });
@@ -3273,7 +3281,7 @@ function addItem(data, position, id = ++nextID, sizeLimits) {
         } else renderItem(item);
         adjustMediaReady(item);
       });
-      media.src = item.offlinePreview || item.src;
+      refreshImageSource(item);
     } else {
       item.localVideo = !/^https?:\/\//i.test(item.path);
       if (api.importImage && item.localVideo) media.crossOrigin = 'anonymous';
@@ -7239,6 +7247,31 @@ function syncOfflineVideoPoster(item) {
     item.media instanceof HTMLVideoElement && item.media.readyState >= 2 && item.media.hasAttribute('src'));
 }
 
+function refreshImageSource(item, retryOriginal = false) {
+  if (retryOriginal) item.failedImageSource = undefined;
+  const original = item.src && item.failedImageSource !== item.src ? item.src : undefined;
+  const source = original || item.offlinePreview;
+  const { media } = item;
+  if (!source) {
+    media.removeAttribute('src');
+    return;
+  }
+  if (source === media.getAttribute('src')) {
+    if (!retryOriginal) return;
+    media.removeAttribute('src');
+  }
+  item.node.querySelector('.error-panel')?.remove();
+  media.hidden = false;
+  media.src = source;
+}
+
+window.addEventListener('online', () => {
+  for (const item of items) {
+    if (item.type !== 'image' || !referenceWebLink(item.failedImageSource)) continue;
+    refreshImageSource(item, true);
+  }
+});
+
 function refreshOfflinePreview(item) {
   if (item.type === 'website') {
     websiteCards.offlineChanged(item);
@@ -7246,12 +7279,7 @@ function refreshOfflinePreview(item) {
     const source = item.offlinePreview || item.filePreviewSnapshot;
     if (source && !/\.pdf$/i.test(item.name) && !item.fileThumbnail) showFileThumbnail(item, source);
   } else if (item.type === 'image') {
-    const source = item.offlinePreview || item.src;
-    if (source && item.media.getAttribute('src') !== source) {
-      item.node.querySelector('.error-panel')?.remove();
-      item.media.hidden = false;
-      item.media.src = source;
-    }
+    refreshImageSource(item, !item.offlinePreview && Boolean(item.failedImageSource));
   } else if (isVideo(item)) {
     if (!item.offlinePreview) {
       item.offlineImage?.remove();

@@ -135,6 +135,10 @@ void main() {
 }`;
 
 let adjustContextCache = null;
+const adjustPreviewItems = new Set();
+const baseAdjustPreviewSide = 2048;
+const maxAdjustPreviewPixels = 16 * 1024 * 1024;
+let adjustPreviewDetailTimer;
 
 function adjustContext() {
   if (adjustContextCache !== null) return adjustContextCache;
@@ -228,11 +232,46 @@ function renderAdjustedToCanvas(source, adjustments, maxSide, previewLayer) {
 }
 
 function removeAdjustLayer(item) {
+  adjustPreviewItems.delete(item);
   if (item.adjustSource && adjustContextCache?.uploadedSource === item.adjustSource) adjustContextCache.uploadedSource = null;
   item.adjustLayer?.remove();
   item.adjustLayer = null;
   item.adjustKey = null;
+  item.adjustDetailScale = 0;
+  if (item.adjustPreviewSide > baseAdjustPreviewSide) item.adjustSource = null;
   if (item.media) item.media.style.visibility = '';
+}
+
+function scheduleAdjustPreviewDetail() {
+  if (!adjustPreviewItems.size || adjustPreviewDetailTimer) return;
+  adjustPreviewDetailTimer = setTimeout(() => {
+    adjustPreviewDetailTimer = undefined;
+    const { x, y, scale } = view;
+    const right = board.clientWidth;
+    const bottom = board.clientHeight;
+    for (const item of adjustPreviewItems) {
+      const visible = !item.node.hidden && !document.hidden &&
+        x + item.x * scale < right && x + (item.x + item.width) * scale > 0 &&
+        y + item.y * scale < bottom && y + (item.y + item.height) * scale > 0;
+      const detailScale = visible ? scale * devicePixelRatio : 0;
+      if (detailScale === (item.adjustDetailScale || 0)) continue;
+      item.adjustDetailScale = detailScale;
+      syncAdjustLayer(item);
+    }
+  }, 80);
+}
+
+function adjustPreviewSide(item, media) {
+  const width = media.naturalWidth;
+  const height = media.naturalHeight;
+  const longest = Math.max(width, height);
+  const vector = /(?:\.svg(?:[?#]|$)|^data:image\/svg\+xml[;,])/i.test(media.currentSrc || item.path);
+  const displaySide = Math.max(parseFloat(item.media.style.width), parseFloat(item.media.style.height));
+  const screenPixels = displaySide * (item.adjustDetailScale || 0);
+  const baseSide = vector ? Math.min(longest, baseAdjustPreviewSide) : baseAdjustPreviewSide;
+  const requested = Math.max(baseSide, Math.ceil(screenPixels / 512) * 512);
+  const areaLimit = Math.floor(Math.sqrt(maxAdjustPreviewPixels * longest / Math.min(width, height)));
+  return Math.min(requested, areaLimit, adjustContext().maxTexture, vector ? Infinity : longest);
 }
 
 function isAnimatedAdjustmentImage(item) {
@@ -270,20 +309,22 @@ function refreshAdjustPreview(item, media) {
     removeAdjustLayer(item);
     return;
   }
-  const key = sourceKey + '|' + JSON.stringify(item.adjustments);
+  const maxSide = adjustPreviewSide(item, media);
+  const key = sourceKey + '|' + maxSide + '|' + JSON.stringify(item.adjustments);
   if (item.adjustKey === key && item.adjustLayer.width) return;
   try {
-    if (!item.adjustSource || item.adjustSourceKey !== sourceKey) {
+    if (!item.adjustSource || item.adjustSourceKey !== sourceKey || item.adjustPreviewSide !== maxSide) {
       item.adjustUnsupported = false;
-      const scale = Math.min(1, 2048 / Math.max(media.naturalWidth, media.naturalHeight));
+      const scale = maxSide / Math.max(media.naturalWidth, media.naturalHeight);
       const proxy = document.createElement('canvas');
       proxy.width = Math.max(1, Math.round(media.naturalWidth * scale));
       proxy.height = Math.max(1, Math.round(media.naturalHeight * scale));
       proxy.getContext('2d').drawImage(media, 0, 0, proxy.width, proxy.height);
       item.adjustSource = proxy;
       item.adjustSourceKey = sourceKey;
+      item.adjustPreviewSide = maxSide;
     }
-    const output = renderAdjustedToCanvas(item.adjustSource, item.adjustments, 2048, item.adjustLayer);
+    const output = renderAdjustedToCanvas(item.adjustSource, item.adjustments, maxSide, item.adjustLayer);
     if (!output) {
       removeAdjustLayer(item);
       return;
@@ -313,6 +354,8 @@ function syncAdjustLayer(item) {
       item.adjustLayer.className = 'image-adjust-layer';
       item.adjustLayer.setAttribute('aria-hidden', 'true');
       item.imageWindow.append(item.adjustLayer);
+      adjustPreviewItems.add(item);
+      scheduleAdjustPreviewDetail();
     }
     const media = item.media;
     item.adjustLayer.style.width = media.style.width;

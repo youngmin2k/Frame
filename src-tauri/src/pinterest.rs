@@ -378,7 +378,7 @@ fn widget_board(value: &Value, owner: &str, slug: &str) -> Option<ImportedBoard>
             if !seen.insert(id) {
                 return None;
             }
-            let image = ["736x", "564x", "474x", "236x", "orig"]
+            let image = ["orig", "736x", "564x", "474x", "236x"]
                 .into_iter()
                 .find_map(|size| {
                     let image = &pin["images"][size];
@@ -510,6 +510,11 @@ mod tests {
             "id": (123456789012345678_u64 + offset).to_string(), "is_video": offset == 1,
             "images": {"564x": {"url":"https://i.pinimg.com/564x/a/b/example.jpg", "width":400, "height":600}}
         })).collect();
+        pins[0]["images"]["orig"] = json!({
+            "url": "https://i.pinimg.com/originals/a/b/example.jpg",
+            "width": 1600,
+            "height": 2400
+        });
         pins.insert(1, pins[0].clone());
         let payload = json!({"data":{"board":{"name":"Reference poses","url":"/artist/poses/","pin_count":505},"pins":pins}});
         let result = widget_board(&payload, "Artist", "poses").unwrap();
@@ -523,7 +528,11 @@ mod tests {
             canonical_url("123456789012346177").as_str()
         );
         assert_eq!(result.pins[0].media.kind, "image");
-        assert_eq!((result.pins[0].width, result.pins[0].height), (400, 600));
+        assert_eq!((result.pins[0].width, result.pins[0].height), (1600, 2400));
+        assert_eq!(
+            result.pins[0].media.src.as_deref(),
+            Some("https://i.pinimg.com/originals/a/b/example.jpg")
+        );
         assert_eq!(result.pins[1].media.kind, "webvideo");
         assert!(widget_board(&payload, "someone-else", "other").is_none());
 
