@@ -939,6 +939,8 @@ body.canvas-only #board { grid-row: 1; }
   font-size: var(--ui-text-xs); font-variant-numeric: tabular-nums;
 }
 .adjust-panel-tools { display: flex; align-items: center; justify-content: space-between; gap: var(--ui-space-2); padding: var(--ui-space-2); }
+.adjust-view-toggle { display: flex; align-items: center; gap: var(--ui-space-2); padding: 0 var(--ui-space-3) var(--ui-space-2); color: var(--ui-fg-muted); font-size: var(--ui-text-sm); }
+.reference[data-grayscale] .image-window { filter: grayscale(1); }
 .adjust-panel-body { overflow-y: auto; overscroll-behavior: contain; display: grid; align-content: start; gap: var(--ui-space-3); padding: 0 var(--ui-space-3) var(--ui-space-2); }
 .adjust-panel-footer { padding: var(--ui-space-2) var(--ui-space-3) var(--ui-space-3); border-top: 1px solid var(--ui-border); }
 .adjust-panel-footer .ui-btn { width: 100%; }

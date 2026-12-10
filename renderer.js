@@ -29,6 +29,7 @@ const adjustPanelHandle = element('adjust-panel-handle');
 const adjustPanelTitle = element('adjust-panel-title');
 const adjustSliders = element('adjust-sliders');
 const adjustCompare = element('adjust-compare');
+const adjustGrayscale = element('adjust-grayscale');
 const adjustPreviewCanvas = element('adjust-preview-canvas');
 const adjustPreviewEmpty = element('adjust-preview-empty');
 const adjustPreviewBadge = element('adjust-preview-badge');
@@ -760,6 +761,8 @@ function closeAdjustPanel() {
   adjustPanel.hidden = true;
   setAdjustCompare(false);
   document.body.classList.remove('adjust-showing-original');
+  adjustGrayscale.checked = false;
+  applyGrayscalePreview();
 }
 
 function syncAdjustPanel() {
@@ -778,6 +781,7 @@ function syncAdjustPanel() {
   adjustPanelTitle.textContent = 'Adjust image';
   syncAdjustValues();
   scheduleAdjustPreview();
+  applyGrayscalePreview();
 }
 
 const ADJUST_PANEL_POSITION_KEY = 'frame.adjust.panel';
@@ -896,7 +900,9 @@ function renderAdjustPreview() {
   const scale = Math.min(width / output.width, height / output.height);
   const drawWidth = Math.max(1, output.width * scale);
   const drawHeight = Math.max(1, output.height * scale);
+  context.filter = adjustGrayscale.checked ? 'grayscale(1)' : 'none';
   context.drawImage(output, (width - drawWidth) / 2, (height - drawHeight) / 2, drawWidth, drawHeight);
+  context.filter = 'none';
 }
 
 element('adjust-panel-close').addEventListener('click', closeAdjustPanel);
@@ -1005,6 +1011,19 @@ function applyAdjustment(key, value) {
   }
   scheduleAdjustPreview();
 }
+
+function applyGrayscalePreview() {
+  const active = adjustOpen && adjustGrayscale.checked;
+  for (const item of items) {
+    if (item.type !== 'image') continue;
+    item.node.toggleAttribute('data-grayscale', active && selected.has(item));
+  }
+}
+
+adjustGrayscale.addEventListener('change', () => {
+  applyGrayscalePreview();
+  scheduleAdjustPreview();
+});
 
 function syncAdjustValues() {
   const images = selectedImages();
