@@ -169,14 +169,18 @@ function removeAdjustLayer(item) {
 
 function refreshAdjustPreview(item) {
   if (!item.adjustments || !item.adjustLayer) return;
-  const source = item.media?.currentSrc || item.media?.getAttribute('src') || item.src || item.offlinePreview;
-  if (item.adjustUnsupported && item.adjustSourceKey === source) return;
-  const key = source + '|' + JSON.stringify(item.adjustments);
+  const sourceKey = item.media.currentSrc || item.media.getAttribute('src') || item.src || '';
+  if (item.adjustSourceKey !== sourceKey) item.adjustUnsupported = false;
+  if (item.adjustUnsupported && item.adjustSourceKey === sourceKey) {
+    removeAdjustLayer(item);
+    return;
+  }
+  const key = sourceKey + '|' + JSON.stringify(item.adjustments);
   if (item.adjustKey === key && item.adjustLayer.width) return;
   const media = item.media;
   if (!media?.naturalWidth) return;
   try {
-    if (!item.adjustSource || item.adjustSourceKey !== source) {
+    if (!item.adjustSource || item.adjustSourceKey !== sourceKey) {
       item.adjustUnsupported = false;
       const scale = Math.min(1, 2048 / Math.max(media.naturalWidth, media.naturalHeight));
       const proxy = document.createElement('canvas');
@@ -184,7 +188,7 @@ function refreshAdjustPreview(item) {
       proxy.height = Math.max(1, Math.round(media.naturalHeight * scale));
       proxy.getContext('2d').drawImage(media, 0, 0, proxy.width, proxy.height);
       item.adjustSource = proxy;
-      item.adjustSourceKey = source;
+      item.adjustSourceKey = sourceKey;
     }
     const output = renderAdjustedToCanvas(item.adjustSource, item.adjustments, 2048);
     if (!output) {
