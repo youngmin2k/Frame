@@ -385,6 +385,7 @@ i[data-icon] { display: inline-grid; place-items: center; flex: none; pointer-ev
   display: block; border: 0; pointer-events: none; border-radius: 0;
 }
 body.adjust-showing-original .image-adjust-layer { visibility: hidden; }
+body.adjust-showing-original .reference .image-window img { visibility: visible !important; }
 .image-crop-form { display: grid; gap: var(--ui-space-3); }
 .image-crop-form footer, .crop-options, .crop-options label { display: flex; align-items: center; gap: var(--ui-space-2); }
 .image-crop-form footer, .crop-options { justify-content: space-between; flex-wrap: wrap; }

@@ -233,6 +233,7 @@ function refreshStatus() {
   const hasSelection = selected.size > 0;
   const single = !selectedSections.size && selected.size === 1 ? selected.values().next().value : null;
   const image = single?.type === 'image';
+  const anyImageSelected = [...selected].some(item => item.type === 'image');
   const reviewPair = selected.size === 2 && [...selected].every(canReview);
   element('selection-delete-label').textContent = selectedSection ? 'Delete section' : single ? 'Delete reference' : 'Delete selection';
   const sectionToggle = element('toggle-section-action');
@@ -258,7 +259,7 @@ function refreshStatus() {
   element('menu-palette').querySelector('span').textContent = paletteLabel + '…';
   element('compress-video').hidden = !canCompress(single);
   element('crop-image').hidden = element('menu-crop').hidden = !image;
-  element('adjust-image').hidden = element('menu-adjust-image').hidden = !image;
+  element('adjust-image').hidden = element('menu-adjust-image').hidden = !anyImageSelected;
   element('remove-background-action').hidden = !image || !api.removeBackground;
   for (const button of selectionMenu.querySelectorAll('[data-action="image-rotate"], [data-action="image-flip-x"], [data-action="image-flip-y"]')) {
     button.hidden = !image;
@@ -782,7 +783,7 @@ for (const type of ['pointerup', 'pointerleave', 'pointercancel']) {
 buildAdjustSliders();
 element('adjust-reset').addEventListener('click', () => {
   const images = selectedImages();
-  if (!images.length) return;
+  if (!images.length || !images.some(item => item.adjustments)) return;
   const before = historyState();
   for (const item of images) {
     delete item.adjustments;
@@ -795,6 +796,11 @@ element('adjust-reset').addEventListener('click', () => {
 function formatAdjustValue(def, value) {
   if (def.key === 'exposure') return value.toFixed(2);
   return value > 0 ? `+${Math.round(value)}` : String(Math.round(value));
+}
+
+function setAdjustFill(input, def, value) {
+  const percent = (value - def.min) / (def.max - def.min) * 100;
+  input.style.setProperty('--value', percent);
 }
 
 function buildAdjustSliders() {
@@ -825,24 +831,35 @@ function buildAdjustSliders() {
       input.step = def.step;
       input.value = 0;
       input.setAttribute('aria-label', def.label);
+      setAdjustFill(input, def, 0);
       input.addEventListener('input', () => {
         if (!adjustBefore) adjustBefore = historyState();
+        const value = Number(input.value);
         row.removeAttribute('data-mixed');
-        output.textContent = formatAdjustValue(def, Number(input.value));
-        applyAdjustment(def.key, Number(input.value));
+        output.textContent = formatAdjustValue(def, value);
+        setAdjustFill(input, def, value);
+        applyAdjustment(def.key, value);
       });
       input.addEventListener('change', () => {
         if (!adjustBefore) return;
         const before = adjustBefore;
         adjustBefore = null;
         changed(before);
+        lastAdjustCommit = { input, time: performance.now(), before };
       });
       input.addEventListener('dblclick', () => {
-        const before = historyState();
+        const images = selectedImages();
+        if (!images.length) return;
+        const atDefault = images.every(item => !item.adjustments?.[def.key]);
+        const recent = lastAdjustCommit?.input === input && performance.now() - lastAdjustCommit.time < 500;
+        const before = recent ? lastAdjustCommit.before : historyState();
         input.value = 0;
         output.textContent = formatAdjustValue(def, 0);
+        setAdjustFill(input, def, 0);
         row.removeAttribute('data-mixed');
         applyAdjustment(def.key, 0);
+        if (atDefault) return;
+        if (recent) undoStack.pop();
         changed(before);
       });
       row.append(head, input);
@@ -854,6 +871,7 @@ function buildAdjustSliders() {
 }
 
 let adjustBefore = null;
+let lastAdjustCommit = null;
 
 function applyAdjustment(key, value) {
   for (const item of selectedImages()) {
@@ -882,6 +900,7 @@ function syncAdjustValues() {
       input.value = first;
       output.textContent = formatAdjustValue(def, first);
     }
+    setAdjustFill(input, def, Number(input.value));
   }
 }
 

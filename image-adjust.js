@@ -57,12 +57,13 @@ uniform float uSaturation;
 uniform float uVibrance;
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 void main() {
-  vec3 color = texture(uImage, vUV).rgb;
+  vec4 texel = texture(uImage, vUV);
+  vec3 color = texel.rgb;
   color.r *= 1.0 + 0.25 * uTemperature + 0.05 * uTint;
   color.b *= 1.0 - 0.25 * uTemperature + 0.05 * uTint;
   color.g *= 1.0 - 0.10 * uTint;
   color *= exp2(uExposure);
-  color = (color - 0.1 * uBlacks) / max(0.0001, 1.0 + 0.1 * uWhites - 0.1 * uBlacks);
+  color = color * (1.0 + 0.1 * uWhites) + 0.1 * uBlacks;
   float luma = dot(clamp(color, 0.0, 1.0), LUMA);
   color += uShadows * 0.5 * pow(1.0 - luma, 2.0);
   color += uHighlights * 0.5 * pow(luma, 2.0);
@@ -71,7 +72,7 @@ void main() {
   float chroma = max(max(color.r, color.g), color.b) - min(min(color.r, color.g), color.b);
   float vibrance = uVibrance * (1.0 - clamp(chroma, 0.0, 1.0));
   color = mix(vec3(grey), color, 1.0 + uSaturation + vibrance);
-  outColor = vec4(clamp(color, 0.0, 1.0), 1.0);
+  outColor = vec4(clamp(color, 0.0, 1.0), texel.a);
 }`;
 
 let adjustContextCache = null;
@@ -163,11 +164,12 @@ function removeAdjustLayer(item) {
   item.adjustLayer?.remove();
   item.adjustLayer = null;
   item.adjustKey = null;
+  if (item.media) item.media.style.visibility = '';
 }
 
 function refreshAdjustPreview(item) {
   if (!item.adjustments || !item.adjustLayer) return;
-  const source = item.src || item.offlinePreview;
+  const source = item.media?.currentSrc || item.media?.getAttribute('src') || item.src || item.offlinePreview;
   if (item.adjustUnsupported && item.adjustSourceKey === source) return;
   const key = source + '|' + JSON.stringify(item.adjustments);
   if (item.adjustKey === key && item.adjustLayer.width) return;
@@ -213,6 +215,7 @@ function syncAdjustLayer(item) {
       item.adjustLayer.setAttribute('aria-hidden', 'true');
       item.imageWindow.append(item.adjustLayer);
     }
+    item.media.style.visibility = 'hidden';
     const media = item.media;
     item.adjustLayer.style.width = media.style.width;
     item.adjustLayer.style.height = media.style.height;
