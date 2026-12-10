@@ -79,19 +79,21 @@ void main() {
   color += uShadows * 0.5 * pow(1.0 - luma, 2.0);
   color += uHighlights * 0.5 * pow(luma, 2.0);
   color = (color - 0.5) * (1.0 + uContrast) + 0.5;
-  float hueAngle = uHue * 3.14159265;
-  float cosHue = cos(hueAngle);
-  float sinHue = sin(hueAngle);
-  float hueY = dot(color, vec3(0.299, 0.587, 0.114));
-  float hueI = dot(color, vec3(0.596, -0.274, -0.322));
-  float hueQ = dot(color, vec3(0.211, -0.523, 0.312));
-  float rotatedI = hueI * cosHue - hueQ * sinHue;
-  float rotatedQ = hueI * sinHue + hueQ * cosHue;
-  color = vec3(
-    hueY + 0.956 * rotatedI + 0.621 * rotatedQ,
-    hueY - 0.272 * rotatedI - 0.647 * rotatedQ,
-    hueY - 1.106 * rotatedI + 1.703 * rotatedQ
-  );
+  if (abs(uHue) > 0.0001) {
+    float hueAngle = uHue * 3.14159265;
+    float cosHue = cos(hueAngle);
+    float sinHue = sin(hueAngle);
+    float hueY = dot(color, vec3(0.299, 0.587, 0.114));
+    float hueI = dot(color, vec3(0.596, -0.274, -0.322));
+    float hueQ = dot(color, vec3(0.211, -0.523, 0.312));
+    float rotatedI = hueI * cosHue - hueQ * sinHue;
+    float rotatedQ = hueI * sinHue + hueQ * cosHue;
+    color = vec3(
+      hueY + 0.956 * rotatedI + 0.621 * rotatedQ,
+      hueY - 0.272 * rotatedI - 0.647 * rotatedQ,
+      hueY - 1.106 * rotatedI + 1.703 * rotatedQ
+    );
+  }
   float grey = dot(color, LUMA);
   float chroma = max(max(color.r, color.g), color.b) - min(min(color.r, color.g), color.b);
   float vibrance = uVibrance * (1.0 - clamp(chroma, 0.0, 1.0));
@@ -192,8 +194,8 @@ function renderAdjustedToCanvas(source, adjustments, maxSide) {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   for (const key of ADJUST_KEYS) {
     const raw = adjustments?.[key] || 0;
-    const scale = key === 'exposure' ? 1 : key === 'hue' ? 180 : 100;
-    gl.uniform1f(uniforms[key], raw / scale);
+    const uniformScale = key === 'exposure' ? 1 : key === 'hue' ? 180 : 100;
+    gl.uniform1f(uniforms[key], raw / uniformScale);
   }
   gl.uniform2f(uniforms.texel, 1 / width, 1 / height);
   gl.uniform1f(uniforms.clarityRadius, Math.max(2, Math.min(width, height) * 0.004));
