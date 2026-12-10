@@ -190,12 +190,27 @@
       </div>
     </nav>
   </main>
+  <aside class="adjust-panel" id="adjust-panel" aria-label="Image adjustments" hidden>
+    <header class="adjust-panel-header">
+      <div>
+        <h2 class="adjust-panel-title" id="adjust-panel-title">Adjust image</h2>
+        <p class="adjust-panel-subtitle" id="adjust-panel-subtitle"></p>
+      </div>
+      <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="adjust-panel-close" type="button" aria-label="Close image adjustments"><i data-icon="close"></i></button>
+    </header>
+    <div class="adjust-panel-tools">
+      <button class="ui-btn ui-btn--sm ui-btn--ghost" id="adjust-compare" type="button">Before</button>
+      <button class="ui-btn ui-btn--sm ui-btn--ghost" id="adjust-reset" type="button">Reset all</button>
+    </div>
+    <div class="adjust-panel-body" id="adjust-sliders"></div>
+  </aside>
   <footer class="statusbar">
     <div id="board-status" role="status"></div>
     <div class="ui-toolbar" id="selection-actions" role="group" aria-label="Selection actions" hidden>
       <button class="ui-btn ui-btn--sm ui-btn--ghost" id="open-loop" data-action="trim" title="Edit video loop" hidden><i data-icon="repeat"></i>Loop</button>
       <button class="ui-btn ui-btn--sm ui-btn--ghost" id="review-motion" data-action="motion-review" hidden><i data-icon="motion-review"></i>Motion Review</button>
       <button class="ui-btn ui-btn--sm ui-btn--ghost" id="crop-image" data-action="image-crop" hidden><i data-icon="crop"></i>Crop</button>
+      <button class="ui-btn ui-btn--sm ui-btn--ghost" id="adjust-image" data-action="image-adjust" hidden><i data-icon="adjust"></i>Adjust</button>
       <button class="ui-btn ui-btn--sm ui-btn--ghost" id="extract-palette" data-action="palette" aria-label="Extract color palette" hidden><i data-icon="palette"></i>Palette</button>
       <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="drag-original" type="button" title="Drag original files out" aria-label="Drag original files out" hidden><i data-icon="open-link"></i></button>
       <button class="ui-btn ui-btn--sm ui-btn--ghost" id="selection-more" popovertarget="selection-menu" aria-label="Selection actions"><i data-icon="more"></i><span>Actions</span></button>
@@ -213,6 +228,7 @@
         <button class="ui-menu-item" id="open-original-selection" type="button" data-action="open-original" hidden><i data-icon="open-link"></i>Open original in browser</button>
         <details class="selection-menu-group" name="selection-action-group">
           <summary class="ui-menu-item"><i data-icon="image"></i><span>Image</span><i data-icon="chevron" class="ui-menu-sub-arrow"></i></summary>
+          <button class="ui-menu-item" id="menu-adjust-image" type="button" data-action="image-adjust"><i data-icon="adjust"></i><span>Adjust image…</span></button>
           <button class="ui-menu-item" id="menu-palette" type="button" data-action="palette"><i data-icon="palette"></i><span>Extract color palette</span></button>
           <button class="ui-menu-item" type="button" id="remove-background-action" data-action="remove-background" aria-haspopup="dialog" hidden><i data-icon="remove-background"></i>Remove Background…</button>
           <button class="ui-menu-item" type="button" data-action="image-rotate"><i data-icon="reload"></i>Rotate right</button>

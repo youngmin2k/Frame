@@ -24,6 +24,12 @@ const shelfTools = element('shelf-tools');
 const canvasToggle = element('canvas-only');
 const selectionMenu = element('selection-menu');
 const selectionStyle = element('selection-style');
+const adjustPanel = element('adjust-panel');
+const adjustPanelTitle = element('adjust-panel-title');
+const adjustPanelSubtitle = element('adjust-panel-subtitle');
+const adjustSliders = element('adjust-sliders');
+const adjustCompare = element('adjust-compare');
+let adjustOpen = false;
 const noteTranslateTarget = element('note-translate-target');
 const noteTranslateTargetLabel = element('note-translate-target-label');
 const noteTranslatePopover = element('note-translate-popover');
@@ -252,6 +258,7 @@ function refreshStatus() {
   element('menu-palette').querySelector('span').textContent = paletteLabel + '…';
   element('compress-video').hidden = !canCompress(single);
   element('crop-image').hidden = element('menu-crop').hidden = !image;
+  element('adjust-image').hidden = element('menu-adjust-image').hidden = !image;
   element('remove-background-action').hidden = !image || !api.removeBackground;
   for (const button of selectionMenu.querySelectorAll('[data-action="image-rotate"], [data-action="image-flip-x"], [data-action="image-flip-y"]')) {
     button.hidden = !image;
@@ -731,6 +738,49 @@ function styledSelection() {
   return item.type === 'text' || Object.hasOwn(shapeNames, item.shape) ? item : null;
 }
 
+function selectedImages() {
+  return items.filter(item => selected.has(item) && item.type === 'image');
+}
+
+function openAdjustPanel() {
+  if (!selectedImages().length) return;
+  adjustOpen = true;
+  syncAdjustPanel();
+}
+
+function closeAdjustPanel() {
+  adjustOpen = false;
+  adjustPanel.hidden = true;
+}
+
+function syncAdjustPanel() {
+  const images = selectedImages();
+  if (!images.length) {
+    adjustOpen = false;
+    adjustPanel.hidden = true;
+    return;
+  }
+  if (!adjustOpen) {
+    adjustPanel.hidden = true;
+    return;
+  }
+  adjustPanel.hidden = false;
+  adjustPanelTitle.textContent = images.length > 1 ? `Adjust ${images.length} images` : 'Adjust image';
+  adjustPanelSubtitle.textContent = images.map(item => item.name).join(', ');
+  syncAdjustValues();
+}
+
+element('adjust-panel-close').addEventListener('click', closeAdjustPanel);
+adjustPanel.addEventListener('keydown', event => {
+  if (event.key === 'Escape') closeAdjustPanel();
+});
+adjustCompare.addEventListener('pointerdown', () => document.body.classList.add('adjust-showing-original'));
+for (const type of ['pointerup', 'pointerleave', 'pointercancel']) {
+  adjustCompare.addEventListener(type, () => document.body.classList.remove('adjust-showing-original'));
+}
+
+function syncAdjustValues() {}
+
 function shapeCornerGeometry(item) {
   if (item?.shape !== 'rectangle' || item.node.hidden || editingNote) return null;
   const [first, , second] = item.points;
@@ -876,6 +926,7 @@ function refreshSelectionStyle() {
     cornerHandles.hidden = true;
     element('selected-note-translate').hidden = true;
     if (noteTranslatePopover.matches(':popover-open')) noteTranslatePopover.hidePopover();
+    syncAdjustPanel();
     return;
   }
   const shaped = item.type === 'drawing';
@@ -908,6 +959,7 @@ function refreshSelectionStyle() {
     }
   }
   positionSelectionStyle();
+  syncAdjustPanel();
 }
 
 const translationLanguages = [
@@ -5938,6 +5990,7 @@ async function run(action, value) {
       case 'palette': if (single?.type === 'image') await showPalette(single); break;
       case 'remove-background': showBackgroundRemoval(single); break;
       case 'image-export': if (single?.type === 'image' && api.exportImage) openImageExport(single); break;
+      case 'image-adjust': openAdjustPanel(); break;
       case 'image-crop': case 'image-reset': case 'image-rotate': case 'image-flip-x': case 'image-flip-y':
         await editImageView(single, action); break;
       case 'export-selection':
