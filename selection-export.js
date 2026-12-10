@@ -128,7 +128,10 @@ async function drawSelection(selection, options, captureVideo, cancelled) {
         }
         continue;
       }
-      const source = await exportCardSource(item, captureVideo, test);
+      let source = item.type === 'image' && typeof hasAdjustments === 'function' && hasAdjustments(item)
+        ? await adjustedImageSource(item)
+        : null;
+      if (!source) source = await exportCardSource(item, captureVideo, test);
       if (cancelled()) {
         if (source instanceof ImageBitmap) source.close();
         break;

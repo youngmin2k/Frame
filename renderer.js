@@ -263,7 +263,7 @@ function refreshStatus() {
   for (const button of selectionMenu.querySelectorAll('[data-action="image-rotate"], [data-action="image-flip-x"], [data-action="image-flip-y"]')) {
     button.hidden = !image;
   }
-  element('reset-image').hidden = !single?.imageView;
+  element('reset-image').hidden = !single?.imageView && !single?.adjustments;
   element('open-library-button').hidden = !api.scanLibrary;
   dragOriginal.hidden = !selectedOriginalPaths().length;
   const copyMedia = element('copy-media-image');
@@ -4130,7 +4130,8 @@ async function copyMediaImage(item) {
       (await captureNativeFrame(item)).blob;
   } else {
     const probe = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
-    const source = await exportCardSource(item, selectionVideoFrame, probe);
+    const adjusted = hasAdjustments(item) ? await adjustedImageSource(item) : null;
+    const source = adjusted || await exportCardSource(item, selectionVideoFrame, probe);
     if (!source) throw new Error('This image could not be read for copying.');
     blob = await encodeReferenceImage(source, item.imageView, 'png');
   }
@@ -4185,6 +4186,15 @@ function besideCard(item, width, height) {
 }
 
 async function exportImage(item, format, isCurrent) {
+  if (hasAdjustments(item)) {
+    const adjusted = await adjustedImageSource(item);
+    if (adjusted) {
+      const blob = await encodeReferenceImage(adjusted, item.imageView, format);
+      if (blob.size > 128 * 1024 * 1024) throw new Error('The image is too large to export.');
+      if (isCurrent()) return api.exportImage(blob, imageFilename(item.name, '', format));
+      return;
+    }
+  }
   const src = new URL(item.src || item.offlinePreview, document.baseURI);
   const matching = format === 'png' ? /\.png$/i : /\.jpe?g$/i;
   let blob;
@@ -4262,7 +4272,9 @@ imageExportForm.addEventListener('submit', async event => {
 });
 
 function encodeReferenceImage(source, imageView, format) {
-  const { width, height } = imageViewGeometry(source.naturalWidth, source.naturalHeight, imageView);
+  const naturalWidth = source.naturalWidth ?? source.width;
+  const naturalHeight = source.naturalHeight ?? source.height;
+  const { width, height } = imageViewGeometry(naturalWidth, naturalHeight, imageView);
   return encodeImage(source, Math.max(1, Math.round(width)), Math.max(1, Math.round(height)), format, imageView);
 }
 
@@ -4296,7 +4308,27 @@ async function editImageView(item, action) {
   }
   const current = item.imageView;
   if (action === 'image-crop') openImageCrop(item);
-  else if (action === 'image-reset') updateImageView(item, undefined);
+  else if (action === 'image-reset') {
+    if (!item.imageView && !item.adjustments) return;
+    const before = historyState();
+    delete item.adjustments;
+    const { naturalWidth, naturalHeight } = item.media;
+    const previous = imageViewGeometry(naturalWidth, naturalHeight, item.imageView);
+    const geometry = imageViewGeometry(naturalWidth, naturalHeight, undefined);
+    const scale = Math.min(item.width / previous.width, item.height / previous.height);
+    const width = Math.max(1, geometry.width * scale);
+    const height = Math.max(1, geometry.height * scale);
+    if (!isPositionLocked(item)) {
+      item.x += (item.width - width) / 2;
+      item.y += (item.height - height) / 2;
+      item.width = width;
+      item.height = height;
+    }
+    item.imageView = undefined;
+    renderItem(item);
+    syncAdjustPanel();
+    changed(before);
+  }
   else if (action === 'image-rotate') updateImageView(item, { ...current, rotation: (current?.rotation || 0) + 90 });
   else if (action === 'image-flip-x') updateImageView(item, { ...current, flipX: !current?.flipX });
   else if (action === 'image-flip-y') updateImageView(item, { ...current, flipY: !current?.flipY });

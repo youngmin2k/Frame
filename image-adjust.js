@@ -118,6 +118,7 @@ function renderAdjustedToCanvas(source, adjustments, maxSide) {
   const sourceWidth = source.naturalWidth || source.width;
   const sourceHeight = source.naturalHeight || source.height;
   if (!sourceWidth || !sourceHeight) return null;
+  maxSide = Math.min(maxSide, context.gl.getParameter(context.gl.MAX_TEXTURE_SIZE));
   const scale = Math.min(1, maxSide / Math.max(sourceWidth, sourceHeight));
   const width = Math.max(1, Math.round(sourceWidth * scale));
   const height = Math.max(1, Math.round(sourceHeight * scale));
