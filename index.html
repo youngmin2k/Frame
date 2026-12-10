@@ -190,19 +190,33 @@
       </div>
     </nav>
   </main>
-  <aside class="adjust-panel" id="adjust-panel" aria-label="Image adjustments" hidden>
-    <header class="adjust-panel-header">
-      <div>
-        <h2 class="adjust-panel-title" id="adjust-panel-title">Adjust image</h2>
-        <p class="adjust-panel-subtitle" id="adjust-panel-subtitle"></p>
+  <aside class="adjust-panel" id="adjust-panel" role="dialog" aria-label="Image adjustments" hidden>
+    <header class="adjust-panel-header" id="adjust-panel-handle">
+      <div class="adjust-panel-heading">
+        <span class="adjust-panel-mark" aria-hidden="true"><i data-icon="adjust"></i></span>
+        <div class="adjust-panel-labels">
+          <h2 class="adjust-panel-title" id="adjust-panel-title">Adjust image</h2>
+          <p class="adjust-panel-subtitle" id="adjust-panel-subtitle"></p>
+        </div>
       </div>
       <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="adjust-panel-close" type="button" aria-label="Close image adjustments"><i data-icon="close"></i></button>
     </header>
+    <div class="adjust-preview" id="adjust-preview">
+      <canvas id="adjust-preview-canvas" aria-hidden="true"></canvas>
+      <span class="adjust-preview-empty" id="adjust-preview-empty" hidden>Adjustments preview</span>
+      <span class="adjust-preview-badge" id="adjust-preview-badge" hidden></span>
+    </div>
     <div class="adjust-panel-tools">
-      <button class="ui-btn ui-btn--sm ui-btn--ghost" id="adjust-compare" type="button">Before</button>
+      <div class="ui-segmented" id="adjust-compare" role="group" aria-label="Compare with original">
+        <button class="ui-segmented-item" type="button" data-compare="adjusted" aria-pressed="true">Adjusted</button>
+        <button class="ui-segmented-item" type="button" data-compare="original" aria-pressed="false">Original</button>
+      </div>
       <button class="ui-btn ui-btn--sm ui-btn--ghost" id="adjust-reset" type="button">Reset all</button>
     </div>
     <div class="adjust-panel-body" id="adjust-sliders"></div>
+    <footer class="adjust-panel-footer">
+      <button class="ui-btn ui-btn--sm ui-btn--primary" id="adjust-done" type="button">Done</button>
+    </footer>
   </aside>
   <footer class="statusbar">
     <div id="board-status" role="status"></div>

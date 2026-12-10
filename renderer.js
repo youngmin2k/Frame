@@ -25,10 +25,14 @@ const canvasToggle = element('canvas-only');
 const selectionMenu = element('selection-menu');
 const selectionStyle = element('selection-style');
 const adjustPanel = element('adjust-panel');
+const adjustPanelHandle = element('adjust-panel-handle');
 const adjustPanelTitle = element('adjust-panel-title');
 const adjustPanelSubtitle = element('adjust-panel-subtitle');
 const adjustSliders = element('adjust-sliders');
 const adjustCompare = element('adjust-compare');
+const adjustPreviewCanvas = element('adjust-preview-canvas');
+const adjustPreviewEmpty = element('adjust-preview-empty');
+const adjustPreviewBadge = element('adjust-preview-badge');
 let adjustOpen = false;
 const noteTranslateTarget = element('note-translate-target');
 const noteTranslateTargetLabel = element('note-translate-target-label');
@@ -746,12 +750,16 @@ function selectedImages() {
 function openAdjustPanel() {
   if (!selectedImages().length) return;
   adjustOpen = true;
+  setAdjustCompare(false);
   syncAdjustPanel();
+  restoreAdjustPanelPosition();
+  scheduleAdjustPreview();
 }
 
 function closeAdjustPanel() {
   adjustOpen = false;
   adjustPanel.hidden = true;
+  setAdjustCompare(false);
   document.body.classList.remove('adjust-showing-original');
 }
 
@@ -767,19 +775,137 @@ function syncAdjustPanel() {
     return;
   }
   adjustPanel.hidden = false;
+  clampAdjustPanel();
   adjustPanelTitle.textContent = images.length > 1 ? `Adjust ${images.length} images` : 'Adjust image';
   adjustPanelSubtitle.textContent = images.map(item => item.name).join(', ');
   syncAdjustValues();
+  scheduleAdjustPreview();
+}
+
+const ADJUST_PANEL_POSITION_KEY = 'frame.adjust.panel';
+
+function clampAdjustPanel() {
+  const margin = 8;
+  const rect = adjustPanel.getBoundingClientRect();
+  const left = Math.min(Math.max(margin, rect.left), Math.max(margin, innerWidth - rect.width - margin));
+  const top = Math.min(Math.max(margin, rect.top), Math.max(margin, innerHeight - rect.height - margin));
+  adjustPanel.style.left = left + 'px';
+  adjustPanel.style.top = top + 'px';
+}
+
+function restoreAdjustPanelPosition() {
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(ADJUST_PANEL_POSITION_KEY) || 'null'); } catch {}
+  const rect = adjustPanel.getBoundingClientRect();
+  if (Number.isFinite(saved?.left) && Number.isFinite(saved?.top)) {
+    adjustPanel.style.left = saved.left + 'px';
+    adjustPanel.style.top = saved.top + 'px';
+  } else {
+    adjustPanel.style.left = Math.max(8, innerWidth - rect.width - 24) + 'px';
+    adjustPanel.style.top = '72px';
+  }
+  clampAdjustPanel();
+}
+
+let adjustDrag = null;
+adjustPanelHandle.addEventListener('pointerdown', event => {
+  if (event.button !== 0 || event.target.closest('button')) return;
+  const rect = adjustPanel.getBoundingClientRect();
+  adjustDrag = { pointer: event.pointerId, startX: event.clientX, startY: event.clientY, left: rect.left, top: rect.top };
+  adjustPanelHandle.setPointerCapture(event.pointerId);
+  adjustPanel.classList.add('dragging');
+  event.preventDefault();
+});
+adjustPanelHandle.addEventListener('pointermove', event => {
+  if (!adjustDrag || event.pointerId !== adjustDrag.pointer) return;
+  const margin = 8;
+  const left = Math.min(Math.max(margin, adjustDrag.left + event.clientX - adjustDrag.startX), Math.max(margin, innerWidth - adjustPanel.offsetWidth - margin));
+  const top = Math.min(Math.max(margin, adjustDrag.top + event.clientY - adjustDrag.startY), Math.max(margin, innerHeight - adjustPanel.offsetHeight - margin));
+  adjustPanel.style.left = left + 'px';
+  adjustPanel.style.top = top + 'px';
+});
+for (const type of ['pointerup', 'pointercancel']) {
+  adjustPanelHandle.addEventListener(type, event => {
+    if (!adjustDrag || event.pointerId !== adjustDrag.pointer) return;
+    adjustDrag = null;
+    adjustPanel.classList.remove('dragging');
+    localStorage.setItem(ADJUST_PANEL_POSITION_KEY, JSON.stringify({ left: adjustPanel.offsetLeft, top: adjustPanel.offsetTop }));
+  });
+}
+window.addEventListener('resize', () => { if (!adjustPanel.hidden) clampAdjustPanel(); });
+
+let adjustOriginal = false;
+function setAdjustCompare(original) {
+  adjustOriginal = original;
+  for (const button of adjustCompare.querySelectorAll('[data-compare]')) {
+    button.setAttribute('aria-pressed', String((button.dataset.compare === 'original') === original));
+  }
+  document.body.classList.toggle('adjust-showing-original', original);
+  scheduleAdjustPreview();
+}
+adjustCompare.addEventListener('click', event => {
+  const button = event.target.closest('[data-compare]');
+  if (button) setAdjustCompare(button.dataset.compare === 'original');
+});
+
+let adjustPreviewFrame = 0;
+function scheduleAdjustPreview() {
+  if (!adjustOpen || adjustPreviewFrame) return;
+  adjustPreviewFrame = requestAnimationFrame(() => {
+    adjustPreviewFrame = 0;
+    renderAdjustPreview();
+  });
+}
+
+function adjustPreviewSource(item) {
+  const media = item.media;
+  if (!media?.naturalWidth) return null;
+  const key = media.currentSrc || media.getAttribute('src') || '';
+  if (item.adjustPanelSource && item.adjustPanelSourceKey === key) return item.adjustPanelSource;
+  const scale = Math.min(1, 1024 / Math.max(media.naturalWidth, media.naturalHeight));
+  const proxy = document.createElement('canvas');
+  proxy.width = Math.max(1, Math.round(media.naturalWidth * scale));
+  proxy.height = Math.max(1, Math.round(media.naturalHeight * scale));
+  try {
+    proxy.getContext('2d').drawImage(media, 0, 0, proxy.width, proxy.height);
+  } catch {
+    return null;
+  }
+  item.adjustPanelSource = proxy;
+  item.adjustPanelSourceKey = key;
+  return proxy;
+}
+
+function renderAdjustPreview() {
+  if (!adjustOpen || adjustPanel.hidden) return;
+  const images = selectedImages();
+  if (!images.length) return;
+  const source = adjustPreviewSource(images[0]);
+  adjustPreviewEmpty.hidden = Boolean(source);
+  adjustPreviewBadge.hidden = images.length < 2;
+  adjustPreviewBadge.textContent = `${images.length} images`;
+  if (!source) return;
+  const output = renderAdjustedToCanvas(source, adjustOriginal ? null : images[0].adjustments, 1024);
+  if (!output) return;
+  const rect = adjustPreviewCanvas.getBoundingClientRect();
+  const dpr = Math.min(2, devicePixelRatio || 1);
+  const width = Math.max(1, Math.round(rect.width * dpr));
+  const height = Math.max(1, Math.round(rect.height * dpr));
+  if (adjustPreviewCanvas.width !== width) adjustPreviewCanvas.width = width;
+  if (adjustPreviewCanvas.height !== height) adjustPreviewCanvas.height = height;
+  const context = adjustPreviewCanvas.getContext('2d');
+  context.clearRect(0, 0, width, height);
+  const scale = Math.min(width / output.width, height / output.height);
+  const drawWidth = Math.max(1, output.width * scale);
+  const drawHeight = Math.max(1, output.height * scale);
+  context.drawImage(output, (width - drawWidth) / 2, (height - drawHeight) / 2, drawWidth, drawHeight);
 }
 
 element('adjust-panel-close').addEventListener('click', closeAdjustPanel);
+element('adjust-done').addEventListener('click', closeAdjustPanel);
 adjustPanel.addEventListener('keydown', event => {
   if (event.key === 'Escape') closeAdjustPanel();
 });
-adjustCompare.addEventListener('pointerdown', () => document.body.classList.add('adjust-showing-original'));
-for (const type of ['pointerup', 'pointerleave', 'pointercancel']) {
-  adjustCompare.addEventListener(type, () => document.body.classList.remove('adjust-showing-original'));
-}
 buildAdjustSliders();
 element('adjust-reset').addEventListener('click', () => {
   const images = selectedImages();
@@ -790,6 +916,7 @@ element('adjust-reset').addEventListener('click', () => {
     syncAdjustLayer(item);
   }
   syncAdjustValues();
+  scheduleAdjustPreview();
   changed(before);
 });
 
@@ -878,6 +1005,7 @@ function applyAdjustment(key, value) {
     item.adjustments = normalizeAdjustments({ ...item.adjustments, [key]: value });
     syncAdjustLayer(item);
   }
+  scheduleAdjustPreview();
 }
 
 function syncAdjustValues() {
