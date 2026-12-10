@@ -10,18 +10,26 @@ function createFrameSelectionExporter(dialog, { captureVideo, encodeCanvas, save
   const submit = dialog.querySelector('#selection-export-submit');
   let selection;
   let exporting = false;
+  let boardBackground = '#161616';
 
   function options() {
     const padding = paddingField.valueAsNumber;
     const { left, top, right, bottom } = selection.bounds;
+    const blended = selection.cards.some(card => card.item.type === 'image' && card.item.blendMode);
     return { padding, width: Math.ceil(right - left) + 2 * padding, height: Math.ceil(bottom - top) + 2 * padding,
-      format: format.value, white: background.value === 'white' || format.value === 'jpg' };
+      format: format.value,
+      white: format.value === 'jpg' || background.value === 'white',
+      board: background.value === 'board' || (blended && background.value === 'transparent'),
+      blended };
   }
 
   function update() {
     if (!selection) return;
-    background.options[0].disabled = format.value === 'jpg';
+    const blended = selection.cards.some(card => card.item.type === 'image' && card.item.blendMode);
+    background.options[0].disabled = blended || format.value === 'jpg';
+    background.options[2].disabled = false;
     if (format.value === 'jpg') background.value = 'white';
+    else if (blended && background.value === 'transparent') background.value = 'board';
     const { width, height } = options();
     const validPadding = paddingField.validity.valid;
     const fits = width <= 16384 && height <= 16384 && width * height <= 64000000;
@@ -44,7 +52,7 @@ function createFrameSelectionExporter(dialog, { captureVideo, encodeCanvas, save
     dimensions.textContent = 'Rendering selection…';
     try {
       const theme = getComputedStyle(dialog);
-      const { canvas, placeholders } = await drawSelection(current, { ...config, surface: theme.backgroundColor, foreground: theme.color },
+      const { canvas, placeholders } = await drawSelection(current, { ...config, blendSurface: boardBackground, surface: theme.backgroundColor, foreground: theme.color },
         captureVideo, () => selection !== current || !dialog.open);
       if (selection !== current || !dialog.open) return;
       const blob = await encodeCanvas(canvas, config.format);
@@ -70,8 +78,9 @@ function createFrameSelectionExporter(dialog, { captureVideo, encodeCanvas, save
   });
 
   return {
-    open(items, bounds, scale) {
+    open(items, bounds, scale, background) {
       if (exporting || !items.length) return;
+      boardBackground = background || '#161616';
       selection = { bounds, scale, cards: items.map(item => ({ item, x: item.x, y: item.y, width: item.width, height: item.height })) };
       update();
       dialog.showModal();
@@ -87,6 +96,9 @@ async function drawSelection(selection, options, captureVideo, cancelled) {
   if (!context) throw new Error('The selection is too large to render.');
   if (options.white) {
     context.fillStyle = '#fff';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+  } else if (options.board) {
+    context.fillStyle = options.blendSurface;
     context.fillRect(0, 0, canvas.width, canvas.height);
   }
   await document.fonts.ready;
@@ -109,6 +121,9 @@ async function drawSelection(selection, options, captureVideo, cancelled) {
       context.beginPath();
       context.roundRect(0, 0, width, height, Math.min(radius, width / 2, height / 2));
       context.clip();
+      if (item.type === 'image' && item.blendMode) {
+        context.globalCompositeOperation = item.blendMode;
+      }
       if (item.type === 'text') {
         context.fillStyle = item.noteFill || unselectedNoteColor(item.media);
         context.fillRect(0, 0, width, height);

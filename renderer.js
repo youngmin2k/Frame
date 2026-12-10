@@ -6628,7 +6628,7 @@ async function run(action, value) {
       case 'image-crop': case 'image-reset': case 'image-rotate': case 'image-flip-x': case 'image-flip-y':
         await editImageView(single, action); break;
       case 'export-selection':
-        if (api.exportImage && selected.size) selectionExporter.open(items.filter(item => selected.has(item)), boundsOf(selected), view.scale);
+        if (api.exportImage && selected.size) selectionExporter.open(items.filter(item => selected.has(item)), boundsOf(selected), view.scale, getComputedStyle(board).backgroundColor);
         break;
       case 'video-snapshot': await captureVideoFrame(single); break;
       case 'loop-snapshot': await captureVideoFrame(loopItem); break;
