@@ -23,6 +23,15 @@ pub(crate) fn offline_preview(value: &Value) -> Option<&str> {
         .then_some(url)
 }
 
+const BLEND_MODES: &[&str] = &[
+    "multiply", "screen", "overlay", "soft-light", "hard-light",
+    "darken", "lighten", "difference", "luminosity",
+];
+
+fn blend_mode(value: &Value) -> Option<&str> {
+    value.as_str().filter(|mode| BLEND_MODES.contains(mode))
+}
+
 fn image_view(value: &Value) -> Option<Value> {
     value.as_object()?;
     let crop = &value["crop"];
@@ -533,6 +542,9 @@ pub fn items(
                 if let Some(adjustments) = adjustments(&entry["adjustments"]) {
                     result["adjustments"] = adjustments;
                 }
+                if let Some(mode) = blend_mode(&entry["blendMode"]) {
+                    result["blendMode"] = json!(mode);
+                }
             }
             for field in ["sectionId", "groupId"] {
                 if let Some(id) = entry[field]
@@ -638,5 +650,15 @@ mod tests {
         assert!(parsed.get("tint").is_none());
         assert!(adjustments(&json!({})).is_none());
         assert!(adjustments(&json!({ "exposure": 0, "contrast": 0 })).is_none());
+    }
+
+    #[test]
+    fn keeps_only_known_blend_modes() {
+        assert_eq!(blend_mode(&json!("multiply")), Some("multiply"));
+        assert_eq!(blend_mode(&json!("soft-light")), Some("soft-light"));
+        assert_eq!(blend_mode(&json!("luminosity")), Some("luminosity"));
+        assert_eq!(blend_mode(&json!("normal")), None);
+        assert_eq!(blend_mode(&json!("bogus")), None);
+        assert_eq!(blend_mode(&json!(3)), None);
     }
 }

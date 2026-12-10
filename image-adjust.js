@@ -35,6 +35,18 @@ function hasAdjustments(item) {
   return item?.type === 'image' && Boolean(item.adjustments);
 }
 
+const BLEND_MODES = [
+  ['normal', 'Normal'], ['multiply', 'Multiply'], ['screen', 'Screen'], ['overlay', 'Overlay'],
+  ['soft-light', 'Soft Light'], ['hard-light', 'Hard Light'], ['darken', 'Darken'], ['lighten', 'Lighten'],
+  ['difference', 'Difference'], ['luminosity', 'Luminosity'],
+];
+
+function normalizeBlendMode(value) {
+  return typeof value === 'string' && value !== 'normal' && BLEND_MODES.some(([mode]) => mode === value)
+    ? value
+    : undefined;
+}
+
 const ADJUST_VERTEX = `#version 300 es
 in vec2 aPos;
 out vec2 vUV;

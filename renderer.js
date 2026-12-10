@@ -2213,6 +2213,7 @@ function renderItem(item) {
   if (item.type === 'image') {
     renderImageView(item);
     syncAdjustLayer(item);
+    item.node.style.mixBlendMode = item.blendMode || '';
   }
   if (selected.size > 1 && selected.has(item) && !selectionFrameUpdate) {
     selectionFrameUpdate = requestAnimationFrame(() => {
@@ -2871,6 +2872,7 @@ function addItem(data, position, id = ++nextID) {
     offlinePreview: validOfflinePreview(data.offlinePreview) ? data.offlinePreview : undefined,
     imageView: data.type === 'image' ? normalizeImageView(data.imageView) : undefined,
     adjustments: data.type === 'image' ? normalizeAdjustments(data.adjustments) : undefined,
+    blendMode: data.type === 'image' ? normalizeBlendMode(data.blendMode) : undefined,
     sectionId,
     sectionScale: sectionId && Number.isFinite(data.sectionScale) && data.sectionScale >= 0.000001 && data.sectionScale < 1 ? data.sectionScale : undefined,
     width: data.width || ({ text: 240, tiktok: 216, website: 400 }[data.type] || 320),
@@ -3123,13 +3125,14 @@ function addItem(data, position, id = ++nextID) {
 function referenceSnapshot(item) {
   const { type, path, x, y, width, height, points, stroke, lineWidth, opacity, shape, fill, outline, cornerRadius,
     loopPairs, activeLoopPair, loopEnabled, videoNotes, textColor, textSize, noteFill, textBold, textAlign, shapeLabel, palette, groupId, sourceUrl,
-    tags, locked, offlinePreview, sectionScale, imageView, adjustments } = item;
+    tags, locked, offlinePreview, sectionScale, imageView, adjustments, blendMode } = item;
   const sourcedMedia = type === 'image' ? isPinterestLink(path) :
     isVideo(item) && (isPinterestLink(path) || isXPostLink(path));
   return { type, path, x, y, width, height, points, stroke, lineWidth, opacity, shape, fill, outline, cornerRadius: cornerRadius || undefined,
     loopPairs, activeLoopPair, loopEnabled, videoNotes, textColor, textSize, noteFill, textBold, textAlign, shapeLabel, palette, groupId, sourceUrl,
     tags: tags?.length ? tags : undefined, locked: locked === true || undefined, offlinePreview, sectionId: item.sectionId, sectionScale, imageView,
     adjustments: type === 'image' ? adjustments : undefined,
+    blendMode: type === 'image' ? blendMode : undefined,
     ...(type === 'website' && { name: item.name, thumbnail: item.thumbnail }),
     ...(sourcedMedia && { name: item.name, src: item.src, thumbnail: item.thumbnail }) };
 }
