@@ -1353,8 +1353,10 @@ function setBlendMode(mode) {
   for (const item of images) {
     item.blendMode = next;
     item.node.style.mixBlendMode = item.blendMode || '';
+    item.node.toggleAttribute('data-blend', Boolean(item.blendMode));
   }
   syncBlendMenu();
+  renderSelectionFrame();
   changed(before);
 }
 
@@ -2105,7 +2107,10 @@ function renderSelectionFrame() {
   if (gesture?.sectionMove?.offset) return;
   const references = [...selected].filter(item => !selectedSections.has(item.sectionId));
   const boxes = [...selectedSections].map(organization.sectionDisplayBox).filter(Boolean);
-  selectionFrame.hidden = references.length + boxes.length < 2;
+  const count = references.length + boxes.length;
+  const blendedSingle = count === 1 && Boolean(references[0]?.blendMode);
+  selectionFrame.hidden = count < 2 && !blendedSingle;
+  selectionFrame.toggleAttribute('data-single', blendedSingle);
   if (selectionFrame.hidden) return;
   selectionFrame.toggleAttribute('data-locked', Boolean(boxes.length) || references.some(isPositionLocked));
   const { left, top, right, bottom } = boundsOf([...references, ...boxes]);
@@ -2291,8 +2296,9 @@ function renderItem(item) {
     renderImageView(item);
     syncAdjustLayer(item);
     item.node.style.mixBlendMode = item.blendMode || '';
+    item.node.toggleAttribute('data-blend', Boolean(item.blendMode));
   }
-  if (selected.size > 1 && selected.has(item) && !selectionFrameUpdate) {
+  if (selected.has(item) && !selectionFrameUpdate && (selected.size > 1 || !selectionFrame.hidden)) {
     selectionFrameUpdate = requestAnimationFrame(() => {
       selectionFrameUpdate = 0;
       renderSelectionFrame();

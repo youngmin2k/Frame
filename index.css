@@ -549,13 +549,15 @@ body.adjust-showing-original .reference .image-window img { visibility: visible 
 }
 .poster-error .preview-button { background: var(--ui-surface); pointer-events: auto; }
 .reference.selected { outline: calc(1.5px / var(--scale)) solid var(--ui-primary); outline-offset: var(--selection-outline-gap); }
+.reference.selected[data-blend]:not(.search-target) { outline: none; }
 .reference.search-target { outline-width: calc(2.5px / var(--scale)); }
 #selection-frame {
   position: absolute; z-index: 2147483647; pointer-events: none;
   outline: calc(1px / var(--scale)) solid var(--ui-primary);
   outline-offset: var(--selection-outline-gap); border-radius: var(--reference-radius);
 }
-.board[data-tool="select"]:not(.space) #selection-frame:not([data-locked]) .resize-handle { display: block; pointer-events: auto; }
+#selection-frame[data-single] { outline-width: calc(1.5px / var(--scale)); }
+.board[data-tool="select"]:not(.space) #selection-frame:not([data-locked], [data-single]) .resize-handle { display: block; pointer-events: auto; }
 .canvas-only #selection-frame { display: none; }
 body.canvas-only { grid-template-rows: minmax(0, 1fr); }
 .canvas-only :is(.titlebar, .tool-shelf, .selection-style, #loop-panel, #empty),
