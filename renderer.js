@@ -6328,6 +6328,12 @@ document.addEventListener('keydown', event => {
   }
   if (openDialog) return;
   if (typing) {
+    const sliderUndo = (action === 'undo' || action === 'redo') && event.target.matches('input[type="range"]');
+    if (sliderUndo) {
+      event.preventDefault();
+      if (!event.repeat) run(action);
+      return;
+    }
     if (editingNote && (key === 'escape' || (key === 'enter' && modifier))) {
       event.preventDefault();
       finishNote(key === 'escape');
