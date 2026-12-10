@@ -1,4 +1,14 @@
 {
+  "2.9.35": [
+    "Adjust Image now opens on the right of the canvas with Light, Color, and Detail controls. Use Hue, Clarity, and Sharpen, type exact values, or preview the image in grayscale.",
+    "Copy and paste adjustment settings or save reusable presets. Adjust several images together, check luminance in the optional histogram, and undo edits from the panel.",
+    "Choose an image blend mode and see its name on the Adjust Image panel. Blend modes and image adjustments carry through to supported exports.",
+    "View PDF pages, scroll text and Markdown, and preview CSV and TSV as tables. Frame also previews EXR and supported HEIC, RAW, Office, and design files while keeping their originals in the board.",
+    "Recognize more media containers, including MKV and AVI. Where the source codec supports conversion, create a separate playback copy and keep the original video on the board.",
+    "Paste embedded images from browser documents, keep available GIF data and original clipboard image bytes, and paste static SVG as vector art. For Figma layers, use Copy as PNG or Copy as SVG.",
+    "Show source images when they are available and use saved offline previews as a fallback. Adjusted previews gain detail as you zoom in, and imported Pinterest boards prefer original images when provided.",
+    "Open large canvases with fewer layout passes, reduce work while dragging many cards, and combine rapid image adjustment inputs into one preview update per frame."
+  ],
   "2.9.34": [
     "The note translation language picker now shows which language packs are already downloaded, with buttons to download or remove individual packs or clear the translation cache.",
     "Uninstalling Frame removes only its browser translation cache while keeping your boards and recovery data intact."
