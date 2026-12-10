@@ -1664,6 +1664,11 @@ function toggleCanvasOnly() {
   refreshCanvasToggleHint();
   setIcon(canvasToggle.querySelector('i'), canvasOnly ? 'show-interface' : 'hide-interface');
   if (canvasOnly) {
+    if (adjustGrayscale.checked) {
+      adjustGrayscale.checked = false;
+      applyGrayscalePreview();
+      scheduleAdjustPreview();
+    }
     if (tool !== 'select' && tool !== 'hand') setTool('select');
     setModelOrbit(null);
   }
