@@ -7,6 +7,8 @@ const ADJUST_DEFS = [
   { key: 'shadows', label: 'Shadows', min: -100, max: 100, step: 1, group: 'light' },
   { key: 'whites', label: 'Whites', min: -100, max: 100, step: 1, group: 'light' },
   { key: 'blacks', label: 'Blacks', min: -100, max: 100, step: 1, group: 'light' },
+  { key: 'clarity', label: 'Clarity', min: -100, max: 100, step: 1, group: 'detail' },
+  { key: 'sharpen', label: 'Sharpen', min: -100, max: 100, step: 1, group: 'detail' },
   { key: 'temperature', label: 'Temperature', min: -100, max: 100, step: 1, group: 'color' },
   { key: 'tint', label: 'Tint', min: -100, max: 100, step: 1, group: 'color' },
   { key: 'saturation', label: 'Saturation', min: -100, max: 100, step: 1, group: 'color' },

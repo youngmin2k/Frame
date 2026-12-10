@@ -930,12 +930,12 @@ function setAdjustFill(input, def, value) {
 
 function buildAdjustSliders() {
   const fragment = document.createDocumentFragment();
-  for (const group of ['light', 'color']) {
+  for (const group of ['light', 'color', 'detail']) {
     const section = document.createElement('section');
     section.className = 'adjust-group';
     const title = document.createElement('h3');
     title.className = 'adjust-group-title';
-    title.textContent = group === 'light' ? 'Light' : 'Color';
+    title.textContent = group === 'light' ? 'Light' : group === 'color' ? 'Color' : 'Detail';
     section.append(title);
     for (const def of ADJUST_DEFS.filter(entry => entry.group === group)) {
       const row = document.createElement('label');

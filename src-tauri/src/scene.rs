@@ -51,7 +51,8 @@ fn adjustments(value: &Value) -> Option<Value> {
     let mut result = serde_json::Map::new();
     for (key, limit) in [
         ("exposure", 5.0), ("contrast", 100.0), ("highlights", 100.0), ("shadows", 100.0),
-        ("whites", 100.0), ("blacks", 100.0), ("temperature", 100.0), ("tint", 100.0),
+        ("whites", 100.0), ("blacks", 100.0), ("clarity", 100.0), ("sharpen", 100.0),
+        ("temperature", 100.0), ("tint", 100.0),
         ("saturation", 100.0), ("vibrance", 100.0),
     ] {
         if let Some(number) = source.get(key).and_then(Value::as_f64).filter(|number| number.is_finite()) {
@@ -623,12 +624,15 @@ mod tests {
     #[test]
     fn keeps_valid_adjustments_and_clamps_extremes() {
         let parsed = adjustments(&json!({
-            "exposure": 1.5, "contrast": 250, "saturation": -20, "bogus": 3, "tint": "x"
+            "exposure": 1.5, "contrast": 250, "saturation": -20, "bogus": 3, "tint": "x",
+            "clarity": 150, "sharpen": -20
         }))
         .unwrap();
         assert_eq!(parsed["exposure"], json!(1.5));
         assert_eq!(parsed["contrast"], json!(100.0));
         assert_eq!(parsed["saturation"], json!(-20.0));
+        assert_eq!(parsed["clarity"], json!(100.0));
+        assert_eq!(parsed["sharpen"], json!(-20.0));
         assert!(parsed.get("bogus").is_none());
         assert!(parsed.get("tint").is_none());
         assert!(adjustments(&json!({})).is_none());
