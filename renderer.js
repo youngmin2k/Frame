@@ -751,6 +751,7 @@ function openAdjustPanel() {
 function closeAdjustPanel() {
   adjustOpen = false;
   adjustPanel.hidden = true;
+  document.body.classList.remove('adjust-showing-original');
 }
 
 function syncAdjustPanel() {
@@ -778,8 +779,111 @@ adjustCompare.addEventListener('pointerdown', () => document.body.classList.add(
 for (const type of ['pointerup', 'pointerleave', 'pointercancel']) {
   adjustCompare.addEventListener(type, () => document.body.classList.remove('adjust-showing-original'));
 }
+buildAdjustSliders();
+element('adjust-reset').addEventListener('click', () => {
+  const images = selectedImages();
+  if (!images.length) return;
+  const before = historyState();
+  for (const item of images) {
+    delete item.adjustments;
+    syncAdjustLayer(item);
+  }
+  syncAdjustValues();
+  changed(before);
+});
 
-function syncAdjustValues() {}
+function formatAdjustValue(def, value) {
+  if (def.key === 'exposure') return value.toFixed(2);
+  return value > 0 ? `+${Math.round(value)}` : String(Math.round(value));
+}
+
+function buildAdjustSliders() {
+  const fragment = document.createDocumentFragment();
+  for (const group of ['light', 'color']) {
+    const section = document.createElement('section');
+    section.className = 'adjust-group';
+    const title = document.createElement('h3');
+    title.className = 'adjust-group-title';
+    title.textContent = group === 'light' ? 'Light' : 'Color';
+    section.append(title);
+    for (const def of ADJUST_DEFS.filter(entry => entry.group === group)) {
+      const row = document.createElement('label');
+      row.className = 'adjust-row';
+      row.dataset.adjust = def.key;
+      const head = document.createElement('span');
+      head.className = 'adjust-row-head';
+      const name = document.createElement('span');
+      name.textContent = def.label;
+      const output = document.createElement('output');
+      output.textContent = formatAdjustValue(def, 0);
+      head.append(name, output);
+      const input = document.createElement('input');
+      input.type = 'range';
+      input.className = 'ui-range';
+      input.min = def.min;
+      input.max = def.max;
+      input.step = def.step;
+      input.value = 0;
+      input.setAttribute('aria-label', def.label);
+      input.addEventListener('input', () => {
+        if (!adjustBefore) adjustBefore = historyState();
+        row.removeAttribute('data-mixed');
+        output.textContent = formatAdjustValue(def, Number(input.value));
+        applyAdjustment(def.key, Number(input.value));
+      });
+      input.addEventListener('change', () => {
+        if (!adjustBefore) return;
+        const before = adjustBefore;
+        adjustBefore = null;
+        changed(before);
+      });
+      input.addEventListener('dblclick', () => {
+        const before = historyState();
+        input.value = 0;
+        output.textContent = formatAdjustValue(def, 0);
+        row.removeAttribute('data-mixed');
+        applyAdjustment(def.key, 0);
+        changed(before);
+      });
+      row.append(head, input);
+      section.append(row);
+    }
+    fragment.append(section);
+  }
+  adjustSliders.append(fragment);
+}
+
+let adjustBefore = null;
+
+function applyAdjustment(key, value) {
+  for (const item of selectedImages()) {
+    item.adjustments = normalizeAdjustments({ ...item.adjustments, [key]: value });
+    syncAdjustLayer(item);
+  }
+}
+
+function syncAdjustValues() {
+  const images = selectedImages();
+  if (!images.length) return;
+  for (const def of ADJUST_DEFS) {
+    const row = adjustSliders.querySelector(`[data-adjust="${def.key}"]`);
+    if (!row) continue;
+    const values = images.map(item => item.adjustments?.[def.key] || 0);
+    const first = values[0];
+    const mixed = values.some(value => Math.abs(value - first) > 0.0001);
+    const input = row.querySelector('input');
+    const output = row.querySelector('output');
+    if (mixed) {
+      row.setAttribute('data-mixed', '');
+      input.value = 0;
+      output.textContent = '—';
+    } else {
+      row.removeAttribute('data-mixed');
+      input.value = first;
+      output.textContent = formatAdjustValue(def, first);
+    }
+  }
+}
 
 function shapeCornerGeometry(item) {
   if (item?.shape !== 'rectangle' || item.node.hidden || editingNote) return null;
