@@ -25,6 +25,7 @@ const canvasToggle = element('canvas-only');
 const selectionMenu = element('selection-menu');
 const selectionStyle = element('selection-style');
 const layoutGapHandles = element('layout-gap-handles');
+const layoutInsertGuide = element('layout-insert-guide');
 const maximumLayoutGap = 512;
 const autoLayoutWaiting = 'Waiting for image sizes…';
 let pendingAutoLayout;
@@ -829,7 +830,14 @@ function commitAutoLayout({ groups, cards, sectionId }) {
   const before = historyState();
   const layoutId = current?.layoutId ?? crypto.randomUUID();
   for (const card of cards) Object.assign(card, { layoutId, layoutGap: gap, autoSize: false });
-  for (const { item, x, y, width, height, scale } of updates) {
+  applyAutoLayoutPositions(updates);
+  revealAutoLayout(plan.box);
+  setSelection(cards);
+  changed(before);
+}
+
+function applyAutoLayoutPositions(positions) {
+  for (const { item, x, y, width, height, scale } of positions) {
     Object.assign(item, { x, y, autoSize: false });
     if (Math.abs(item.width - width) <= 1e-8 && Math.abs(item.height - height) <= 1e-8) {
       renderItemPosition(item);
@@ -842,9 +850,6 @@ function commitAutoLayout({ groups, cards, sectionId }) {
     renderItem(item);
     restyleResizedCard(item);
   }
-  revealAutoLayout(plan.box);
-  setSelection(cards);
-  changed(before);
 }
 
 function removeAutoLayout() {
@@ -889,13 +894,33 @@ function autoLayoutCardBox(item) {
     width: visibleWidth, height: visibleHeight };
 }
 
+function layoutUnit(surfaces) {
+  const unit = referenceUnit(surfaces);
+  const shortest = surfaces.reduce((min, card) => Math.min(min, card.width, card.height), Infinity);
+  return { ...unit, minHeight: unit.height / shortest };
+}
+
+function layoutCardSurface(item) {
+  return { item, ...autoLayoutCardBox(item) };
+}
+
+function placeLayoutUnit(unit, x, y, scale) {
+  return unit.cards.map(surface => ({
+    item: surface.item, scale,
+    x: x + (surface.x - unit.x) * scale, y: y + (surface.y - unit.y) * scale,
+    width: surface.width * scale, height: surface.height * scale,
+  }));
+}
+
+function placeLayoutRows(layout, origin) {
+  return layout.positions.flatMap(({ unit, x, y, scale }) => placeLayoutUnit(unit, origin.x + x, origin.y + y, scale));
+}
+
 function autoLayoutPlan(state, width, gap) {
   const units = state.groups.map(cards => {
-    const surfaces = cards.map(item => ({ item, ...autoLayoutCardBox(item) }));
-    const unit = referenceUnit(surfaces);
+    const unit = layoutUnit(cards.map(layoutCardSurface));
     const { left, top } = boundsOf(cards);
-    const shortest = surfaces.reduce((min, card) => Math.min(min, card.width, card.height), Infinity);
-    return { ...unit, orderX: left, orderY: top, minHeight: unit.height / shortest };
+    return { ...unit, orderX: left, orderY: top };
   });
   const layout = justifiedReferenceLayout(units, width, gap);
   if (!layout) return 'There is not enough width to arrange these references.';
@@ -918,12 +943,146 @@ function autoLayoutPlan(state, width, gap) {
       'There is no room to arrange these cards around the other references.';
   }
   const box = { ...group, ...origin };
-  const positions = layout.positions.flatMap(({ unit, x, y, scale }) => unit.cards.map(surface => ({
-    item: surface.item, scale,
-    x: box.x + x + (surface.x - unit.x) * scale, y: box.y + y + (surface.y - unit.y) * scale,
-    width: surface.width * scale, height: surface.height * scale,
-  })));
-  return { box, positions };
+  return { box, positions: placeLayoutRows(layout, box) };
+}
+
+function snapshotAutoLayouts(keys) {
+  const cards = items.filter(item => !item.node.hidden && item.layoutId && (!keys || keys.has(layoutKey(item))));
+  return groupedReferences(cards, layoutKey).map(members => {
+    const units = groupedReferences(members, item => item.groupId).map(group => layoutUnit(group.map(layoutCardSurface)));
+    const box = referenceUnit(units);
+    const [first] = members;
+    return { ...box, members, rows: referenceLayoutRows(units), key: layoutKey(first), id: first.layoutId,
+      sectionId: first.sectionId, gap: first.layoutGap ?? sectionCardGap, locked: members.some(isPositionLocked) };
+  });
+}
+
+function planLayoutEdit(layout, removing, insertion, incoming = []) {
+  let firstRow = insertion?.rowIndex ?? layout.rows.length;
+  const edited = [];
+  for (const [rowIndex, row] of layout.rows.entries()) {
+    const units = [];
+    for (let column = 0; column <= row.length; column++) {
+      if (rowIndex === insertion?.rowIndex && column === insertion.column) units.push(...incoming);
+      const unit = row[column];
+      if (!unit) continue;
+      const kept = unit.cards.filter(surface => !removing.has(surface.item));
+      if (kept.length < unit.cards.length) firstRow = Math.min(firstRow, rowIndex);
+      if (kept.length) units.push(kept.length === unit.cards.length ? unit : layoutUnit(kept));
+    }
+    edited.push(units);
+  }
+  const suffix = edited.slice(firstRow).flat();
+  if (!suffix.length) return { layout, positions: [] };
+  const result = justifiedReferenceLayout(suffix, layout.width, layout.gap, true);
+  if (!result) return null;
+  const origin = { x: layout.x, y: layout.rows[firstRow][0].y };
+  return { layout, positions: placeLayoutRows(result, origin) };
+}
+
+function layoutEditsFit(edits, excluded) {
+  if (edits.some(edit => !edit)) return false;
+  const moving = new Set(edits.flatMap(edit => edit.positions.map(({ item }) => item)));
+  const obstacles = items.filter(item => !item.node.hidden && !moving.has(item) && !excluded.has(item));
+  const sectionBoxes = organization.sectionSelectionBoxes();
+  const epsilon = 1e-7;
+  for (const [index, edit] of edits.entries()) {
+    const section = edit.layout.sectionId && organization.sectionBox(edit.layout.sectionId);
+    const neighbors = section ? obstacles : [...obstacles,
+      ...sectionBoxes.filter(({ id }) => id !== edit.layout.sectionId).map(({ box }) => box)];
+    for (const position of edit.positions) {
+      if (section && (position.x < section.x - epsilon || position.y < section.y - epsilon ||
+        position.x + position.width > section.x + section.width + epsilon ||
+        position.y + position.height > section.y + section.height + epsilon)) return false;
+      const inside = { x: position.x + epsilon, y: position.y + epsilon,
+        width: position.width - 2 * epsilon, height: position.height - 2 * epsilon };
+      if (neighbors.some(box => boxesOverlap(inside, box))) return false;
+      for (let other = 0; other < index; other++) {
+        if (edits[other].positions.some(box => boxesOverlap(inside, box))) return false;
+      }
+    }
+  }
+  return true;
+}
+
+function compactLayout(layout, removing, excluded = removing) {
+  if (layout.locked) return;
+  const edit = planLayoutEdit(layout, removing);
+  if (layoutEditsFit([edit], excluded)) {
+    applyAutoLayoutPositions(edit.positions);
+    return;
+  }
+  // If another reference blocks a reflow, close the gaps within the existing rows.
+  let y = layout.y;
+  const positions = [];
+  for (const row of layout.rows) {
+    const units = row.flatMap(unit => {
+      const kept = unit.cards.filter(surface => !removing.has(surface.item));
+      return kept.length ? [kept.length === unit.cards.length ? unit : layoutUnit(kept)] : [];
+    });
+    if (!units.length) continue;
+    let x = layout.x;
+    for (const unit of units) {
+      positions.push(...placeLayoutUnit(unit, x, y, 1));
+      x += unit.width + layout.gap;
+    }
+    y += units.reduce((height, unit) => Math.max(height, unit.height), 0) + layout.gap;
+  }
+  if (layoutEditsFit([{ layout, positions }], excluded)) applyAutoLayoutPositions(positions);
+}
+
+function pointInAutoLayout(point, layout, margin = 0) {
+  return point.x >= layout.x - margin && point.x <= layout.x + layout.width + margin &&
+    point.y >= layout.y - margin && point.y <= layout.y + layout.height + margin;
+}
+
+function autoLayoutDropTarget(drag, point) {
+  if (!drag.layouts) return null;
+  const margin = 5 / view.scale;
+  let hit;
+  for (const layout of drag.layouts) {
+    if (layout.locked || !pointInAutoLayout(point, layout, margin)) continue;
+    if (!hit || layout.width * layout.height <= hit.width * hit.height) hit = layout;
+  }
+  return hit ? { layout: hit, ...referenceLayoutInsertion(hit.rows, point, hit.gap) } : null;
+}
+
+function showAutoLayoutDrop(target) {
+  layoutInsertGuide.hidden = !target;
+  if (!target) return;
+  for (const guide of snapGuides.children) guide.hidden = true;
+  Object.assign(layoutInsertGuide.style, { left: view.x + target.x * view.scale + 'px',
+    top: view.y + target.y * view.scale + 'px', height: target.height * view.scale + 'px' });
+}
+
+function dropIntoAutoLayout(drag, target) {
+  const source = drag.sourceLayout;
+  const cards = drag.positions.map(({ item }) => item);
+  if (cards.some(autoLayoutImagePending)) return 'loading';
+  const moving = new Set(cards);
+  const same = source?.key === target.layout.key;
+  const incoming = groupedReferences(cards, item => item.groupId).map(group => layoutUnit(group.map(layoutCardSurface)));
+  if (same) {
+    const order = source.rows.flat().flatMap(unit => unit.cards.map(({ item }) => item));
+    const before = source.rows.slice(0, target.rowIndex).flat().concat(source.rows[target.rowIndex].slice(0, target.column));
+    const index = before.flatMap(unit => unit.cards).filter(({ item }) => !moving.has(item)).length;
+    const edited = order.filter(item => !moving.has(item));
+    edited.splice(index, 0, ...cards);
+    if (edited.every((item, i) => item === order[i])) return 'unchanged';
+  }
+  const edit = planLayoutEdit(target.layout, same ? moving : new Set(), target, incoming);
+  const edits = [edit];
+  if (source && !source.locked && !same) edits.push(planLayoutEdit(source, moving));
+  if (!layoutEditsFit(edits, moving)) return 'blocked';
+  for (const card of cards) {
+    if (source && cards.length === 1) card.groupId = undefined;
+    Object.assign(card, { layoutId: target.layout.id, layoutGap: target.layout.gap,
+      sectionId: target.layout.sectionId, sectionScale: undefined });
+    organization.restoreItemVisibility(card);
+  }
+  for (const plan of edits) applyAutoLayoutPositions(plan.positions);
+  setSelection([...target.layout.members, ...cards]);
+  return 'applied';
 }
 
 function revealAutoLayout(box) {
@@ -4392,6 +4551,8 @@ function deleteSelection() {
   if (!selected.size && !selectedSections.size) return;
   const before = historyState();
   const removing = new Set([...selected].filter(item => !selectedSections.has(item.sectionId)));
+  const layoutKeys = new Set([...removing].map(layoutKey).filter(Boolean));
+  const layouts = layoutKeys.size ? snapshotAutoLayouts(layoutKeys) : [];
   if (selectedSections.size) organization.detachSections(selectedSections);
   let index = 0;
   for (const item of items) {
@@ -4403,6 +4564,9 @@ function deleteSelection() {
     }
   }
   items.length = index;
+  for (const layout of layouts) {
+    if (layout.members.some(item => !removing.has(item))) compactLayout(layout, removing);
+  }
   setSelection([]);
   changed(before);
 }
@@ -4716,6 +4880,8 @@ board.addEventListener('pointerdown', event => {
   const { corner, edge, selectionCorner } = event.target.dataset;
   const base = new Set(selected);
   const baseSections = selectedSections;
+  const layoutChild = item?.layoutId && !additive && (individual || base.size === 1 && base.has(item)) &&
+    items.some(card => card !== item && !card.node.hidden && layoutKey(card) === layoutKey(item));
   let kind;
   if (event.button === 0 && space && (event.ctrlKey || event.metaKey)) {
     kind = 'zoom-drag';
@@ -4753,8 +4919,8 @@ board.addEventListener('pointerdown', event => {
     kind = 'resize';
   } else if (item) {
     kind = 'move';
-    const group = individual ? [item] : [...includeGroups([item])];
-    if (individual || !group.every(member => selected.has(member))) {
+    const group = individual || layoutChild ? [item] : [...includeGroups([item])];
+    if (individual || layoutChild || !group.every(member => selected.has(member))) {
       setSelection(additive ? [...selected, ...group] : group, additive ? selectedSections : []);
     } else if (selectedSection && !additive) setSelection(selected);
   } else {
@@ -4778,7 +4944,11 @@ board.addEventListener('pointerdown', event => {
     const movedBoxes = sectionMove ? sectionMove.movedBoxes : positions;
     if (movedBoxes.length) {
       const sections = organization.sectionSelectionBoxes();
-      if (!sectionMove) gesture.sectionDropBoxes = sections;
+      if (!sectionMove) {
+        gesture.sectionDropBoxes = sections;
+        gesture.layoutChild = layoutChild;
+        gesture.acceptsLayoutDrop = layoutChild || positions.every(({ item }) => !item.layoutId);
+      }
       gesture.snapBounds = boundsOf(movedBoxes);
       gesture.candidates = snapCandidates(sections);
     } else gesture.before = null;
@@ -4836,10 +5006,17 @@ board.addEventListener('pointermove', event => {
   } else if (gesture.kind === 'section-draw') {
     showMarquee(gesture.start, point);
   } else if (gesture.kind === 'move' || gesture.kind === 'section-move') {
+    if (gesture.acceptsLayoutDrop && !gesture.layouts) {
+      gesture.layouts = snapshotAutoLayouts();
+      if (gesture.layoutChild) gesture.sourceLayout = gesture.layouts.find(layout => layout.key === layoutKey(gesture.item));
+    }
     if (gesture.snapBounds) moveSelection(dx / view.scale, dy / view.scale, event.altKey);
     if (gesture.sectionDropBoxes && gesture.moved) {
       const current = gesture;
-      current.sectionDropTarget = sectionForDrop(worldPoint(point), current.sectionDropBoxes);
+      const position = worldPoint(point);
+      const layoutDrop = autoLayoutDropTarget(current, position);
+      current.sectionDropTarget = layoutDrop ? undefined : sectionForDrop(position, current.sectionDropBoxes);
+      showAutoLayoutDrop(layoutDrop);
       if (!current.sectionDropFrame) current.sectionDropFrame = requestAnimationFrame(() => {
         current.sectionDropFrame = 0;
         previewSectionDrop(current.sectionDropTarget, current.positions.map(({ item }) => item));
@@ -5022,6 +5199,7 @@ function finishGesture(event) {
   if (!gesture || gesture.pointer !== event.pointerId) return;
   if (event.type === 'lostpointercapture' && (event.target !== board || board.hasPointerCapture(event.pointerId))) return;
   const completed = gesture;
+  showAutoLayoutDrop();
   if (completed.sectionDropBoxes) {
     if (completed.sectionDropFrame) cancelAnimationFrame(completed.sectionDropFrame);
     organization.showDropTarget();
@@ -5105,21 +5283,43 @@ function finishGesture(event) {
   } else if (completed.moved && completed.before) {
     if (completed.kind === 'move') {
       const cards = completed.positions.map(({ item }) => item);
-      const target = event.type === 'pointerup' && sectionForDrop(worldPoint(screenPoint(event)), completed.sectionDropBoxes || []);
-      const dropped = dropReferencesIntoSection(target, cards);
-      if (typeof dropped === 'string' || event.type !== 'pointerup') {
+      const restore = () => {
         for (const position of completed.positions) {
           position.item.autoSize = position.autoSize;
           moveReference(position, { x: 0, y: 0 });
         }
-        if (dropped) toast(dropped);
+        renderSelectionFrame();
+      };
+      if (event.type !== 'pointerup') { restore(); return; }
+      const point = worldPoint(screenPoint(event));
+      const layoutDrop = autoLayoutDropTarget(completed, point);
+      if (layoutDrop) {
+        const result = dropIntoAutoLayout(completed, layoutDrop);
+        if (result === 'applied') changed(completed.before);
+        else {
+          restore();
+          if (result === 'blocked') toast('This Auto layout has no room for the change.');
+          if (result === 'loading') toast('Wait for the image preview to load before adding it to Auto layout.');
+        }
+        return;
+      }
+      const source = completed.sourceLayout;
+      if (source && pointInAutoLayout(point, source)) { restore(); return; }
+      const target = sectionForDrop(point, completed.sectionDropBoxes || []);
+      const dropped = dropReferencesIntoSection(target, cards);
+      if (typeof dropped === 'string') {
+        restore();
+        toast(dropped);
         return;
       }
       if (!dropped) for (const item of cards) {
         organization.assignPosition(item, { keepMembership: true });
         item.node.toggleAttribute('data-locked', isPositionLocked(item));
       }
-      if (completed.individual && completed.item.sectionId !== completed.positions[0].sectionId) {
+      if (source) {
+        completed.item.layoutId = completed.item.layoutGap = completed.item.groupId = undefined;
+        compactLayout(source, new Set(cards), new Set());
+      } else if (completed.individual && completed.item.sectionId !== completed.positions[0].sectionId) {
         completed.item.layoutId = completed.item.layoutGap = undefined;
       } else keepAutoLayoutsTogether(cards);
       renderSelectionFrame();
@@ -7666,6 +7866,13 @@ for (const menu of document.querySelectorAll('.status-menu')) {
 document.addEventListener('keydown', event => {
   if (event.defaultPrevented || event.isComposing) return;
   const key = event.key.toLowerCase();
+  if (key === 'escape' && gesture?.layouts?.length) {
+    event.preventDefault();
+    const pointerId = gesture.pointer;
+    finishGesture({ type: 'pointercancel', pointerId });
+    if (board.hasPointerCapture(pointerId)) board.releasePointerCapture(pointerId);
+    return;
+  }
   if (pendingAutoLayout && key === 'escape') {
     event.preventDefault();
     cancelPendingAutoLayout();

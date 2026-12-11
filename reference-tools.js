@@ -75,8 +75,8 @@ function alignedReferencePositions(cards, axis, anchor) {
   return cards.map(item => ({ item, x: item.x, y: item.y, [axis]: target - item[size] * anchor }));
 }
 
-function justifiedReferenceLayout(units, width, gap) {
-  const ordered = [...units].sort((a, b) => (a.orderY ?? a.y) - (b.orderY ?? b.y) ||
+function justifiedReferenceLayout(units, width, gap, keepOrder = false) {
+  const ordered = keepOrder ? units : [...units].sort((a, b) => (a.orderY ?? a.y) - (b.orderY ?? b.y) ||
     (a.orderX ?? a.x) - (b.orderX ?? b.x));
   const count = ordered.length;
   const ratios = ordered.map(unit => unit.width / unit.height);
@@ -129,16 +129,40 @@ function justifiedReferenceLayout(units, width, gap) {
   return { positions, width: right, height: y - gap };
 }
 
-function referenceGapLayout(units, maximumGap) {
-  if (units.length < 2) return null;
-  const tolerance = .25;
+function referenceLayoutRows(units) {
   const rows = [];
   const ordered = [...units].sort((a, b) => a.y - b.y || a.x - b.x);
   for (const unit of ordered) {
     const row = rows.at(-1);
-    if (!row || unit.y - row[0].y > tolerance) rows.push([unit]);
+    if (!row || unit.y - row[0].y > .25) rows.push([unit]);
     else row.push(unit);
   }
+  return rows.map(row => row.sort((a, b) => a.x - b.x));
+}
+
+function referenceLayoutInsertion(rows, point, gap) {
+  let nearest = Infinity;
+  let rowIndex = 0;
+  for (const [index, row] of rows.entries()) {
+    const top = row[0].y;
+    const bottom = row.reduce((max, unit) => Math.max(max, unit.y + unit.height), top);
+    const distance = Math.max(top - point.y, point.y - bottom, 0);
+    if (distance < nearest) { nearest = distance; rowIndex = index; }
+  }
+  const row = rows[rowIndex];
+  const next = row.findIndex(unit => point.x < unit.x + unit.width / 2);
+  const column = next < 0 ? row.length : next;
+  const previous = row[column - 1];
+  const following = row[column];
+  const x = previous && following ? (previous.x + previous.width + following.x) / 2 :
+    previous ? previous.x + previous.width + gap / 2 : following.x - gap / 2;
+  return { rowIndex, column, x, y: row[0].y, height: row.reduce((max, unit) => Math.max(max, unit.height), 0) };
+}
+
+function referenceGapLayout(units, maximumGap) {
+  if (units.length < 2) return null;
+  const tolerance = .25;
+  const rows = referenceLayoutRows(units);
   let gap;
   const accept = value => {
     if (value < -tolerance || value > maximumGap + tolerance) return false;
@@ -146,7 +170,6 @@ function referenceGapLayout(units, maximumGap) {
     return Math.abs(value - gap) <= tolerance;
   };
   for (const [rowIndex, row] of rows.entries()) {
-    row.sort((a, b) => a.x - b.x);
     const first = row[0];
     if (Math.abs(first.x - rows[0][0].x) > tolerance) return null;
     const previousRow = rows[rowIndex - 1]?.[0];

@@ -811,6 +811,11 @@ body.canvas-only { grid-template-rows: minmax(0, 1fr); }
 .resize-e { inset-inline-end: 0; transform: translateX(50%); }
 #marquee { position: absolute; pointer-events: none; border: 1px solid var(--ui-primary); background: color-mix(in oklab, var(--ui-primary) 12%, transparent); }
 #snap-guides { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
+#layout-insert-guide {
+  position: absolute; z-index: 3; pointer-events: none; translate: -50% 0;
+  inline-size: 3px; border-radius: var(--ui-radius-full);
+  background: var(--ui-primary); box-shadow: 0 0 0 1px var(--ui-surface);
+}
 #snap-guides span { position: absolute; background: var(--ui-primary); }
 #snap-guides [data-spacing] span {
   background: linear-gradient(var(--ui-primary), var(--ui-primary)) center / 100% 1px no-repeat;
