@@ -493,7 +493,7 @@ pub fn items(
             } else {
                 let mut drawing = entry.clone();
                 if let Some(fields) = drawing.as_object_mut() {
-                    for field in ["tags", "locked", "offlinePreview", "sectionScale", "cornerRadius"] {
+                    for field in ["tags", "locked", "offlinePreview", "sectionScale", "cornerRadius", "layoutId", "layoutGap"] {
                         fields.remove(field);
                     }
                 }
@@ -595,12 +595,17 @@ pub fn items(
                     result["blendMode"] = json!(mode);
                 }
             }
-            for field in ["sectionId", "groupId"] {
+            for field in ["sectionId", "groupId", "layoutId"] {
                 if let Some(id) = entry[field]
                     .as_str()
                     .and_then(|id| Uuid::parse_str(id).ok())
                 {
                     result[field] = json!(id.to_string());
+                }
+            }
+            if result["layoutId"].is_string() {
+                if let Some(gap) = entry["layoutGap"].as_f64().filter(|gap| (0.0..=512.0).contains(gap)) {
+                    result["layoutGap"] = json!(gap);
                 }
             }
             if result["sectionId"].is_string() {

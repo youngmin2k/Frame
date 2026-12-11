@@ -543,6 +543,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("References.frame");
         let section_id = "4ea0ea22-6bb3-46e4-8813-a10000000001";
+        let layout_id = "4ea0ea22-6bb3-46e4-8813-a10000000002";
         let source_image = "https://example.org/study.png";
         let source_website = "https://example.org/study";
         let preview = "data:image/webp;base64,UklGRjgAAABXRUJQVlA4ICwAAACwAQCdASoQAAkAAUAmJaACdLoABGaAAP7vdtfxbSOhU6v/npn9bfx/4yAAAA==";
@@ -553,9 +554,10 @@ mod tests {
             json!({"elements":[
                 {"type":"image","path":source_image,"sourceUrl":source_website,
                  "offlinePreview":preview,"tags":["  Color   study ","color study","Warm"],
-                 "locked":true,"sectionId":section_id,"sectionScale":0.65},
-                {"type":"website","path":source_website,"offlinePreview":preview},
-                {"type":"image","path":legacy}
+                 "locked":true,"sectionId":section_id,"sectionScale":0.65,"layoutId":layout_id,"layoutGap":18.5},
+                {"type":"website","path":source_website,"offlinePreview":preview,
+                 "sectionId":section_id,"layoutId":layout_id,"layoutGap":18.5},
+                {"type":"image","path":legacy,"layoutId":"invalid","layoutGap":800}
             ],"sections":[{"id":section_id,"name":"Studies","locked":true,"collapsed":true,
                 "box":{"x":24,"y":36,"width":600,"height":440}}]}),
             &allowed,
@@ -570,9 +572,15 @@ mod tests {
         assert_eq!(reopened[0].0["locked"], true);
         assert_eq!(reopened[0].0["sectionId"], section_id);
         assert_eq!(reopened[0].0["sectionScale"], 0.65);
+        assert_eq!(reopened[0].0["layoutId"], layout_id);
+        assert_eq!(reopened[0].0["layoutGap"], 18.5);
         assert_eq!(reopened[1].0["offlinePreview"], preview);
+        assert_eq!(reopened[1].0["layoutId"], layout_id);
+        assert_eq!(reopened[1].0["layoutGap"], 18.5);
         assert!(reopened[2].0.get("offlinePreview").is_none());
         assert!(reopened[2].0.get("sectionScale").is_none());
+        assert!(reopened[2].0.get("layoutId").is_none());
+        assert!(reopened[2].0.get("layoutGap").is_none());
         let sections = scene::board_organization(&manifest, "sections");
         assert_eq!(sections[0]["locked"], true);
         assert_eq!(sections[0]["collapsed"], true);

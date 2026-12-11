@@ -254,11 +254,13 @@ function refreshStatus() {
     shape: 'Drag to draw a ' + shape, note: 'Click the canvas to add a note', section: 'Drag to draw a section' }[tool];
   const movable = [...selected].filter(item => !isPositionLocked(item));
   const lockedCount = selected.size - movable.length;
+  const layout = selectedAutoLayout();
   const looseCount = selectedSections.size ? [...selected].filter(item => !selectedSections.has(item.sectionId)).length : 0;
   const sectionSummary = selectedSections.size + (selectedSections.size === 1 ? ' section' : ' sections') +
     (looseCount ? ' · ' + looseCount + (looseCount === 1 ? ' reference' : ' references') : '');
   element('board-status').textContent = drawingHint || (selectedSection ? organization.sectionLocked(selectedSection) ? 'Section locked' : 'Section selected' :
     selectedSections.size ? sectionSummary :
+    layout ? 'Auto layout · ' + selected.size + (selected.size === 1 ? ' reference' : ' references') :
     selected.size ? selected.size + ' selected' + (lockedCount ? ` · ${lockedCount} locked` : '') :
     items.length ? items.length + (items.length === 1 ? ' reference' : ' references') : '');
   const hasSelection = selected.size > 0;
@@ -304,8 +306,9 @@ function refreshStatus() {
   element('export-image').hidden = !api.exportImage || !image;
   element('export-selection').hidden = !api.exportImage || !hasSelection;
   const alignUnits = selected.size + selectedSections.size >= 2 ? selectionAlignmentUnits() : [];
-  element('auto-layout-action').hidden = selectedSection ? movable.length < 2 :
+  element('auto-layout-action').hidden = selectedSection || layout ? movable.length < 2 :
     Boolean(selectedSections.size) || alignUnits.filter(unit => !unit.locked).length < 2;
+  element('remove-auto-layout').hidden = Boolean(selectedSections.size) || !completeLayoutKeys(selected).size;
   const canAlign = alignUnits.length >= 2 && alignUnits.some(unit => !unit.locked);
   for (const button of element('align-selection-menu').querySelectorAll('button')) {
     button.hidden = !canAlign || (button.dataset.action.startsWith('distribute-') && alignUnits.length < 3);
@@ -327,10 +330,11 @@ function refreshStatus() {
   element('replace-selection').hidden = !single;
   element('repeat-selection').hidden = !lastRepeatableEdit?.accepts(single);
   element('group-selection').hidden = !canGroup(selected);
-  element('ungroup-selection').hidden = ![...selected].some(item => item.groupId);
+  element('ungroup-selection').hidden = ![...selected].some(item => item.groupId && !item.layoutId);
   const duplicate = element('duplicate-selection');
   duplicate.hidden = !hasSelection && !selectedSections.size;
-  duplicate.querySelector('span').textContent = selectedSection ? 'Duplicate section' : selectedSections.size ? 'Duplicate selection' : 'Duplicate';
+  duplicate.querySelector('span').textContent = selectedSection ? 'Duplicate section' : selectedSections.size ? 'Duplicate selection' :
+    layout ? 'Duplicate Auto layout' : 'Duplicate';
   for (const id of ['copy-selection', 'move-to-front', 'move-to-back']) {
     element(id).hidden = !hasSelection;
   }
@@ -638,10 +642,39 @@ function togglePositionLock() {
   changed(before);
 }
 
-function groupedReferences(cards) {
+function layoutKey(card) {
+  return card.layoutId ? `${card.layoutId}:${card.sectionId || ''}` : undefined;
+}
+
+function movableSelection(cards) {
+  const lockedLayouts = new Set(cards.filter(isPositionLocked).map(layoutKey).filter(Boolean));
+  return cards.filter(card => !isPositionLocked(card) && !lockedLayouts.has(layoutKey(card)));
+}
+
+function selectionUnitKey(card) {
+  return layoutKey(card) || card.groupId;
+}
+
+function completeLayoutKeys(cards) {
+  const references = cards instanceof Set ? cards : new Set(cards);
+  const keys = new Set([...references].map(layoutKey).filter(Boolean));
+  if (keys.size) for (const item of items) {
+    if (!references.has(item)) keys.delete(layoutKey(item));
+  }
+  return keys;
+}
+
+function selectedAutoLayout() {
+  if (!selected.size || selectedSections.size) return null;
+  const first = selected.values().next().value;
+  const key = layoutKey(first);
+  return key && [...selected].every(card => layoutKey(card) === key) && completeLayoutKeys(selected).has(key) ? first : null;
+}
+
+function groupedReferences(cards, keyFor = selectionUnitKey) {
   const groups = new Map();
   for (const card of cards) {
-    const key = card.groupId || card;
+    const key = keyFor(card) || card;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(card);
   }
@@ -698,7 +731,7 @@ function alignSelection(action) {
 function autoLayoutSelection() {
   const scopes = new Set([...selected].map(card => card.sectionId || null));
   if (scopes.size > 1 || selectedSections.size && !selectedSection) return null;
-  const groups = groupedReferences(selected).filter(cards => !cards.some(isPositionLocked));
+  const groups = groupedReferences(selected, card => card.groupId).filter(cards => !cards.some(isPositionLocked));
   return { groups, sectionId: selectedSection || scopes.values().next().value };
 }
 
@@ -715,6 +748,11 @@ function applyAutoLayout() {
     return;
   }
   const cards = new Set(groups.flat());
+  const complete = completeLayoutKeys(cards);
+  if ([...cards].some(card => card.layoutId && !complete.has(layoutKey(card)))) {
+    toast('Select the whole Auto layout before arranging it.');
+    return;
+  }
   if (adjustOpen) closeAdjustPanel();
   document.querySelector('.status-menu:popover-open')?.hidePopover();
   closeLoop();
@@ -763,6 +801,7 @@ function checkPendingAutoLayout(item) {
 }
 
 function commitAutoLayout({ groups, cards, sectionId }) {
+  const current = selectedAutoLayout();
   const section = sectionId && organization.sectionBox(sectionId);
   const padding = section ? Math.min(sectionCardPadding, section.width / 6, section.height / 6) : 0;
   const room = section ? { x: section.x + padding, y: section.y + padding,
@@ -770,7 +809,7 @@ function commitAutoLayout({ groups, cards, sectionId }) {
   const { left, top, right } = boundsOf(cards);
   const width = Math.max(1, room?.width ?? right - left);
   const state = { groups, cards, room, sectionId, origin: selectedSection && room ? room : { x: left, y: top } };
-  const gap = layoutGap?.gap ?? sectionCardGap;
+  const gap = layoutGap?.gap ?? current?.layoutGap ?? sectionCardGap;
   let plan = autoLayoutPlan(state, width, gap);
   if (room && typeof plan === 'string') {
     for (const fraction of [.85, .7, .55]) {
@@ -786,8 +825,10 @@ function commitAutoLayout({ groups, cards, sectionId }) {
   }
   const updates = plan.positions.filter(({ item, x, y, width, height }) => Math.abs(item.x - x) > 1e-8 ||
     Math.abs(item.y - y) > 1e-8 || Math.abs(item.width - width) > 1e-8 || Math.abs(item.height - height) > 1e-8);
-  if (!updates.length) return;
+  if (!updates.length && current) return;
   const before = historyState();
+  const layoutId = current?.layoutId ?? crypto.randomUUID();
+  for (const card of cards) Object.assign(card, { layoutId, layoutGap: gap, autoSize: false });
   for (const { item, x, y, width, height, scale } of updates) {
     Object.assign(item, { x, y, autoSize: false });
     if (Math.abs(item.width - width) <= 1e-8 && Math.abs(item.height - height) <= 1e-8) {
@@ -802,6 +843,18 @@ function commitAutoLayout({ groups, cards, sectionId }) {
     restyleResizedCard(item);
   }
   revealAutoLayout(plan.box);
+  setSelection(cards);
+  changed(before);
+}
+
+function removeAutoLayout() {
+  if (gesture || selectedSections.size) return;
+  const layouts = completeLayoutKeys(selected);
+  if (!layouts.size) return;
+  const before = historyState();
+  for (const item of selected) {
+    if (layouts.has(layoutKey(item))) item.layoutId = item.layoutGap = undefined;
+  }
   renderSelectionFrame();
   changed(before);
 }
@@ -890,10 +943,15 @@ function revealAutoLayout(box) {
 
 function refreshLayoutGap() {
   const selection = selected.size > 1 ? autoLayoutSelection() : null;
-  layoutGap = selection?.groups.length > 1 ? referenceGapLayout(selection.groups.map(cards => ({
+  const layout = selectedAutoLayout();
+  const direct = layout || ![...selected].some(card => card.layoutId);
+  layoutGap = direct && selection?.groups.length > 1 ? referenceGapLayout(selection.groups.map(cards => ({
     ...referenceUnit(cards.map(autoLayoutCardBox)), cards,
   })), maximumLayoutGap) : null;
-  if (layoutGap) layoutGap.sectionId = selection.sectionId;
+  if (layoutGap) {
+    layoutGap.sectionId = selection.sectionId;
+    layoutGap.layoutId = layout?.layoutId;
+  }
 }
 
 function renderLayoutGapHandles() {
@@ -965,6 +1023,9 @@ function finishLayoutGapDrag(commit) {
   layoutGapDrag = null;
   edit.handle.removeAttribute('data-dragging');
   if (edit.handle.hasPointerCapture(edit.pointer)) edit.handle.releasePointerCapture(edit.pointer);
+  if (commit && edit.layout.layoutId) {
+    for (const { item } of edit.positions) item.layoutGap = edit.value;
+  }
   renderSelectionFrame();
   if (commit && edit.value !== edit.layout.gap) changed(edit.before);
 }
@@ -1021,6 +1082,9 @@ layoutGapHandles.addEventListener('keydown', event => {
   if (Math.abs(value - layoutGap.gap) < 1e-8) return;
   const before = historyState();
   applyLayoutGap(edit, value);
+  if (edit.layout.layoutId) {
+    for (const { item } of edit.positions) item.layoutGap = value;
+  }
   renderSelectionFrame();
   changed(before);
 });
@@ -2790,6 +2854,7 @@ function finishSectionMove(completed, commit) {
       item.node.toggleAttribute('data-locked', isPositionLocked(item));
     }
   }
+  keepAutoLayoutsTogether(completed.positions.map(({ item }) => item));
   if (completed.kind === 'section-move' && selectedSection && !organization.isCollapsed(selectedSection)) {
     organization.refreshMembers(selectedSection);
     refreshPositionLocks();
@@ -3826,13 +3891,13 @@ function addItem(data, position, id = ++nextID, sizeLimits) {
 function referenceSnapshot(item) {
   const { type, path, x, y, width, height, points, stroke, lineWidth, opacity, shape, fill, outline, cornerRadius,
     loopPairs, activeLoopPair, loopEnabled, videoNotes, textColor, textSize, noteFill, textBold, textAlign, shapeLabel, palette, groupId, sourceUrl,
-    tags, locked, offlinePreview, sectionScale, imageView, adjustments, blendMode } = item;
+    tags, locked, offlinePreview, sectionScale, layoutId, layoutGap, imageView, adjustments, blendMode } = item;
   const sourcedMedia = type === 'image' ? isPinterestLink(path) :
     isVideo(item) && (isPinterestLink(path) || isXPostLink(path));
   return { type, path, x, y, width, height, points, stroke, lineWidth, opacity, shape, fill, outline, cornerRadius: cornerRadius || undefined,
     loopPairs, activeLoopPair, loopEnabled, videoNotes, textColor, textSize, noteFill, textBold, textAlign, shapeLabel, palette, groupId, sourceUrl,
     tags: tags?.length ? tags : undefined, locked: locked === true || undefined, offlinePreview: offlinePreview || item.filePreviewSnapshot,
-    sectionId: item.sectionId, sectionScale, imageView,
+    sectionId: item.sectionId, sectionScale, layoutId, layoutGap, imageView,
     adjustments: type === 'image' ? adjustments : undefined,
     blendMode: type === 'image' ? blendMode : undefined,
     ...(type === 'website' && { name: item.name, thumbnail: item.thumbnail, documentLinkOnly: item.documentLinkOnly || undefined }),
@@ -4111,29 +4176,68 @@ async function importPinterestSection(link, point = boardCenter(), canInsert = (
   return true;
 }
 
-function cloneReferences(group, dx, dy, sectionCopies) {
+function cloneReferences(group, dx, dy, sectionCopies, layoutKeys = completeLayoutKeys(group)) {
   const ids = new Map();
+  const layouts = new Map();
   return group.map(item => {
     if (item.groupId && !ids.has(item.groupId)) ids.set(item.groupId, crypto.randomUUID());
+    const key = layoutKey(item);
+    if (layoutKeys.has(key) && !layouts.has(key)) layouts.set(key, crypto.randomUUID());
+    const layoutId = layouts.get(key);
     const sectionId = sectionCopies ? sectionCopies.get(item.sectionId) : item.sectionId;
     const size = sectionCopies ? { autoSize: false, centerOnLoad: false } : {};
-    return addItem({ ...itemState(item), ...size, x: item.x + dx, y: item.y + dy, sectionId, groupId: ids.get(item.groupId) });
+    return addItem({ ...itemState(item), ...size, x: item.x + dx, y: item.y + dy, sectionId,
+      groupId: ids.get(item.groupId), layoutId, layoutGap: layoutId ? item.layoutGap : undefined });
   });
 }
 
-function cloneGroup(group, distance) {
+function cloneGroup(group, distance, layoutKeys) {
   if (!group.length) return;
   const before = historyState();
   const shift = distance / view.scale;
-  const added = cloneReferences(group, shift, shift);
+  const added = cloneReferences(group, shift, shift, undefined, layoutKeys);
   added.forEach(organization.assignPosition);
+  keepAutoLayoutsTogether(added);
   setTool('select');
   setSelection(added);
   changed(before);
 }
 
+function nextCopyLeft(bounds, occupied, left = bounds.right + sectionCardPadding) {
+  const gap = sectionCardPadding;
+  const width = bounds.right - bounds.left;
+  for (const box of [...occupied].sort((a, b) => a.x - b.x)) {
+    if (box.x >= left + width + gap) break;
+    if (box.y >= bounds.bottom + gap || box.y + box.height + gap <= bounds.top) continue;
+    left = Math.max(left, box.x + box.width + gap);
+  }
+  return left;
+}
+
+function duplicateAutoLayout(layout) {
+  const group = items.filter(item => selected.has(item));
+  const bounds = boundsOf(group);
+  const section = layout.sectionId && organization.sectionBox(layout.sectionId);
+  const otherSections = organization.getData().sections.filter(({ id }) => id !== layout.sectionId)
+    .map(({ id }) => organization.sectionExpandedBox(id)).filter(Boolean);
+  const occupied = [...items, ...otherSections];
+  let left = nextCopyLeft(bounds, occupied);
+  const fitsSection = section && bounds.top >= section.y && bounds.bottom <= section.y + section.height &&
+    left + bounds.right - bounds.left + sectionCardPadding <= section.x + section.width;
+  if (section && !fitsSection) left = nextCopyLeft(bounds, occupied, Math.max(left, section.x + section.width + sectionCardPadding));
+  const before = historyState();
+  const sections = fitsSection ? new Map([[layout.sectionId, layout.sectionId]]) : new Map();
+  const added = cloneReferences(group, left - bounds.left, 0, sections);
+  setTool('select');
+  setSelection(added);
+  revealAutoLayout({ x: left, y: bounds.top, width: bounds.right - bounds.left, height: bounds.bottom - bounds.top });
+  changed(before);
+}
+
 function duplicateSelection() {
   if (!selectedSections.size) {
+    const layout = selectedAutoLayout();
+    if (layout) { duplicateAutoLayout(layout); return; }
     cloneGroup(items.filter(item => selected.has(item)), 24);
     return;
   }
@@ -4141,15 +4245,8 @@ function duplicateSelection() {
   const boxes = [...selectedSections].map(organization.sectionExpandedBox).filter(Boolean);
   if (!group.length && !boxes.length) return;
   const bounds = boundsOf([...group, ...boxes]);
-  const gap = sectionCardPadding;
-  const width = bounds.right - bounds.left;
-  let left = bounds.right + gap;
   const occupied = [...items, ...organization.getData().sections.map(({ id }) => organization.sectionExpandedBox(id)).filter(Boolean)];
-  for (const box of occupied.sort((a, b) => a.x - b.x)) {
-    if (box.x >= left + width + gap) break;
-    if (box.y >= bounds.bottom + gap || box.y + box.height + gap <= bounds.top) continue;
-    left = Math.max(left, box.x + box.width + gap);
-  }
+  const left = nextCopyLeft(bounds, occupied);
   const before = historyState();
   const shift = left - bounds.left;
   const copies = organization.copySections(selectedSections, shift);
@@ -4337,7 +4434,7 @@ async function pasteReferences(point) {
       }
     }
     clipboardOffset = point ? 0 : clipboardOffset + 24;
-    cloneGroup(input.items, clipboardOffset);
+    cloneGroup(input.items, clipboardOffset, new Set(input.items.map(layoutKey).filter(Boolean)));
   } else {
     clipboardOffset = 0;
     addGroup([input], point);
@@ -4398,13 +4495,13 @@ function isStaticClipboardSvg(svg) {
 
 function includeGroups(references) {
   const referenceSet = new Set(references);
-  const ids = new Set([...referenceSet].map(item => item.groupId).filter(Boolean));
+  const ids = new Set([...referenceSet].map(selectionUnitKey).filter(Boolean));
   if (!ids.size) return referenceSet;
-  return new Set(items.filter(item => !item.node.hidden && (referenceSet.has(item) || ids.has(item.groupId))));
+  return new Set(items.filter(item => !item.node.hidden && (referenceSet.has(item) || ids.has(selectionUnitKey(item)))));
 }
 
 function canGroup(references) {
-  if (references.size < 2) return false;
+  if (references.size < 2 || [...references].some(item => item.layoutId)) return false;
   const id = references.values().next().value.groupId;
   return !id || [...references].some(item => item.groupId !== id);
 }
@@ -4420,11 +4517,12 @@ function groupSelection() {
 }
 
 function ungroupSelection() {
-  const ids = new Set([...selected].map(item => item.groupId).filter(Boolean));
+  const loose = [...selected].filter(item => !item.layoutId);
+  const ids = new Set(loose.map(item => item.groupId).filter(Boolean));
   if (!ids.size) return;
   const before = historyState();
-  const members = includeGroups(selected);
-  items.forEach(item => { if (ids.has(item.groupId)) item.groupId = undefined; });
+  const members = new Set([...selected, ...includeGroups(loose)]);
+  items.forEach(item => { if (!item.layoutId && ids.has(item.groupId)) item.groupId = undefined; });
   setSelection(members);
   changed(before);
 }
@@ -4474,11 +4572,11 @@ function updateMarquee(start, position, base) {
 
 function dragPosition(item) {
   return { item, x: item.x, y: item.y, width: item.width, height: item.height,
-    textSize: item.textSize, autoSize: item.autoSize, sectionScale: item.sectionScale };
+    textSize: item.textSize, autoSize: item.autoSize, sectionScale: item.sectionScale, sectionId: item.sectionId };
 }
 
 function sectionDrag() {
-  const loose = [...selected].filter(item => !selectedSections.has(item.sectionId) && !isPositionLocked(item));
+  const loose = movableSelection([...selected].filter(item => !selectedSections.has(item.sectionId)));
   const positions = loose.map(dragPosition);
   const movedBoxes = [...loose];
   const sections = [];
@@ -4613,7 +4711,7 @@ board.addEventListener('pointerdown', event => {
   board.focus({ preventScroll: true });
   const point = screenPoint(event);
   const item = event.target.closest('.reference')?.reference;
-  const individual = item?.groupId && !event.shiftKey && (event.ctrlKey || event.metaKey);
+  const individual = item && selectionUnitKey(item) && !event.shiftKey && (event.ctrlKey || event.metaKey);
   const additive = !individual && (event.shiftKey || event.ctrlKey || event.metaKey);
   const { corner, edge, selectionCorner } = event.target.dataset;
   const base = new Set(selected);
@@ -4667,7 +4765,7 @@ board.addEventListener('pointerdown', event => {
   const sectionMove = moving && selectedSections.size && !(item && isPositionLocked(item)) && sectionDrag();
   const positions = sectionMove ? sectionMove.positions :
     (moving || kind === 'resize' || kind === 'resize-selection') && !(kind === 'move' && isPositionLocked(item))
-      ? [...selected].filter(entry => !isPositionLocked(entry)).map(dragPosition) : [];
+      ? movableSelection([...selected]).map(dragPosition) : [];
   gesture = {
     kind, corner: selectionCorner || corner, edge, pointer: event.pointerId, start: point, item, additive, individual, base, baseSections, positions,
     sectionId, sectionEdge, sectionMove, sectionBox: sectionId && organization.sectionBox(sectionId),
@@ -4836,6 +4934,19 @@ function dropReferencesIntoSection(id, cards) {
   if (organization.isCollapsed(id)) organization.selectSection(id);
   else setSelection(cards);
   return true;
+}
+
+function keepAutoLayoutsTogether(cards) {
+  const layouts = groupedReferences(cards.filter(card => card.layoutId), card => card.layoutId);
+  for (const members of layouts) {
+    if (members.every(card => card.sectionId === members[0].sectionId)) continue;
+    for (const card of members) {
+      card.sectionId = card.sectionScale = undefined;
+      card.node.toggleAttribute('data-locked', isPositionLocked(card));
+      organization.restoreItemVisibility(card);
+    }
+    organization.invalidate();
+  }
 }
 
 function resizeSection(dx, dy) {
@@ -5008,6 +5119,10 @@ function finishGesture(event) {
         organization.assignPosition(item, { keepMembership: true });
         item.node.toggleAttribute('data-locked', isPositionLocked(item));
       }
+      if (completed.individual && completed.item.sectionId !== completed.positions[0].sectionId) {
+        completed.item.layoutId = completed.item.layoutGap = undefined;
+      } else keepAutoLayoutsTogether(cards);
+      renderSelectionFrame();
     }
     if (completed.kind === 'resize') {
       const { item, width, height } = completed.positions[0];
@@ -6668,6 +6783,7 @@ function swapReference(item, data, id) {
   items.splice(index, 1);
   const replacement = addItem({ ...data, x: item.x, y: item.y, width: item.width, height: item.height,
     sectionId: item.sectionId, sectionScale: item.sectionScale, groupId: item.groupId, locked: item.locked,
+    layoutId: item.layoutId, layoutGap: item.layoutGap,
     sourceIndex: item.sourceIndex, autoSize: false, centerOnLoad: false }, undefined, id);
   items.pop();
   items.splice(index, 0, replacement);
@@ -6758,7 +6874,8 @@ element('compression-form').addEventListener('submit', async event => {
     if (asCopy) {
       const before = historyState();
       const copy = addItem({ ...referenceSnapshot(source), ...result, ...besideCard(source, source.width, source.height),
-        offlinePreview: undefined, groupId: undefined, sectionId: undefined, sectionScale: undefined, locked: false });
+        offlinePreview: undefined, groupId: undefined, sectionId: undefined, sectionScale: undefined,
+        layoutId: undefined, layoutGap: undefined, locked: false });
       setSelection([copy]);
       changed(before);
     } else replaceVideo(source, result);
@@ -7308,7 +7425,12 @@ async function run(action, value) {
       case 'redo': restoreHistory(redoStack, undoStack); break;
       case 'copy':
         if (selected.size) {
-          await api.copy(items.filter(item => selected.has(item)).map(referenceSnapshot));
+          const layouts = completeLayoutKeys(selected);
+          await api.copy(items.filter(item => selected.has(item)).map(item => {
+            const snapshot = referenceSnapshot(item);
+            if (!layouts.has(layoutKey(item))) snapshot.layoutId = snapshot.layoutGap = undefined;
+            return snapshot;
+          }));
           clipboardOffset = 0;
           toast('Copied ' + selected.size + (selected.size === 1 ? ' reference' : ' references'));
         }
@@ -7320,6 +7442,7 @@ async function run(action, value) {
       case 'align-top': case 'align-middle': case 'align-bottom':
       case 'distribute-horizontal': case 'distribute-vertical': alignSelection(action); break;
       case 'auto-layout': applyAutoLayout(); break;
+      case 'remove-auto-layout': removeAutoLayout(); break;
       case 'tag-selection': openReferenceTags(); break;
       case 'lock-selection': togglePositionLock(); break;
       case 'offline-reference': await toggleOfflinePreview(value?.source || single); break;
