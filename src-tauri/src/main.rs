@@ -9,13 +9,17 @@ mod library;
 mod document_association;
 #[cfg(windows)]
 mod document_preview;
+mod ebook_conversion;
+mod epub_document;
 #[cfg(windows)]
 mod eyedropper;
 mod file_thumbnail;
 mod model_assets;
+mod paged_document;
 mod pinterest;
 mod pur_import;
 mod recovery;
+mod remote_document;
 #[cfg(windows)]
 mod remove_background;
 mod scene;
@@ -64,6 +68,7 @@ struct Runtime {
     #[cfg(windows)]
     background_removal: remove_background::BackgroundRemoval,
     client: reqwest::Client,
+    public_link_client: reqwest::Client,
     recovery: Option<Arc<recovery::Recovery>>,
     #[cfg(windows)]
     startup_board: Mutex<Option<PathBuf>>,
@@ -87,7 +92,7 @@ fn input<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or_default()
 }
 
-fn authorize(app: &AppHandle, state: &Runtime, media: &Media, result: &mut Value) {
+fn authorize(app: &AppHandle, state: &Runtime, media: &Media, result: &mut Value, new_import: bool) {
     if let Some(path) = video_posters::key(media).and_then(|key| state.video_posters.find(&key)) {
         if app.asset_protocol_scope().allow_file(&path).is_ok() {
             result["cachedPosterPath"] = json!(path);
@@ -96,7 +101,10 @@ fn authorize(app: &AppHandle, state: &Runtime, media: &Media, result: &mut Value
     let Some(path) = media.local_path() else {
         return;
     };
-    if !path.is_file() {
+    let Ok(source_metadata) = path.metadata() else {
+        return;
+    };
+    if !source_metadata.is_file() {
         return;
     }
     let _ = app.asset_protocol_scope().allow_file(path);
@@ -109,7 +117,10 @@ fn authorize(app: &AppHandle, state: &Runtime, media: &Media, result: &mut Value
         paths.insert(path.to_path_buf());
     }
     let ext = scene::extension(&media.path);
-    if matches!(ext.as_str(), "psd" | "tif" | "tiff") {
+    if new_import && matches!(ext.as_str(), "tif" | "tiff") && paged_document::is_multipage_tiff(path) {
+        result["type"] = json!("file");
+    }
+    if result["type"] != "file" && matches!(ext.as_str(), "psd" | "tif" | "tiff") {
         match raster_preview(app, state, path, &ext) {
             Some(preview) => result["previewPath"] = json!(preview),
             None => result["type"] = json!("file"),
@@ -120,6 +131,14 @@ fn authorize(app: &AppHandle, state: &Runtime, media: &Media, result: &mut Value
     }
     if result["type"] == "file" && file_thumbnail::eligible(&ext) {
         result["canPreviewFile"] = json!(true);
+    }
+    if result["type"] == "file"
+        && (matches!(ext.as_str(), "pdf" | "epub" | "mobi" | "azw3") || paged_document::supports(&ext))
+    {
+        let modified = source_metadata.modified().ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |stamp| stamp.as_nanos());
+        result["documentVersion"] = json!(format!("{}:{modified}", source_metadata.len()));
     }
 }
 
@@ -159,7 +178,7 @@ fn raster_preview(app: &AppHandle, state: &Runtime, path: &Path, ext: &str) -> O
 
 fn playable(app: &AppHandle, state: &Runtime, media: Media) -> Value {
     let mut result = json!(media);
-    authorize(app, state, &media, &mut result);
+    authorize(app, state, &media, &mut result, true);
     result
 }
 
@@ -196,7 +215,7 @@ fn board_items(
         .into_iter()
         .map(|(mut item, media)| {
             if let Some(media) = media {
-                authorize(app, state, &media, &mut item);
+                authorize(app, state, &media, &mut item, false);
             }
             item
         })
@@ -310,9 +329,31 @@ async fn save_board(
 }
 
 async fn resolve_link(
+    app: &AppHandle,
     state: &Runtime,
     link: &str,
     hint: Option<&str>,
+) -> Result<Value, String> {
+    let mut link_only = false;
+    let media = resolve_link_media(state, link, hint, &mut link_only).await?;
+    Ok(media.map_or(Value::Null, |media| {
+        let downloaded_document = media.kind == "file" && media.local_path().is_some();
+        let mut item = playable(app, state, media);
+        if downloaded_document {
+            item["sourceUrl"] = json!(link.trim());
+        }
+        if link_only {
+            item["documentLinkOnly"] = json!(true);
+        }
+        item
+    }))
+}
+
+async fn resolve_link_media(
+    state: &Runtime,
+    link: &str,
+    hint: Option<&str>,
+    link_only: &mut bool,
 ) -> Result<Option<Media>, String> {
     let Some(mut url) = web_url(link.trim()) else {
         return Ok(None);
@@ -330,7 +371,8 @@ async fn resolve_link(
             return Ok(Some(media));
         }
     }
-    if let Some(media) = describe(url.as_str(), hint, None).filter(|media| media.kind != "website")
+    if let Some(media) = describe(url.as_str(), hint, None)
+        .filter(|media| media.kind != "website" && !remote_document::is_document_url(&url))
     {
         return Ok(Some(media));
     }
@@ -368,34 +410,55 @@ async fn resolve_link(
     let original = url.clone();
     let mut title = None;
     let mut thumbnail = None;
+    let mut unavailable = None;
+    let documents = hint != Some("website");
+    let client = if documents {
+        &state.public_link_client
+    } else {
+        &state.client
+    };
+    let allow_url = if documents {
+        remote_document::public_url
+    } else {
+        scene::public_video_url
+    };
     for _ in 0..4 {
-        if !scene::public_video_url(&url) {
+        if !allow_url(&url) {
             break;
         }
-        let Ok(mut response) = state.client.get(url.clone()).send().await else {
+        let Ok(mut response) = client.get(url.clone()).send().await else {
+            if documents {
+                unavailable = remote_document::unavailable_name(&url);
+            }
             break;
         };
         if response.status().is_success() {
-            let mime = response
-                .headers()
-                .get(reqwest::header::CONTENT_TYPE)
-                .and_then(|value| value.to_str().ok())
-                .and_then(|value| value.split(';').next())
-                .unwrap_or_default();
-            if hint != Some("website") {
-                let kind = mime
-                    .split('/')
-                    .next()
-                    .filter(|kind| matches!(*kind, "image" | "video" | "audio" | "model"));
+            let mime = remote_document::mime(&response);
+            let mut bytes = Vec::new();
+            if documents {
+                match remote_document::import(&state.profile, &url, &mime, &mut response, &mut bytes)
+                    .await
+                {
+                    remote_document::Import::Local(media) => return Ok(Some(media)),
+                    remote_document::Import::LinkOnly(name) => {
+                        unavailable = Some(name);
+                        break;
+                    }
+                    remote_document::Import::NotDocument => {}
+                }
+                let kind = mime.split('/').next().filter(|kind| {
+                    matches!(*kind, "image" | "video" | "audio" | "model")
+                        && !remote_document::is_document_mime(&mime)
+                });
                 if let Some(media) =
                     kind.and_then(|kind| describe(original.as_str(), Some(kind), None))
                 {
                     return Ok(Some(media));
                 }
             }
-            if matches!(mime, "text/html" | "application/xhtml+xml" | "") {
+            if matches!(mime.as_str(), "text/html" | "application/xhtml+xml" | "") {
                 const MAX_HTML: usize = 256 * 1024;
-                let mut bytes = Vec::new();
+                bytes.truncate(MAX_HTML);
                 while bytes.len() < MAX_HTML {
                     let Ok(Some(chunk)) = response.chunk().await else {
                         break;
@@ -414,6 +477,9 @@ async fn resolve_link(
             break;
         }
         if !response.status().is_redirection() {
+            if documents {
+                unavailable = remote_document::unavailable_name(&url);
+            }
             break;
         }
         let Some(next) = response
@@ -421,7 +487,8 @@ async fn resolve_link(
             .get(reqwest::header::LOCATION)
             .and_then(|value| value.to_str().ok())
             .and_then(|target| url.join(target).ok())
-            .filter(scene::public_video_url)
+            .filter(allow_url)
+            .filter(|next| url.scheme() != "https" || next.scheme() == "https")
         else {
             break;
         };
@@ -429,7 +496,8 @@ async fn resolve_link(
         if let Some(post) = x_video::Post::parse(&url) {
             return Ok(Some(x_video::resolve(&state.client, post, hint).await));
         }
-        if let Some(media) = describe(url.as_str(), None, None).filter(|_| hint != Some("website"))
+        if let Some(media) = describe(url.as_str(), None, None)
+            .filter(|_| documents && !remote_document::is_document_url(&url))
         {
             if media.src.is_some() {
                 return Ok(describe(original.as_str(), Some(&media.kind), None));
@@ -437,9 +505,10 @@ async fn resolve_link(
             return Ok(Some(media));
         }
     }
+    *link_only = unavailable.is_some();
     Ok(
         describe(original.as_str(), Some("website"), None).map(|mut media| {
-            if let Some(title) = title {
+            if let Some(title) = unavailable.or(title) {
                 media.name = title;
             }
             media.thumbnail = thumbnail;
@@ -743,9 +812,7 @@ async fn paste(app: &AppHandle, state: &Runtime) -> Result<Value, String> {
         if pinterest::board_path(&url).is_some() || pinterest::short_link(&url) {
             return Ok(json!({"pinterestLink": url.as_str()}));
         }
-        return Ok(resolve_link(state, &text, None)
-            .await?
-            .map_or(Value::Null, |media| playable(app, state, media)));
+        return resolve_link(app, state, &text, None).await;
     }
     Ok(json!(describe(&text, Some("text"), None)))
 }
@@ -1077,11 +1144,7 @@ async fn frame_request(
             )
         }
         "resolve-link" => {
-            Ok(
-                resolve_link(state, input(&payload, "link"), payload["hint"].as_str())
-                    .await?
-                    .map_or(Value::Null, |media| playable(app, state, media)),
-            )
+            resolve_link(app, state, input(&payload, "link"), payload["hint"].as_str()).await
         }
         "pinterest-board" => {
             let Some(link) = web_url(input(&payload, "link")) else { return Ok(Value::Null); };
@@ -1176,19 +1239,34 @@ async fn frame_request(
             popup(&window, state, &payload)?;
             Ok(Value::Null)
         }
-        #[cfg(windows)]
-        "document-pdf-page" => {
+        "document-page" | "document-ebook-chapter" => {
             let path = PathBuf::from(input(&payload, "path"));
-            if scene::extension(&path.to_string_lossy()) != "pdf"
-                || !state.allowed.lock().map_err(err)?.contains(&path)
-            {
-                return Err("Choose a PDF from the board first.".into());
+            if !state.allowed.lock().map_err(err)?.contains(&path) {
+                return Err("Choose a document from the board first.".into());
             }
-            let page = payload["page"].as_u64().and_then(|page| u32::try_from(page).ok())
-                .ok_or("Invalid PDF page.")?;
-            tauri::async_runtime::spawn_blocking(move || document_preview::pdf_page(&path, page))
-                .await
-                .map_err(err)?
+            let index = payload["page"].as_u64().and_then(|page| u32::try_from(page).ok())
+                .ok_or("Invalid document position.")?;
+            let extension = scene::extension(&path.to_string_lossy());
+            let cache = state.package_cache.join("document-conversions");
+            let ebook = action == "document-ebook-chapter";
+            tauri::async_runtime::spawn_blocking(move || {
+                if ebook {
+                    let input = match extension.as_str() {
+                        "epub" => path,
+                        "mobi" | "azw3" => ebook_conversion::to_epub(&path, &cache)?,
+                        _ => return Err("Unsupported ebook format.".into()),
+                    };
+                    return serde_json::to_value(epub_document::read(&input, index)?).map_err(err);
+                }
+                #[cfg(windows)]
+                if extension == "pdf" {
+                    return document_preview::pdf_page(&path, index);
+                }
+                if !paged_document::supports(&extension) {
+                    return Err("This document format has no page preview.".into());
+                }
+                paged_document::page_with_cache(&path, index, &cache)
+            }).await.map_err(err)?
         }
         "open-file" => {
             let path = PathBuf::from(input(&payload, "path"));
@@ -1341,6 +1419,7 @@ fn main() {
                     .timeout(Duration::from_secs(6))
                     .redirect(reqwest::redirect::Policy::none())
                     .build()?,
+                public_link_client: remote_document::client()?,
             });
             #[cfg(windows)]
             transfers::listen_for_file_paths(&app.get_webview_window("main").unwrap())?;

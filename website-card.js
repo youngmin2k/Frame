@@ -18,15 +18,22 @@ function createWebsiteCards({ api, setIcon, canInteract, isPinterestLink, isXPos
   function mount(item) {
     const url = new URL(item.path);
     const pin = isPinterestLink(item.path);
-    const canCapture = api.captureWebsite && url.protocol === 'https:' && !pin && !isXPostLink(item.path);
+    const canCapture = api.captureWebsite && url.protocol === 'https:' && !pin && !isXPostLink(item.path) && !item.documentLinkOnly;
     item.media.className = 'ui-card mixed-card website-card';
     const preview = document.createElement('div');
     preview.className = 'website-preview';
     item.websitePreview = preview;
     const icon = document.createElement('i');
-    setIcon(icon, 'website');
+    setIcon(icon, item.documentLinkOnly ? 'pdf-cover' : 'website');
     icon.firstElementChild.classList.add('ui-icon--lg');
     preview.append(icon);
+    if (item.documentLinkOnly) {
+      const status = document.createElement('span');
+      status.className = 'website-document-status';
+      status.textContent = 'Link only';
+      status.title = item.name;
+      preview.append(status);
+    }
     if (item.thumbnail) {
       const thumbnail = document.createElement('img');
       thumbnail.alt = '';
@@ -86,8 +93,8 @@ function createWebsiteCards({ api, setIcon, canInteract, isPinterestLink, isXPos
       if (current) showSnapshot(item, current);
       else {
         snapshot.remove();
-        item.websitePreview.querySelector('i[data-icon="website"]').hidden = false;
-        if (api.captureWebsite && item.path.startsWith('https:') && !isPinterestLink(item.path) && !isXPostLink(item.path)) {
+        item.websitePreview.querySelector('i')?.removeAttribute('hidden');
+        if (!item.documentLinkOnly && api.captureWebsite && item.path.startsWith('https:') && !isPinterestLink(item.path) && !isXPostLink(item.path)) {
           item.websiteAttempted = false;
           queue.add(item);
           void flush();

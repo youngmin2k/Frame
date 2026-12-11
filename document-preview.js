@@ -1,19 +1,63 @@
 const documentTextLimit = 256 * 1024;
 const documentPreviewJobs = [];
 const documentPreviewTasks = new WeakMap();
+const documentPageCache = new Map();
+const documentPagesInFlight = new Map();
+const documentPageCacheLimit = 12 * 1024 * 1024;
+const documentPageCacheEntries = 24;
+const documentTools = {
+  calibre: 'https://calibre-ebook.com/download',
+  DjVuLibre: 'https://djvu.sourceforge.net/',
+  LibreOffice: 'https://www.libreoffice.org/download/download-libreoffice/',
+  MuPDF: 'https://mupdf.com/releases',
+};
+let documentPageCacheSize = 0;
 let documentPreviewObserver;
 let documentPreviewActive = 0;
 
 function documentPreviewKind(name) {
-  if (/\.pdf$/i.test(name)) return 'pdf';
+  if (/\.(pdf|tiff?|cbz|cbr|djvu?|o?xps|docx|odt|pptx|odp)$/i.test(name)) return 'pages';
+  if (/\.(epub|mobi|azw3)$/i.test(name)) return 'book';
   if (/\.(csv|tsv)$/i.test(name)) return 'table';
   if (/\.(txt|md|markdown|json|js|ts|rs|py|css|html|toml|yaml|yml|xml)$/i.test(name)) return 'text';
   return '';
 }
 
+function isPagedDocument(name) {
+  return ['pages', 'book'].includes(documentPreviewKind(name));
+}
+
 function documentCardHeight(name) {
   const kind = documentPreviewKind(name);
-  return kind === 'pdf' ? 270 : kind ? 210 : 126;
+  return kind === 'book' ? 360 : kind === 'pages' ? 270 : kind ? 210 : 126;
+}
+
+function readDocumentPage(read, item, index) {
+  const key = JSON.stringify([item.path, item.documentVersion, index]);
+  const previous = documentPageCache.get(key);
+  if (previous) {
+    documentPageCache.delete(key);
+    documentPageCache.set(key, previous);
+    return previous.page;
+  }
+  const inFlight = documentPagesInFlight.get(key);
+  if (inFlight) return inFlight;
+  const request = read(item.path, index).then(page => {
+    const cost = 2 * ((page?.image?.length || 0) + (page?.html?.length || 0) + (page?.coverImage?.length || 0) +
+      (page?.bodyAttributes?.length || 0) + (page?.chapters?.reduce((sum, title) => sum + title.length, 0) || 0));
+    if (cost > 0 && cost <= documentPageCacheLimit) {
+      while (documentPageCache.size >= documentPageCacheEntries || cost + documentPageCacheSize > documentPageCacheLimit) {
+        const oldest = documentPageCache.keys().next().value;
+        documentPageCacheSize -= documentPageCache.get(oldest).cost;
+        documentPageCache.delete(oldest);
+      }
+      documentPageCache.set(key, { page, cost });
+      documentPageCacheSize += cost;
+    }
+    return page;
+  }).finally(() => documentPagesInFlight.delete(key));
+  documentPagesInFlight.set(key, request);
+  return request;
 }
 
 function drainDocumentPreviews() {
@@ -36,23 +80,29 @@ function queueDocumentPreview(run, priority = false) {
   });
 }
 
-function observeDocumentPreview(board, node, load) {
+function observeDocumentPreview(board, node, load, onVisibility) {
   documentPreviewObserver ||= new IntersectionObserver(entries => {
     for (const entry of entries) {
       const task = documentPreviewTasks.get(entry.target);
       if (!task) continue;
-      task.visible = entry.isIntersecting;
-      if (!task.visible || task.pending) continue;
+      task.visible = entry.isIntersecting && !entry.target.hidden;
+      task.onVisibility?.(task.visible);
+      if (!task.visible) task.loaded = false;
+      if (!task.visible || task.pending || task.loaded) continue;
       task.pending = true;
-      void queueDocumentPreview(() => {
-        task.pending = false;
-        if (!task.visible || !entry.target.isConnected || entry.target.hidden) return;
-        documentPreviewObserver.unobserve(entry.target);
-        return task.load();
+      void queueDocumentPreview(async () => {
+        try {
+          if (!task.visible || !entry.target.isConnected || entry.target.hidden) return;
+          if (!task.onVisibility) documentPreviewObserver.unobserve(entry.target);
+          await task.load();
+          task.loaded = task.visible;
+        } finally {
+          task.pending = false;
+        }
       });
     }
-  }, { root: board });
-  const task = { load, visible: false, pending: false };
+  }, { root: board, rootMargin: '80px' });
+  const task = { load, onVisibility, visible: false, pending: false, loaded: false };
   documentPreviewTasks.set(node, task);
   documentPreviewObserver.observe(node);
   return () => {
@@ -146,11 +196,17 @@ function documentIconButton(setIcon, icon, label) {
   return button;
 }
 
-function mountPdfDocument(item, viewport, status, { pdfPage, setIcon, onCoverSize, onFirstPage }) {
+function mountPagedDocument(item, viewport, status, options, book, contents) {
+  const { documentPage, ebookChapter, fileThumbnail, openWebsite, setIcon, onCoverSize, onFirstPage } = options;
   let current = 0;
   let count = 1;
   let busy = false;
   let image;
+  let reader;
+  let disposeReader;
+  let chapterMode = false;
+  let visible = false;
+  const chapterScroll = new Map();
   const placeholder = document.createElement('i');
   placeholder.className = 'ui-icon-tile pdf-cover-placeholder';
   placeholder.setAttribute('aria-hidden', 'true');
@@ -181,6 +237,8 @@ function mountPdfDocument(item, viewport, status, { pdfPage, setIcon, onCoverSiz
   nav.append(back, pageControl, next);
   viewport.append(nav);
 
+  function unit() { return chapterMode ? 'chapter' : 'page'; }
+
   function setImage(source, index) {
     const candidate = new Image();
     candidate.className = 'document-pdf-page';
@@ -197,20 +255,96 @@ function mountPdfDocument(item, viewport, status, { pdfPage, setIcon, onCoverSiz
       viewport.prepend(cached);
       image = cached;
       status.hidden = placeholder.hidden = true;
-      onCoverSize?.(item, cached.naturalWidth, cached.naturalHeight);
+      if (!book) onCoverSize?.(item, cached.naturalWidth, cached.naturalHeight);
     }, { once: true });
   }
 
   function updateNavigation() {
-    const pageLabel = `Page ${current + 1} of ${count}`;
+    const label = unit();
+    const pageLabel = `${chapterMode ? 'Chapter' : 'Page'} ${current + 1} of ${count}`;
     pageButton.textContent = `${current + 1} / ${count}`;
     pageControl.style.setProperty('--pdf-page-digits', String(count).length);
-    pageButton.setAttribute('aria-label', `Go to page. ${pageLabel}`);
+    pageButton.title = `Go to ${label}`;
+    pageButton.setAttribute('aria-label', `${pageButton.title}. ${pageLabel}`);
     pageButton.setAttribute('aria-disabled', String(busy));
     if (pageAnnouncement.textContent !== pageLabel) pageAnnouncement.textContent = pageLabel;
+    back.title = `Previous ${label}`;
+    next.title = `Next ${label}`;
+    back.setAttribute('aria-label', back.title);
+    next.setAttribute('aria-label', next.title);
     back.setAttribute('aria-disabled', String(busy || current <= 0));
     next.setAttribute('aria-disabled', String(busy || current + 1 >= count));
+    nav.setAttribute('aria-label', `${chapterMode ? 'Chapter' : 'Page'} navigation`);
+    if (contents) {
+      contents.disabled = busy;
+      contents.value = String(current);
+    }
     nav.hidden = count < 2;
+  }
+
+  function clearReader() {
+    if (reader && chapterMode) {
+      const position = reader.contentDocument?.scrollingElement?.scrollTop;
+      if (position !== undefined) chapterScroll.set(current, position);
+    }
+    disposeReader?.();
+    reader?.remove();
+    reader = disposeReader = undefined;
+  }
+
+  function presentChapter(page, index) {
+    const frame = document.createElement('iframe');
+    const fixed = page.fixedLayout === true;
+    frame.className = 'document-book-reader';
+    frame.title = `${item.name}, ${fixed ? 'page' : 'chapter'} ${index + 1}`;
+    frame.setAttribute('sandbox', 'allow-same-origin');
+    frame.tabIndex = -1;
+    const frameStyle = fixed
+      ? 'html,body{margin:0;width:100%;height:100%;overflow:hidden}body{position:relative}'
+      : `html{scrollbar-width:none;overscroll-behavior:contain}
+         body{box-sizing:border-box;max-width:42rem;margin:0 auto;padding:3.25rem 1.25rem;font:16px/1.55 Georgia,serif;overflow-wrap:anywhere}
+         img{max-width:100%;height:auto}pre{white-space:pre-wrap}
+         @media(max-width:10rem),(max-height:9rem){body{padding:1rem .65rem;font-size:14px}h1{font-size:1.25em;margin-block:.35em .7em}}`;
+    frame.srcdoc = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><style>html{background:#f8f7f3;color:#242329}${frameStyle}</style></head><body${page.bodyAttributes || ''}>${page.html}</body></html>`;
+    frame.addEventListener('load', () => {
+      if (frame !== reader) return;
+      const scrolling = frame.contentDocument?.scrollingElement;
+      if (scrolling && !fixed) scrolling.scrollTop = chapterScroll.get(index) || 0;
+    }, { once: true });
+    clearReader();
+    reader = frame;
+    image?.remove();
+    image = undefined;
+    chapterMode = !fixed;
+    viewport.classList.toggle('document-scroll', !fixed);
+    viewport.tabIndex = fixed ? -1 : 0;
+    viewport.prepend(frame);
+    if (fixed) {
+      const width = page.width > 0 ? page.width : 720;
+      const height = page.height > 0 ? page.height : 1024;
+      const fit = () => {
+        const scale = Math.min(viewport.clientWidth / width, viewport.clientHeight / height);
+        frame.style.transform = `translate(-50%, -50%) scale(${scale})`;
+      };
+      frame.classList.add('document-book-fixed');
+      frame.style.width = `${width}px`;
+      frame.style.height = `${height}px`;
+      const observer = new ResizeObserver(fit);
+      observer.observe(viewport);
+      fit();
+      disposeReader = () => observer.disconnect();
+      if (index === 0) onCoverSize?.(item, width, height);
+    }
+    if (!contents.options.length && Array.isArray(page.chapters)) {
+      page.chapters.forEach((label, chapterIndex) => {
+        contents.add(new Option(label || `Chapter ${chapterIndex + 1}`, String(chapterIndex)));
+      });
+    }
+    contents.parentElement.hidden = fixed || contents.options.length < 2;
+    if (index === 0 && page.coverImage) {
+      const cover = setImage(page.coverImage, 0);
+      void cover.decode().then(() => onFirstPage?.(item, cover)).catch(() => {});
+    }
   }
 
   async function showPage(index) {
@@ -218,27 +352,62 @@ function mountPdfDocument(item, viewport, status, { pdfPage, setIcon, onCoverSiz
     updateNavigation();
     viewport.setAttribute('aria-busy', 'true');
     try {
-      const page = await pdfPage?.(item.path, index);
+      const read = book ? ebookChapter : documentPage;
+      if (!read) throw new Error('Preview unavailable');
+      const page = await readDocumentPage(read, item, index);
       if (!item.node.isConnected) return;
-      if (!page?.image || !Number.isSafeInteger(page.pageCount) || page.pageCount <= index) {
-        throw new Error('PDF preview unavailable.');
+      const total = book ? page?.chapterCount : page?.pageCount;
+      if (!Number.isSafeInteger(total) || total <= index) throw new Error('Preview unavailable');
+      if (book && typeof page.html === 'string') {
+        if (visible) presentChapter(page, index);
+      } else {
+        if (!page.image) throw new Error('Preview unavailable');
+        const candidate = setImage(page.image, index);
+        await candidate.decode();
+        if (!item.node.isConnected) return;
+        if (image) image.replaceWith(candidate);
+        else viewport.prepend(candidate);
+        image = candidate;
+        if (index === 0) {
+          onCoverSize?.(item, page.width || candidate.naturalWidth, page.height || candidate.naturalHeight);
+          onFirstPage?.(item, candidate);
+        }
       }
-      const candidate = setImage(page.image, index);
-      await candidate.decode();
-      if (!item.node.isConnected) return;
-      if (image) image.replaceWith(candidate);
-      else viewport.prepend(candidate);
-      image = candidate;
-      count = page.pageCount;
+      count = total;
       current = index;
       status.hidden = placeholder.hidden = true;
-      if (index === 0) {
-        onCoverSize?.(item, candidate.naturalWidth, candidate.naturalHeight);
-        onFirstPage?.(item, candidate);
+    } catch (error) {
+      if (!item.node.isConnected) return;
+      if (!image && index === 0 && fileThumbnail && item.canPreviewFile) {
+        const source = await fileThumbnail(item.path).catch(() => null);
+        if (!item.node.isConnected) return;
+        if (source) {
+          const candidate = setImage(source, 0);
+          await candidate.decode().catch(() => {});
+          if (item.node.isConnected && candidate.naturalWidth) {
+            viewport.prepend(candidate);
+            image = candidate;
+            placeholder.hidden = true;
+            onCoverSize?.(item, candidate.naturalWidth, candidate.naturalHeight);
+            onFirstPage?.(item, candidate);
+          }
+        }
       }
-    } catch {
-      if (!image || index !== 0) {
-        status.textContent = index === 0 ? 'Preview unavailable' : 'This page could not be opened';
+      if (!image || index !== 0 || !/\.pdf$/i.test(item.name)) {
+        const reason = String(error?.message || error);
+        status.textContent = /^(Install |This (?:EPUB|book|document) |Protected )/i.test(reason)
+          ? reason : index === 0 ? 'Preview unavailable' : `This ${unit()} could not be opened`;
+        const tool = Object.keys(documentTools).find(name => reason.startsWith(`Install ${name}`));
+        if (tool && openWebsite) {
+          const link = document.createElement('button');
+          link.type = 'button';
+          link.className = 'ui-btn ui-btn--sm ui-btn--ghost document-get-tool';
+          link.textContent = `Get ${tool}`;
+          link.title = reason;
+          link.addEventListener('click', () => openWebsite(documentTools[tool]));
+          status.replaceChildren(link);
+        }
+        status.title = status.textContent;
         status.hidden = false;
       }
     } finally {
@@ -263,7 +432,7 @@ function mountPdfDocument(item, viewport, status, { pdfPage, setIcon, onCoverSiz
   pageButton.addEventListener('click', () => {
     if (busy) return;
     pageField.value = current + 1;
-    pageField.setAttribute('aria-label', `Page number, 1 to ${count}`);
+    pageField.setAttribute('aria-label', `${chapterMode ? 'Chapter' : 'Page'} number, 1 to ${count}`);
     pageField.removeAttribute('aria-invalid');
     pageField.setCustomValidity('');
     pageField.hidden = false;
@@ -288,7 +457,7 @@ function mountPdfDocument(item, viewport, status, { pdfPage, setIcon, onCoverSiz
     const page = Number(value);
     if (!/^\d+$/.test(value) || page < 1 || page > count) {
       pageField.setAttribute('aria-invalid', 'true');
-      pageField.setCustomValidity(`Enter a page from 1 to ${count}.`);
+      pageField.setCustomValidity(`Enter a ${unit()} from 1 to ${count}.`);
       pageField.reportValidity();
       return;
     }
@@ -297,13 +466,38 @@ function mountPdfDocument(item, viewport, status, { pdfPage, setIcon, onCoverSiz
   });
   back.addEventListener('click', () => navigate(current - 1));
   next.addEventListener('click', () => navigate(current + 1));
+  contents?.addEventListener('change', () => navigate(Number(contents.value)));
+  viewport.addEventListener('wheel', event => {
+    if (!chapterMode || event.ctrlKey || event.metaKey || nav.contains(event.target)) return;
+    const scrolling = reader?.contentDocument?.scrollingElement;
+    if (!scrolling) return;
+    event.preventDefault();
+    scrolling.scrollTop += event.deltaY * (event.deltaMode ? 16 : 1);
+  }, { passive: false });
+  viewport.addEventListener('keydown', event => {
+    if (!chapterMode || event.target !== viewport || event.ctrlKey || event.metaKey || event.altKey) return;
+    const scrolling = reader?.contentDocument?.scrollingElement;
+    if (!scrolling) return;
+    const distance = { ArrowUp: -40, ArrowDown: 40, PageUp: -viewport.clientHeight, PageDown: viewport.clientHeight, ' ': (event.shiftKey ? -1 : 1) * viewport.clientHeight }[event.key];
+    if (distance === undefined) return;
+    event.preventDefault();
+    event.stopPropagation();
+    scrolling.scrollTop += distance;
+  });
   nav.addEventListener('keydown', event => {
     if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
     event.preventDefault();
     event.stopPropagation();
     navigate(current + (event.key === 'ArrowLeft' ? -1 : 1));
   });
-  return () => showPage(0);
+  return {
+    load: () => busy ? undefined : showPage(current),
+    onVisibility: book ? inView => {
+      visible = inView;
+      if (!inView) clearReader();
+    } : undefined,
+    dispose: clearReader,
+  };
 }
 
 function mountTextDocument(item, viewport, status, kind, signal) {
@@ -359,13 +553,15 @@ function mountTextDocument(item, viewport, status, kind, signal) {
 function mountDocumentPreview(item, openButton, options) {
   const kind = documentPreviewKind(item.name);
   if (!kind) return false;
-  if (kind !== 'pdf') item.media.classList.add('document-card');
+  const paged = isPagedDocument(item.name);
+  const book = kind === 'book';
+  if (!paged) item.media.classList.add('document-card');
   openButton.className = 'ui-btn ui-btn--icon ui-btn--ghost ui-btn--sm document-open';
   openButton.type = 'button';
-  openButton.setAttribute('aria-label', 'Open file');
-  openButton.title = 'Open file';
+  openButton.setAttribute('aria-label', openButton.title);
   options.setIcon(openButton, 'open-link');
-  if (kind === 'pdf') {
+  let contents;
+  if (paged) {
     const heading = document.createElement('div');
     heading.className = 'pdf-card-heading';
     const name = document.createElement('span');
@@ -373,12 +569,29 @@ function mountDocumentPreview(item, openButton, options) {
     const filename = document.createElement('span');
     filename.textContent = name.title = item.name;
     name.append(filename);
-    heading.append(name, openButton);
+    const actions = document.createElement('div');
+    actions.className = 'document-heading-actions';
+    if (book) {
+      const toggle = document.createElement('label');
+      toggle.className = 'ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost document-contents-toggle';
+      toggle.hidden = true;
+      contents = document.createElement('select');
+      contents.className = 'document-contents';
+      contents.setAttribute('aria-label', 'Table of contents');
+      contents.title = 'Table of contents';
+      const icon = document.createElement('i');
+      options.setIcon(icon, 'table-of-contents');
+      toggle.append(icon, contents);
+      actions.append(toggle);
+    }
+    actions.append(openButton);
+    heading.append(name, actions);
     item.media.append(heading);
   }
 
   const viewport = document.createElement('div');
-  viewport.className = `document-viewport document-${kind}`;
+  viewport.className = `document-viewport document-${paged ? 'pdf' : kind}`;
+  if (book) viewport.setAttribute('aria-label', `${item.name} preview`);
   const status = document.createElement('p');
   status.className = 'ui-muted ui-small document-status';
   status.setAttribute('role', 'status');
@@ -387,11 +600,12 @@ function mountDocumentPreview(item, openButton, options) {
   item.media.append(viewport);
 
   const controller = new AbortController();
-  const load = kind === 'pdf' ? mountPdfDocument(item, viewport, status, options) :
-    mountTextDocument(item, viewport, status, kind, controller.signal);
-  const stopObserving = observeDocumentPreview(options.board, item.node, load);
+  const pagePreview = paged ? mountPagedDocument(item, viewport, status, options, book, contents) : null;
+  const load = pagePreview?.load || mountTextDocument(item, viewport, status, kind, controller.signal);
+  const stopObserving = observeDocumentPreview(options.board, item.node, load, pagePreview?.onVisibility);
   item.disposeMedia = () => {
     controller.abort();
+    pagePreview?.dispose();
     stopObserving();
   };
   return true;

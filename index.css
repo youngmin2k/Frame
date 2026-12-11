@@ -443,6 +443,8 @@ i[data-icon] { display: inline-grid; place-items: center; flex: none; pointer-ev
 .website-card { position: relative; display: block; padding: 0; }
 .website-preview { position: relative; display: grid; place-items: center; min-height: 0; background: var(--ui-ink-soft); color: var(--ui-fg-muted); overflow: hidden; border-radius: inherit; }
 .website-card .website-preview { height: 100%; }
+.website-preview:has(.website-document-status) { place-content: center; gap: var(--ui-space-2); }
+.website-document-status { font-size: var(--ui-text-xs); }
 .website-preview :is(img, canvas) { position: absolute; inset: 0; object-fit: cover; }
 .website-preview :is(.website-snapshot, .website-live) { object-fit: contain; }
 .board[data-tool="select"]:not(.space) .website-preview[data-interactive] { cursor: auto; }
@@ -581,15 +583,43 @@ i[data-icon] { display: inline-grid; place-items: center; flex: none; pointer-ev
 }
 .pdf-card-name { min-inline-size: 0; block-size: var(--ui-h-sm); }
 .pdf-card-name > span { overflow: hidden; text-overflow: ellipsis; }
-.pdf-card-name, .pdf-card-heading .document-open {
+.document-heading-actions { display: flex; align-items: center; gap: var(--ui-space-1); min-inline-size: 0; }
+.document-contents-toggle { position: relative; flex: none; }
+.document-contents {
+  position: absolute; inset: 0; inline-size: 100%; block-size: 100%; margin: 0;
+  opacity: 0; cursor: pointer; color: var(--ui-fg); background: var(--ui-surface);
+}
+.document-contents-toggle:has(:focus-visible) { outline: 2px solid var(--ui-ring); outline-offset: 2px; }
+@supports (appearance: base-select) {
+  .document-contents {
+    appearance: base-select; opacity: 1; overflow: hidden; border: 0; padding: 0;
+    outline: none; color: transparent; background: transparent; border-radius: inherit;
+  }
+  .document-contents::picker-icon { display: none; }
+  .document-contents::picker(select) {
+    appearance: base-select; position-area: block-end span-inline-start;
+    min-inline-size: 12rem; max-inline-size: min(20rem, calc(100vw - var(--ui-space-4)));
+    max-block-size: min(18rem, 50vh); overflow-y: auto;
+    margin-block-start: var(--ui-space-1); padding: var(--ui-space-1);
+    border: 1px solid var(--ui-border); border-radius: var(--ui-radius-box);
+    background: var(--ui-surface); color: var(--ui-fg); font: var(--ui-text-sm) var(--ui-font-sans);
+    box-shadow: var(--ui-control-shadow);
+  }
+  .document-contents option { padding: var(--ui-space-2); border-radius: var(--ui-radius-sm); }
+  .document-contents option:checked { background: var(--ui-primary-soft); color: var(--ui-primary-text); }
+  .document-contents option:is(:hover, :focus-visible) { background: var(--ui-surface-3); }
+}
+.pdf-card-name, .pdf-card-heading :is(.document-open, .document-contents-toggle) {
   background: var(--ui-surface); border: 1px solid var(--ui-border); border-radius: var(--ui-radius-md);
 }
 .pdf-card-heading .document-open {
   flex: none; pointer-events: none;
 }
-.pdf-card-heading .document-open:hover { background: var(--ui-surface-3); }
+.pdf-card-heading :is(.document-open, .document-contents-toggle):hover { background: var(--ui-surface-3); }
 .reference:is(:hover, :has(:focus-visible)) .pdf-card-heading { opacity: 1; }
-.reference:is(:hover, :has(:focus-visible)) .pdf-card-heading > * { pointer-events: auto; }
+.reference:is(:hover, :has(:focus-visible)) .pdf-card-heading :is(.pdf-card-name, .document-open, .document-contents-toggle) { pointer-events: auto; }
+.document-book-reader { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; border: 0; pointer-events: none; }
+.document-book-fixed { inset: 50% auto auto 50%; transform-origin: center; }
 .document-pages {
   --pdf-page-control-size: var(--ui-h-sm);
   position: absolute;
@@ -630,13 +660,14 @@ i[data-icon] { display: inline-grid; place-items: center; flex: none; pointer-ev
   padding: 0; text-align: center; overflow-wrap: anywhere;
   color: var(--ui-fg-muted); font-size: var(--ui-text-xs); pointer-events: none;
 }
-.document-pdf:has(.document-pdf-page) .document-status {
+.document-get-tool { pointer-events: auto; font-size: var(--ui-text-xs); }
+.document-pdf:has(:is(.document-pdf-page, .document-book-reader)) .document-status {
   position: absolute; inset-inline: var(--pdf-control-inset);
   inset-block-end: calc(var(--pdf-control-inset) + var(--ui-h-sm) + var(--ui-space-3));
   inline-size: fit-content; margin-inline: auto; padding: var(--ui-space-1) var(--ui-space-2);
   background: var(--ui-surface); border-radius: var(--ui-radius-sm); opacity: 0;
 }
-.reference:is(:hover, :has(:focus-visible)) .document-pdf:has(.document-pdf-page) .document-status { opacity: 1; }
+.reference:is(:hover, :has(:focus-visible)) .document-pdf:has(:is(.document-pdf-page, .document-book-reader)) .document-status { opacity: 1; }
 @container pdf-card (max-width: 8rem) or (max-height: 10rem) {
   .pdf-card :is(.pdf-card-heading, .document-pdf) { --pdf-control-inset: var(--ui-space-2); }
   .document-pdf:has(.pdf-cover-placeholder:not([hidden])) { padding-block-start: calc(var(--ui-h-sm) + var(--ui-space-3)); }
@@ -665,7 +696,7 @@ i[data-icon] { display: inline-grid; place-items: center; flex: none; pointer-ev
 .document-table .ui-table { font: var(--ui-text-xs)/var(--ui-leading) var(--ui-font-mono); }
 .document-table .ui-table td { padding: var(--ui-space-1) var(--ui-space-2); white-space: nowrap; }
 .document-table .ui-table td + td { border-inline-start: 1px solid var(--ui-border); }
-.canvas-only .pdf-card :is(.pdf-card-heading, .document-pages, .document-pdf:has(.document-pdf-page) .document-status) { display: none; }
+.canvas-only .pdf-card :is(.pdf-card-heading, .document-pages, .document-pdf:has(:is(.document-pdf-page, .document-book-reader)) .document-status) { display: none; }
 #palette-swatches { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--ui-space-2); margin-top: var(--ui-space-3); }
 #palette-dialog footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: var(--ui-space-2); margin-top: var(--ui-space-3); }
 .palette-swatch { display: grid; gap: var(--ui-space-2); height: auto; padding: var(--ui-space-2); }

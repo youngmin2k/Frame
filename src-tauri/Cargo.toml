@@ -22,8 +22,9 @@ reqwest = { version = "0.12", default-features = false, features = ["gzip", "rus
 chromiumoxide = "0.9"
 futures-util = "0.3"
 scraper = { version = "0.25", default-features = false }
+quick-xml = "0.42"
 open = "5"
-image = { version = "0.25", default-features = false, features = ["tiff", "png", "jpeg", "gif", "webp", "bmp", "exr"] }
+image = { version = "0.25", default-features = false, features = ["tiff", "png", "jpeg", "gif", "webp", "bmp", "exr", "pnm"] }
 psd = "0.3"
 fbxcel = "0.9"
 percent-encoding = "2"

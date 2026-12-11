@@ -458,8 +458,8 @@ function historyState() {
 }
 
 function itemState(item) {
-  const { id, name, src, videoId, cachedPoster, size, canPreviewFile, autoSize, centerOnLoad, maxWidth, maxHeight } = item;
-  return { ...referenceSnapshot(item), id, name, src, videoId, cachedPoster, size, canPreviewFile, autoSize, centerOnLoad, maxWidth, maxHeight };
+  const { id, name, src, videoId, cachedPoster, size, canPreviewFile, documentVersion, autoSize, centerOnLoad, maxWidth, maxHeight } = item;
+  return { ...referenceSnapshot(item), id, name, src, videoId, cachedPoster, size, canPreviewFile, documentVersion, autoSize, centerOnLoad, maxWidth, maxHeight };
 }
 
 function changed(before) {
@@ -3190,7 +3190,7 @@ function addItem(data, position, id = ++nextID, sizeLimits) {
   if (data.maxWidth == null || data.maxHeight == null) sizeLimits ??= referenceSizeLimits();
   const defaultHeight = data.type === 'file' ? documentCardHeight(data.name) :
     ({ text: 126, tiktok: 384, audio: 116, model: 220, website: 225 }[data.type] || 180);
-  const defaultWidth = data.type === 'file' && documentPreviewKind(data.name) === 'pdf' ? 192 :
+  const defaultWidth = data.type === 'file' && documentPreviewKind(data.name) === 'pages' ? 192 :
     ({ text: 240, tiktok: 216, website: 400 }[data.type] || 320);
   const item = {
     ...data,
@@ -3272,7 +3272,7 @@ function addItem(data, position, id = ++nextID, sizeLimits) {
     mountAudio(item);
   } else if (item.type === 'file') {
     mountFileCard(item);
-    if (documentPreviewKind(item.name) !== 'pdf') {
+    if (!isPagedDocument(item.name)) {
       if (item.offlinePreview) showFileThumbnail(item, item.offlinePreview);
       else if (item.canPreviewFile && api.fileThumbnail) mediaObserver.observe(node);
     }
@@ -3469,7 +3469,7 @@ function referenceSnapshot(item) {
     sectionId: item.sectionId, sectionScale, imageView,
     adjustments: type === 'image' ? adjustments : undefined,
     blendMode: type === 'image' ? blendMode : undefined,
-    ...(type === 'website' && { name: item.name, thumbnail: item.thumbnail }),
+    ...(type === 'website' && { name: item.name, thumbnail: item.thumbnail, documentLinkOnly: item.documentLinkOnly || undefined }),
     ...(sourcedMedia && { name: item.name, src: item.src, thumbnail: item.thumbnail }) };
 }
 
@@ -3477,6 +3477,7 @@ function fileOpenButton(item) {
   const button = document.createElement('button');
   button.className = 'ui-btn ui-btn--sm ui-btn--outline button outline';
   button.textContent = 'Open file';
+  button.title = 'Open file';
   button.addEventListener('click', () => api.openLocalFile?.(item.path).catch(error => toast(String(error))));
   return button;
 }
@@ -3592,13 +3593,20 @@ function applySound(item) {
 }
 
 function mountFileCard(item) {
-  const pdf = documentPreviewKind(item.name) === 'pdf';
-  item.media.className = pdf ? 'pdf-card' : 'ui-card mixed-card file-card';
-  if (!pdf) fileHeading(item, 'File');
-  const openButton = fileOpenButton(item);
+  const paged = isPagedDocument(item.name);
+  item.media.className = paged ? 'pdf-card' : 'ui-card mixed-card file-card';
+  if (!paged) fileHeading(item, 'File');
+  const source = paged && originalReferenceLink(item);
+  const openButton = source ? document.createElement('button') : fileOpenButton(item);
+  if (source) {
+    openButton.title = 'Open original in browser';
+    openButton.addEventListener('click', () => api.openWebsite(source).catch(error => toast(String(error))));
+  }
   item.media.append(openButton);
   item.documentPreview = mountDocumentPreview(item, openButton, {
-    board, setIcon, pdfPage: api.documentPdfPage, onCoverSize: fitPdfCover, onFirstPage: storeFilePreview,
+    board, setIcon, documentPage: api.documentPage, ebookChapter: api.ebookChapter, fileThumbnail: api.fileThumbnail,
+    openWebsite: url => api.openWebsite?.(url).catch(error => toast(String(error))),
+    onCoverSize: fitPdfCover, onFirstPage: storeFilePreview,
   });
 }
 
@@ -4232,7 +4240,7 @@ board.addEventListener('pointerdown', event => {
   const sectionHandle = tool === 'select' ? event.target.closest('.section-handle, .section-edge, .section-cover') : null;
   const sectionId = sectionHandle?.dataset.section;
   const sectionEdge = sectionHandle?.dataset.sectionEdge;
-  const control = event.target.closest('button, input, #loop-panel, .tool-shelf, .selection-style, [contenteditable], .audio-controls, .model-canvas.orbiting, .video-card-controls, .video-note-popover');
+  const control = event.target.closest('button, input, .document-contents, #loop-panel, .tool-shelf, .selection-style, [contenteditable], .audio-controls, .model-canvas.orbiting, .video-card-controls, .video-note-popover');
   if (control && !sectionId || ![0, 1].includes(event.button) || gesture) return;
   if (editingNote) finishNote();
   board.focus({ preventScroll: true });
@@ -7375,7 +7383,7 @@ function refreshOfflinePreview(item) {
     websiteCards.offlineChanged(item);
   } else if (item.type === 'file') {
     const source = item.offlinePreview || item.filePreviewSnapshot;
-    if (source && !/\.pdf$/i.test(item.name) && !item.fileThumbnail) showFileThumbnail(item, source);
+    if (source && !isPagedDocument(item.name) && !item.fileThumbnail) showFileThumbnail(item, source);
   } else if (item.type === 'image') {
     refreshImageSource(item, !item.offlinePreview && Boolean(item.failedImageSource));
   } else if (isVideo(item)) {
@@ -7442,7 +7450,7 @@ function droppedLinks(transfer) {
   const uri = urls('text/uri-list');
   const moz = urls('text/x-moz-url-data').concat(urls('text/x-moz-url').slice(0, 1));
   const text = urls('text/plain');
-  const download = /^(image|video|audio|model)\/[^:]+:[^:]*:(https?:\/\/\S+)$/i.exec(transfer.getData('DownloadURL'));
+  const download = /^(application|image|video|audio|model)\/[^:]+:[^:]*:(https?:\/\/\S+)$/i.exec(transfer.getData('DownloadURL'));
   const fragment = document.createElement('template');
   fragment.innerHTML = transfer.getData('text/html');
   const href = fragment.content.querySelector('a[href]')?.getAttribute('href');
@@ -7468,6 +7476,9 @@ function droppedLinks(transfer) {
       host === 'instagram.com' && pathname.startsWith('/reel/');
   });
   if (post) return [{ url: post, type: 'webvideo' }];
+  const documents = links.filter(link => isPagedDocument(new URL(link).pathname));
+  if (documents.length) return documents.slice(0, 20).map(url => ({ url }));
+  if (download?.[1].toLowerCase() === 'application') return [{ url: download[2] }];
   for (const type of ['video', 'audio', 'image']) {
     const selector = type === 'image' ? 'img[src]' : type + '[src], ' + type + ' source[src]';
     const media = fragment.content.querySelector(selector);

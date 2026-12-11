@@ -505,6 +505,11 @@ pub fn items(
                 drawing
             };
             result["sourceIndex"] = json!(index);
+            if kind == Some("file")
+                && entry["path"].as_str().is_some_and(|path| matches!(extension(path).as_str(), "tif" | "tiff"))
+            {
+                result["type"] = json!("file");
+            }
             if kind == Some("website") && !has_provider {
                 if let Some(name) = entry["name"].as_str().filter(|name| !name.is_empty()) {
                     result["name"] = json!(name.chars().take(200).collect::<String>());
@@ -515,6 +520,9 @@ pub fn items(
                     .filter(public_video_url)
                 {
                     result["thumbnail"] = json!(thumbnail.as_str());
+                }
+                if entry["documentLinkOnly"].as_bool() == Some(true) {
+                    result["documentLinkOnly"] = json!(true);
                 }
             }
             if let Some(url) = entry["sourceUrl"].as_str().and_then(web_url) {
@@ -692,6 +700,21 @@ mod tests {
             std::fs::write(&path, signature).unwrap();
             assert_eq!(describe(path.to_str().unwrap(), None, None).unwrap().kind, kind);
         }
+    }
+
+    #[test]
+    fn restores_document_link_state_and_preserves_saved_tiff_card_type() {
+        let folder = tempfile::tempdir().unwrap();
+        let board = json!({"elements": [
+            {"type": "image", "path": "legacy.tiff"},
+            {"type": "file", "path": "multipage.tiff"},
+            {"type": "website", "path": "https://example.com/book.epub", "documentLinkOnly": true, "name": "book.epub"}
+        ]});
+        let items = items(&board, Some(folder.path())).unwrap();
+        assert_eq!(items[0].0["type"], "image");
+        assert_eq!(items[1].0["type"], "file");
+        assert_eq!(items[2].0["name"], "book.epub");
+        assert_eq!(items[2].0["documentLinkOnly"], true);
     }
 
     #[test]
