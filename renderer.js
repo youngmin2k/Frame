@@ -24,14 +24,10 @@ const shelfTools = element('shelf-tools');
 const canvasToggle = element('canvas-only');
 const selectionMenu = element('selection-menu');
 const selectionStyle = element('selection-style');
-const autoLayoutDialog = element('auto-layout-dialog');
-const autoLayoutForm = element('auto-layout-form');
-const autoLayoutGap = element('auto-layout-gap');
-const autoLayoutWidth = element('auto-layout-width');
-const autoLayoutBounds = element('auto-layout-bounds');
-const autoLayoutMessage = element('auto-layout-message');
 const layoutGapHandles = element('layout-gap-handles');
-let autoLayout;
+const maximumLayoutGap = 512;
+const autoLayoutWaiting = 'Waiting for image sizes…';
+let pendingAutoLayout;
 let layoutGap;
 let layoutGapDrag;
 const adjustPanel = element('adjust-panel');
@@ -478,6 +474,7 @@ function itemState(item) {
 }
 
 function changed(before) {
+  cancelPendingAutoLayout();
   undoStack.push(before);
   if (undoStack.length > 100) undoStack.shift();
   redoStack.length = 0;
@@ -548,6 +545,7 @@ function sameSelection(a, b) {
 
 function setSelection(next, sections = []) {
   if (layoutGapDrag) finishLayoutGapDrag(false);
+  cancelPendingAutoLayout();
   const sectionIds = new Set((typeof sections === 'string' ? [sections] : [...sections]).filter(organization.hasSection));
   if (!sameSelection(selectedSections, sectionIds)) organization.invalidate();
   selectedSections = sectionIds;
@@ -704,8 +702,8 @@ function autoLayoutSelection() {
   return { groups, sectionId: selectedSection || scopes.values().next().value };
 }
 
-function openAutoLayout() {
-  if (gesture || cornerDrag || autoLayout || document.querySelector('dialog[open]')) return;
+function applyAutoLayout() {
+  if (gesture || cornerDrag || pendingAutoLayout || document.querySelector('dialog[open]')) return;
   const selection = autoLayoutSelection();
   if (!selection) {
     toast('Select references in one section or on the canvas.');
@@ -717,25 +715,95 @@ function openAutoLayout() {
     return;
   }
   const cards = new Set(groups.flat());
+  if (adjustOpen) closeAdjustPanel();
+  document.querySelector('.status-menu:popover-open')?.hidePopover();
+  closeLoop();
+  board.focus({ preventScroll: true });
+  const request = { groups, cards, sectionId };
+  if (![...cards].some(autoLayoutImagePending)) {
+    commitAutoLayout(request);
+    return;
+  }
+  const { left, top, right, bottom } = boundsOf(cards);
+  revealAutoLayout({ x: left, y: top, width: right - left, height: bottom - top });
+  toast(autoLayoutWaiting, 0);
+  pendingAutoLayout = { ...request, frame: 0, timer: setTimeout(() => {
+    cancelPendingAutoLayout();
+    toast('Some image sizes are still unavailable. Try Auto layout after the previews load.');
+  }, 8000) };
+}
+
+function autoLayoutImagePending(item) {
+  return item.type === 'image' && !item.media.hidden && item.media.hasAttribute('src') &&
+    !item.media.naturalWidth && !item.media.complete;
+}
+
+function cancelPendingAutoLayout() {
+  if (!pendingAutoLayout) return;
+  clearTimeout(pendingAutoLayout.timer);
+  if (pendingAutoLayout.frame) cancelAnimationFrame(pendingAutoLayout.frame);
+  pendingAutoLayout = null;
+  if (element('toast').textContent === autoLayoutWaiting) element('toast').hidden = true;
+}
+
+function checkPendingAutoLayout(item) {
+  const request = pendingAutoLayout;
+  if (!request?.cards.has(item) || request.frame) return;
+  request.frame = requestAnimationFrame(() => {
+    request.frame = 0;
+    if (request !== pendingAutoLayout) return;
+    if (gesture || cornerDrag || layoutGapDrag || document.querySelector('dialog[open]')) {
+      cancelPendingAutoLayout();
+      return;
+    }
+    if ([...request.cards].some(autoLayoutImagePending)) return;
+    cancelPendingAutoLayout();
+    commitAutoLayout(request);
+  });
+}
+
+function commitAutoLayout({ groups, cards, sectionId }) {
   const section = sectionId && organization.sectionBox(sectionId);
   const padding = section ? Math.min(sectionCardPadding, section.width / 6, section.height / 6) : 0;
   const room = section ? { x: section.x + padding, y: section.y + padding,
     width: section.width - 2 * padding, height: section.height - 2 * padding } : null;
   const { left, top, right } = boundsOf(cards);
-  const initialWidth = Math.max(1, Math.floor(room?.width ?? right - left));
-  if (adjustOpen) closeAdjustPanel();
-  document.querySelector('.status-menu:popover-open')?.hidePopover();
-  closeLoop();
-  autoLayout = { groups, cards, room, sectionId, origin: selectedSection && room ? room : { x: left, y: top },
-    camera: { ...view }, sectionFocus, frame: 0, plan: null };
-  autoLayoutGap.value = sectionCardGap;
-  autoLayoutWidth.value = initialWidth;
-  autoLayoutWidth.max = room ? initialWidth : '';
-  autoLayoutMessage.textContent = '';
-  autoLayoutMessage.hidden = true;
-  board.setAttribute('data-auto-layout', '');
-  autoLayoutDialog.showModal();
-  updateAutoLayoutPreview();
+  const width = Math.max(1, room?.width ?? right - left);
+  const state = { groups, cards, room, sectionId, origin: selectedSection && room ? room : { x: left, y: top } };
+  const gap = layoutGap?.gap ?? sectionCardGap;
+  let plan = autoLayoutPlan(state, width, gap);
+  if (room && typeof plan === 'string') {
+    for (const fraction of [.85, .7, .55]) {
+      const narrower = autoLayoutPlan(state, Math.max(1, width * fraction), gap);
+      if (typeof narrower === 'string') continue;
+      plan = narrower;
+      break;
+    }
+  }
+  if (typeof plan === 'string') {
+    toast(plan);
+    return;
+  }
+  const updates = plan.positions.filter(({ item, x, y, width, height }) => Math.abs(item.x - x) > 1e-8 ||
+    Math.abs(item.y - y) > 1e-8 || Math.abs(item.width - width) > 1e-8 || Math.abs(item.height - height) > 1e-8);
+  if (!updates.length) return;
+  const before = historyState();
+  for (const { item, x, y, width, height, scale } of updates) {
+    Object.assign(item, { x, y, autoSize: false });
+    if (Math.abs(item.width - width) <= 1e-8 && Math.abs(item.height - height) <= 1e-8) {
+      renderItemPosition(item);
+      continue;
+    }
+    Object.assign(item, { width, height });
+    if (item.textSize !== undefined) item.textSize *= scale;
+    if (item.cornerRadius !== undefined) item.cornerRadius *= scale;
+    item.sectionScale = undefined;
+    renderItem(item);
+    restyleResizedCard(item);
+  }
+  revealAutoLayout(plan.box);
+  renderSelectionFrame();
+  changed(before);
 }
 
 function autoLayoutCardBox(item) {
@@ -777,7 +845,7 @@ function autoLayoutPlan(state, width, gap) {
     return { ...unit, orderX: left, orderY: top, minHeight: unit.height / shortest };
   });
   const layout = justifiedReferenceLayout(units, width, gap);
-  if (!layout) return 'Increase the width to fit these references.';
+  if (!layout) return 'There is not enough width to arrange these references.';
   const group = { ...state.origin, width: layout.width, height: layout.height };
   const obstacles = items.filter(item => !item.node.hidden && !state.cards.has(item));
   if (!state.room) {
@@ -794,149 +862,37 @@ function autoLayoutPlan(state, width, gap) {
   if (!origin) {
     const extra = Math.ceil(layout.height - room.height);
     return extra > 0 ? `This layout needs ${extra} px more height in the section.` :
-      'There is no room around the other references. Try a smaller gap or a different width.';
+      'There is no room to arrange these cards around the other references.';
   }
   const box = { ...group, ...origin };
   const positions = layout.positions.flatMap(({ unit, x, y, scale }) => unit.cards.map(surface => ({
-    item: surface.item, surface, scale,
+    item: surface.item, scale,
     x: box.x + x + (surface.x - unit.x) * scale, y: box.y + y + (surface.y - unit.y) * scale,
     width: surface.width * scale, height: surface.height * scale,
   })));
   return { box, positions };
 }
 
-function revealAutoLayout(state, box) {
+function revealAutoLayout(box) {
   const margin = 24;
-  if (!state.viewport) {
-    const boardRect = board.getBoundingClientRect();
-    state.viewport = { width: boardRect.width, panelTop: autoLayoutDialog.getBoundingClientRect().top - boardRect.top };
-  }
-  const { width, panelTop } = state.viewport;
-  const availableWidth = width - 2 * margin;
-  const availableHeight = panelTop - 2 * margin;
+  const availableWidth = board.clientWidth - 2 * margin;
+  const availableHeight = board.clientHeight - 2 * margin;
   if (availableWidth <= 0 || availableHeight <= 0) return;
   const x = view.x + box.x * view.scale;
   const y = view.y + box.y * view.scale;
   if (x >= margin - 1 && y >= margin - 1 && x + box.width * view.scale <= availableWidth + margin + 1 &&
     y + box.height * view.scale <= availableHeight + margin + 1) return;
   const scale = Math.max(0.01, Math.min(view.scale, availableWidth / box.width, availableHeight / box.height));
-  Object.assign(view, { scale, x: width / 2 - (box.x + box.width / 2) * scale,
-    y: panelTop / 2 - (box.y + box.height / 2) * scale });
+  Object.assign(view, { scale, x: board.clientWidth / 2 - (box.x + box.width / 2) * scale,
+    y: board.clientHeight / 2 - (box.y + box.height / 2) * scale });
   renderView();
 }
-
-function updateAutoLayoutPreview() {
-  const state = autoLayout;
-  if (!state) return;
-  if (state.frame) cancelAnimationFrame(state.frame);
-  state.frame = 0;
-  const valid = autoLayoutGap.validity.valid && autoLayoutWidth.validity.valid;
-  const result = valid ? autoLayoutPlan(state, autoLayoutWidth.valueAsNumber, autoLayoutGap.valueAsNumber) :
-    autoLayoutWidth.validity.rangeOverflow ? `Width can be up to ${autoLayoutWidth.max} px in this section.` : null;
-  state.plan = result && typeof result !== 'string' ? result : null;
-  const loadingImage = state.plan && [...state.cards].some(item => item.type === 'image' && !item.media.hidden &&
-    item.media.hasAttribute('src') && !item.media.naturalWidth && !item.media.complete);
-  const message = typeof result === 'string' ? result : loadingImage ? 'Waiting for image sizes…' : '';
-  if (message !== autoLayoutMessage.textContent) {
-    autoLayoutMessage.textContent = message;
-    autoLayoutMessage.hidden = !message;
-    state.viewport = null;
-  }
-  element('auto-layout-apply').disabled = !state.plan || loadingImage;
-  autoLayoutBounds.hidden = !state.plan;
-  if (!state.plan) {
-    clearAutoLayoutTransforms(state.cards);
-    return;
-  }
-  const { box, positions } = state.plan;
-  revealAutoLayout(state, box);
-  for (const { item, surface, x, y, scale } of positions) {
-    // The media is centered inside the old frame until Apply trims that frame.
-    setReferenceTransform(item, x - (surface.x - item.x) * scale, y - (surface.y - item.y) * scale, scale);
-    const insetX = Math.max(0, (item.width - surface.width) / 2);
-    const insetY = Math.max(0, (item.height - surface.height) / 2);
-    item.node.style.clipPath = Math.max(insetX, insetY) > 1e-8 ?
-      `inset(${insetY}px ${insetX}px round var(--reference-radius))` : '';
-  }
-  Object.assign(autoLayoutBounds.style, { transform: `translate(${box.x}px, ${box.y}px)`,
-    width: box.width + 'px', height: box.height + 'px' });
-}
-
-function scheduleAutoLayoutPreview() {
-  if (autoLayout && !autoLayout.frame) autoLayout.frame = requestAnimationFrame(updateAutoLayoutPreview);
-}
-
-function clearAutoLayoutTransforms(cards) {
-  for (const card of cards) {
-    setReferenceTransform(card, card.x, card.y);
-    card.node.style.removeProperty('clip-path');
-  }
-}
-
-function closeAutoLayout(restoreCamera) {
-  const state = autoLayout;
-  if (!state) return;
-  autoLayout = null;
-  if (state.frame) cancelAnimationFrame(state.frame);
-  clearAutoLayoutTransforms(state.cards);
-  board.removeAttribute('data-auto-layout');
-  autoLayoutBounds.hidden = true;
-  autoLayoutDialog.close();
-  if (restoreCamera) {
-    sectionFocus = state.sectionFocus;
-    Object.assign(view, state.camera);
-    renderView();
-  }
-  board.focus({ preventScroll: true });
-}
-
-autoLayoutForm.addEventListener('input', scheduleAutoLayoutPreview);
-autoLayoutForm.addEventListener('keydown', event => {
-  if (event.key !== 'Enter' || event.isComposing || event.target.closest('button[type="button"]')) return;
-  event.preventDefault();
-  if (!event.repeat) autoLayoutForm.requestSubmit();
-});
-autoLayoutDialog.addEventListener('cancel', event => { event.preventDefault(); closeAutoLayout(true); });
-autoLayoutDialog.addEventListener('close', () => { if (!autoLayoutDialog.open) closeAutoLayout(true); });
-element('auto-layout-cancel').addEventListener('click', () => closeAutoLayout(true));
-window.addEventListener('resize', () => {
-  if (!autoLayout) return;
-  autoLayout.viewport = null;
-  scheduleAutoLayoutPreview();
-});
-autoLayoutForm.addEventListener('submit', event => {
-  event.preventDefault();
-  if (!autoLayout) return;
-  updateAutoLayoutPreview();
-  const plan = autoLayout.plan;
-  if (!plan || element('auto-layout-apply').disabled) return;
-  const updates = plan.positions.filter(({ item, x, y, width, height }) => Math.abs(item.x - x) > 1e-8 ||
-    Math.abs(item.y - y) > 1e-8 || Math.abs(item.width - width) > 1e-8 || Math.abs(item.height - height) > 1e-8);
-  closeAutoLayout(!updates.length);
-  if (!updates.length) return;
-  const before = historyState();
-  for (const { item, x, y, width, height, scale } of updates) {
-    Object.assign(item, { x, y, autoSize: false });
-    if (Math.abs(item.width - width) <= 1e-8 && Math.abs(item.height - height) <= 1e-8) {
-      renderItemPosition(item);
-      continue;
-    }
-    Object.assign(item, { width, height });
-    if (item.textSize !== undefined) item.textSize *= scale;
-    if (item.cornerRadius !== undefined) item.cornerRadius *= scale;
-    item.sectionScale = undefined;
-    renderItem(item);
-    restyleResizedCard(item);
-  }
-  renderSelectionFrame();
-  changed(before);
-});
 
 function refreshLayoutGap() {
   const selection = selected.size > 1 ? autoLayoutSelection() : null;
   layoutGap = selection?.groups.length > 1 ? referenceGapLayout(selection.groups.map(cards => ({
     ...referenceUnit(cards.map(autoLayoutCardBox)), cards,
-  })), Number(autoLayoutGap.max)) : null;
+  })), maximumLayoutGap) : null;
   if (layoutGap) layoutGap.sectionId = selection.sectionId;
 }
 
@@ -957,7 +913,7 @@ function renderLayoutGapHandles() {
     handle.style.left = `${screenX}px`;
     handle.style.top = `${screenY}px`;
     handle.setAttribute('aria-valuemin', String(layoutGapDrag?.min ?? 0));
-    handle.setAttribute('aria-valuemax', String(layoutGapDrag?.max ?? autoLayoutGap.max));
+    handle.setAttribute('aria-valuemax', String(layoutGapDrag?.max ?? maximumLayoutGap));
     handle.setAttribute('aria-valuenow', String(gap));
     handle.setAttribute('aria-valuetext', label);
     handle.dataset.gapValue = label;
@@ -985,7 +941,7 @@ function prepareLayoutGapEdit(layout) {
       if (id !== layout.sectionId) obstacles.push(box);
     }
   }
-  const limits = referenceGapLimits(layout, room, obstacles, Number(autoLayoutGap.max));
+  const limits = referenceGapLimits(layout, room, obstacles, maximumLayoutGap);
   return { layout, positions, value: layout.gap, applied: layout.gap, ...limits };
 }
 
@@ -1016,6 +972,7 @@ function finishLayoutGapDrag(commit) {
 layoutGapHandles.addEventListener('pointerdown', event => {
   const handle = event.target.closest('.layout-gap-handle');
   if (event.button !== 0 || !handle || !layoutGap || gesture || layoutGapDrag || cornerDrag || space) return;
+  cancelPendingAutoLayout();
   event.preventDefault();
   event.stopPropagation();
   const axis = handle.dataset.axis;
@@ -2879,13 +2836,8 @@ function jumpToSearchResult({ item, note }) {
   board.focus({ preventScroll: true });
 }
 
-function setReferenceTransform(item, x, y, scale = 1) {
-  const offset = `translate(${x}px, ${y}px)`;
-  item.node.style.transform = scale === 1 ? offset : `${offset} scale(${scale})`;
-}
-
 function renderItemPosition(item) {
-  if (!(autoLayout?.plan && autoLayout.cards.has(item))) setReferenceTransform(item, item.x, item.y);
+  item.node.style.transform = `translate(${item.x}px, ${item.y}px)`;
   if (item.sectionId) organization.invalidate();
   if (selected.has(item)) {
     if (!selectionFrameUpdate && (selected.size > 1 || !selectionFrame.hidden)) {
@@ -2913,7 +2865,6 @@ function renderItem(item) {
     item.node.toggleAttribute('data-blend', Boolean(item.blendMode));
   }
   renderItemPosition(item);
-  scheduleAutoLayoutPreview();
 }
 
 function arrowSilhouette([start, tip, upper, , lower]) {
@@ -3066,7 +3017,7 @@ function showMediaError(item, detail) {
   }
   item.media.hidden = true;
   if (item.offlineImage) syncOfflineVideoPoster(item);
-  scheduleAutoLayoutPreview();
+  checkPendingAutoLayout(item);
   if (item.soundButton) item.soundButton.hidden = true;
   item.node.prepend(error);
 }
@@ -3159,7 +3110,6 @@ function applyVideoSize(item, width, height) {
   if (deferSelectionMediaSize(item, applyVideoSize, width, height)) return;
   item.videoWidth = width;
   item.videoHeight = height;
-  scheduleAutoLayoutPreview();
   if (isPositionLocked(item)) return;
   if (item.autoSize) {
     initialMediaSize(item, width, height);
@@ -3572,7 +3522,6 @@ function failVideoCanvas(item, message) {
       item.videoHasFrame = true;
       syncOfflineVideoPoster(item);
       if (item.poster) item.poster.hidden = true;
-      if (firstFrame) scheduleAutoLayoutPreview();
       clearTimeout(item.videoLoadTimeout);
       clearTimeout(item.videoLoadingTimer);
       item.videoLoading.remove();
@@ -3737,7 +3686,6 @@ function addItem(data, position, id = ++nextID, sizeLimits) {
           return;
         }
         poster.hidden = false;
-        scheduleAutoLayoutPreview();
         loading.classList.add('has-poster');
         if (!item.playing) loading.textContent = '';
         syncVideoPlayback(item);
@@ -3776,6 +3724,7 @@ function addItem(data, position, id = ++nextID, sizeLimits) {
           const { width, height } = imageViewGeometry(media.naturalWidth, media.naturalHeight, item.imageView);
           initialMediaSize(item, width, height);
         } else renderItem(item);
+        checkPendingAutoLayout(item);
         adjustMediaReady(item);
       });
       refreshImageSource(item);
@@ -3917,13 +3866,11 @@ function showFileThumbnail(item, source) {
   image.onload = () => {
     if (!item.node.isConnected) return;
     item.media.classList.add('has-thumbnail');
-    scheduleAutoLayoutPreview();
     void storeFilePreview(item, image);
   };
   image.onerror = () => {
     item.media.classList.remove('has-thumbnail');
     image.remove();
-    scheduleAutoLayoutPreview();
     item.fileThumbnail = null;
     if (item.offlinePreview && item.canPreviewFile && !item.fileThumbnailRequested) void loadFileThumbnail(item);
   };
@@ -4025,7 +3972,7 @@ function mountFileCard(item) {
   item.documentPreview = mountDocumentPreview(item, openButton, {
     board, setIcon, documentPage: api.documentPage, ebookChapter: api.ebookChapter, fileThumbnail: api.fileThumbnail,
     openWebsite: url => api.openWebsite?.(url).catch(error => toast(String(error))),
-    onCoverSize: fitPdfCover, onFirstPage: storeFilePreview, onPageChange: scheduleAutoLayoutPreview,
+    onCoverSize: fitPdfCover, onFirstPage: storeFilePreview,
   });
 }
 
@@ -4661,6 +4608,7 @@ board.addEventListener('pointerdown', event => {
   const sectionEdge = sectionHandle?.dataset.sectionEdge;
   const control = event.target.closest('button, input, .document-contents, #loop-panel, .tool-shelf, .selection-style, [contenteditable], .audio-controls, .model-canvas.orbiting, .video-card-controls, .video-note-popover');
   if (control && !sectionId || ![0, 1].includes(event.button) || gesture || layoutGapDrag) return;
+  cancelPendingAutoLayout();
   if (editingNote) finishNote();
   board.focus({ preventScroll: true });
   const point = screenPoint(event);
@@ -7287,7 +7235,7 @@ element('editor-form').addEventListener('submit', async event => {
 async function run(action, value) {
   if (busy) return;
   if (layoutGapDrag) finishLayoutGapDrag(false);
-  if (autoLayout && action !== 'auto-layout') closeAutoLayout(true);
+  if (action !== 'auto-layout') cancelPendingAutoLayout();
   if (editingNote && action !== 'note-edit') finishNote();
   const onBoard = ['new', 'open', 'open-path', 'save', 'save-as', 'media', 'drop', 'paste', 'repeat-action'];
   if (onBoard.includes(action)) busy = true;
@@ -7371,7 +7319,7 @@ async function run(action, value) {
       case 'align-left': case 'align-center': case 'align-right':
       case 'align-top': case 'align-middle': case 'align-bottom':
       case 'distribute-horizontal': case 'distribute-vertical': alignSelection(action); break;
-      case 'auto-layout': openAutoLayout(); break;
+      case 'auto-layout': applyAutoLayout(); break;
       case 'tag-selection': openReferenceTags(); break;
       case 'lock-selection': togglePositionLock(); break;
       case 'offline-reference': await toggleOfflinePreview(value?.source || single); break;
@@ -7595,6 +7543,11 @@ for (const menu of document.querySelectorAll('.status-menu')) {
 document.addEventListener('keydown', event => {
   if (event.defaultPrevented || event.isComposing) return;
   const key = event.key.toLowerCase();
+  if (pendingAutoLayout && key === 'escape') {
+    event.preventDefault();
+    cancelPendingAutoLayout();
+    return;
+  }
   if (layoutGapDrag) {
     event.preventDefault();
     if (key === 'escape') finishLayoutGapDrag(false);
