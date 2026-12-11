@@ -1,4 +1,6 @@
 const documentTextLimit = 256 * 1024;
+const documentTextChunkSize = 64 * 1024;
+const documentTextBlockLines = 96;
 const documentPreviewJobs = [];
 const documentPreviewTasks = new WeakMap();
 const documentPageCache = new Map();
@@ -112,7 +114,102 @@ function observeDocumentPreview(board, node, load, onVisibility) {
   };
 }
 
-async function readDocumentText(src, signal) {
+function documentTextEncoding(bytes) {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return 'utf-16le';
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return 'utf-16be';
+  if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) return 'utf-8';
+  const pairs = Math.min(Math.floor(bytes.length / 2), 2048);
+  let evenZero = 0;
+  let oddZero = 0;
+  for (let index = 0; index < pairs * 2; index += 2) {
+    evenZero += Number(bytes[index] === 0);
+    oddZero += Number(bytes[index + 1] === 0);
+  }
+  if (pairs >= 2) {
+    if (oddZero >= Math.max(2, pairs / 4) && evenZero <= oddZero / 8) return 'utf-16le';
+    if (evenZero >= Math.max(2, pairs / 4) && oddZero <= evenZero / 8) return 'utf-16be';
+  }
+  try {
+    new TextDecoder('utf-8', { fatal: true }).decode(bytes, { stream: true });
+    return 'utf-8';
+  } catch {
+    return 'windows-1252';
+  }
+}
+
+async function* readDocumentBody(body) {
+  const reader = body.getReader();
+  const buffer = new Uint8Array(documentTextChunkSize);
+  let length = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      let start = 0;
+      while (start < value.length) {
+        const take = Math.min(value.length - start, buffer.length - length);
+        buffer.set(value.subarray(start, start + take), length);
+        length += take;
+        start += take;
+        if (length === buffer.length) {
+          yield { bytes: buffer, done: false };
+          length = 0;
+        }
+      }
+    }
+    yield { bytes: buffer.subarray(0, length), done: true };
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
+
+async function* readDocumentRanges(src, knownLength, signal) {
+  if (knownLength === 0) return;
+  let offset = 0;
+  let total;
+  for (;;) {
+    const response = await fetch(src, {
+      headers: { Range: `bytes=${offset}-${offset + documentTextChunkSize - 1}` }, signal,
+    });
+    if (response.status === 200 && offset === 0 && response.body) {
+      yield* readDocumentBody(response.body);
+      return;
+    }
+    if (response.status !== 206) {
+      if (offset && response.status === 416 && (total ?? knownLength) === undefined) return;
+      throw new Error('Could not read the document.');
+    }
+    const range = /^bytes (\d+)-(\d+)\/(\d+)$/i.exec(response.headers.get('Content-Range') || '');
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (!bytes.length || bytes.length > documentTextChunkSize) throw new Error('Invalid text preview range.');
+    if (range) {
+      const length = Number(range[3]);
+      if (Number(range[1]) !== offset || Number(range[2]) !== offset + bytes.length - 1 ||
+          !Number.isSafeInteger(length) || offset + bytes.length > length || (total !== undefined && total !== length)) {
+        throw new Error('The document changed while it was being read.');
+      }
+      total = length;
+    }
+    offset += bytes.length;
+    const length = total ?? knownLength;
+    const done = length === undefined ? bytes.length < documentTextChunkSize : offset >= length;
+    yield { bytes, done };
+    if (done) return;
+  }
+}
+
+async function* readDocumentTextChunks(src, size, signal) {
+  let decoder;
+  for await (const { bytes, done } of readDocumentRanges(src, size, signal)) {
+    decoder ??= new TextDecoder(documentTextEncoding(bytes));
+    yield { text: decoder.decode(bytes, { stream: !done }), done };
+    if (done) return;
+  }
+  if (decoder) yield { text: decoder.decode(), done: true };
+}
+
+async function readDocumentExcerpt(src, signal) {
   const response = await fetch(src, {
     headers: { Range: `bytes=0-${documentTextLimit}` }, signal,
   });
@@ -137,15 +234,8 @@ async function readDocumentText(src, signal) {
     await reader.cancel().catch(() => {});
     reader.releaseLock();
   }
-  const encoding = bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le' :
-    bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : 'utf-8';
   const data = bytes.subarray(0, size);
-  try {
-    const text = new TextDecoder(encoding, { fatal: true }).decode(data, { stream: truncated });
-    return { text, truncated };
-  } catch {
-    return { text: new TextDecoder('windows-1252').decode(data), truncated };
-  }
+  return { text: new TextDecoder(documentTextEncoding(data)).decode(data, { stream: truncated }), truncated };
 }
 
 function parseDocumentTable(text, separator, maxRows = 120, maxColumns = 24) {
@@ -393,9 +483,10 @@ function mountPagedDocument(item, viewport, status, options, book, contents) {
           }
         }
       }
-      if (!image || index !== 0 || !/\.pdf$/i.test(item.name)) {
-        const reason = String(error?.message || error);
-        status.textContent = /^(Install |This (?:EPUB|book|document) |Protected )/i.test(reason)
+      const reason = String(error?.message || error);
+      const pdfError = /^(Password-protected PDF|Unsupported PDF encryption|This PDF could not be opened)/.test(reason);
+      if (!image || index !== 0 || pdfError || !/\.pdf$/i.test(item.name)) {
+        status.textContent = pdfError || /^(Install |This (?:EPUB|book|document) |Protected )/i.test(reason)
           ? reason : index === 0 ? 'Preview unavailable' : `This ${unit()} could not be opened`;
         const tool = Object.keys(documentTools).find(name => reason.startsWith(`Install ${name}`));
         if (tool && openWebsite) {
@@ -500,6 +591,88 @@ function mountPagedDocument(item, viewport, status, options, book, contents) {
   };
 }
 
+function mountScrollableText(item, viewport, status, signal) {
+  const body = document.createElement('div');
+  body.className = 'document-text-body';
+  viewport.prepend(body);
+  const chunks = readDocumentTextChunks(item.src, item.size, signal);
+  let block;
+  let lineCount = 0;
+  let trailingReturn = false;
+  let started = false;
+  let pending = false;
+  let finished = false;
+
+  function appendBlock(text, count) {
+    if (!text) return;
+    if (!block) {
+      block = document.createElement('pre');
+      body.append(block);
+    }
+    block.append(text);
+    block.style.setProperty('--document-block-lines', Math.max(1, count));
+  }
+
+  function appendText(text, done) {
+    if (trailingReturn) text = '\r' + text;
+    trailingReturn = !done && text.endsWith('\r');
+    if (trailingReturn) text = text.slice(0, -1);
+    text = text.replace(/\r\n?/g, '\n');
+    let start = 0;
+    for (let newline = text.indexOf('\n'); newline !== -1; newline = text.indexOf('\n', newline + 1)) {
+      if (++lineCount !== documentTextBlockLines) continue;
+      appendBlock(text.slice(start, newline + 1), lineCount);
+      start = newline + 1;
+      block = undefined;
+      lineCount = 0;
+    }
+    appendBlock(text.slice(start), lineCount + 1);
+  }
+
+  function checkScroll() {
+    if (!started || pending || finished || !item.node.isConnected || signal.aborted ||
+        !viewport.clientHeight || viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight > 120) return;
+    pending = true;
+    void queueDocumentPreview(load, true);
+  }
+
+  async function load() {
+    try {
+      if (!item.node.isConnected || signal.aborted) return;
+      status.textContent = started ? 'Loading more…' : 'Loading preview…';
+      status.hidden = false;
+      const { value, done } = await chunks.next();
+      if (!item.node.isConnected || signal.aborted) return;
+      finished = done || value.done;
+      appendText(value?.text || '', finished);
+      if (finished) void chunks.return().catch(() => {});
+      started = true;
+      status.hidden = body.hasChildNodes() || !finished;
+      if (!status.hidden) status.textContent = 'Empty file';
+    } catch (error) {
+      if (signal.aborted) return;
+      finished = true;
+      status.textContent = error.message === 'The document changed while it was being read.' ? error.message :
+        started ? 'Could not load the rest of this file' : 'Preview unavailable';
+      status.hidden = false;
+    } finally {
+      pending = false;
+      checkScroll();
+    }
+  }
+
+  viewport.addEventListener('scroll', checkScroll, { passive: true });
+  const resize = new ResizeObserver(checkScroll);
+  resize.observe(viewport);
+  return {
+    load,
+    dispose: () => {
+      resize.disconnect();
+      void chunks.return().catch(() => {});
+    },
+  };
+}
+
 function mountTextDocument(item, viewport, status, kind, signal) {
   viewport.classList.add('document-scroll');
   viewport.tabIndex = 0;
@@ -511,43 +684,37 @@ function mountTextDocument(item, viewport, status, kind, signal) {
       event.stopPropagation();
     }
   });
-  return async () => {
+  if (kind !== 'table') return mountScrollableText(item, viewport, status, signal);
+  async function loadTable() {
     try {
-      const { text, truncated } = await readDocumentText(item.src, signal);
+      const { text, truncated } = await readDocumentExcerpt(item.src, signal);
       if (!item.node.isConnected) return;
       if (!text.length) {
         status.textContent = 'Empty file';
         return;
       }
-      let previewTruncated = truncated;
-      if (kind === 'table') {
-        const separator = /\.tsv$/i.test(item.name) ? '\t' : ',';
-        const preview = parseDocumentTable(text, separator);
-        const wrap = document.createElement('div');
-        wrap.className = 'ui-table-wrap document-table-wrap';
-        const table = document.createElement('table');
-        table.className = 'ui-table';
-        table.setAttribute('aria-label', item.name);
-        const tableBody = table.createTBody();
-        for (const row of preview.rows) {
-          const tableRow = tableBody.insertRow();
-          for (const cell of row) tableRow.insertCell().textContent = cell;
-        }
-        wrap.append(table);
-        viewport.prepend(wrap);
-        previewTruncated ||= preview.truncated;
-      } else {
-        const pre = document.createElement('pre');
-        pre.textContent = text;
-        viewport.prepend(pre);
+      const separator = /\.tsv$/i.test(item.name) ? '\t' : ',';
+      const preview = parseDocumentTable(text, separator);
+      const wrap = document.createElement('div');
+      wrap.className = 'ui-table-wrap document-table-wrap';
+      const table = document.createElement('table');
+      table.className = 'ui-table';
+      table.setAttribute('aria-label', item.name);
+      const tableBody = table.createTBody();
+      for (const row of preview.rows) {
+        const tableRow = tableBody.insertRow();
+        for (const cell of row) tableRow.insertCell().textContent = cell;
       }
+      wrap.append(table);
+      viewport.prepend(wrap);
       status.textContent = 'Preview excerpt';
-      status.hidden = !previewTruncated;
+      status.hidden = !(truncated || preview.truncated);
     } catch {
       if (signal.aborted) return;
       status.textContent = 'Preview unavailable';
     }
-  };
+  }
+  return { load: loadTable };
 }
 
 function mountDocumentPreview(item, openButton, options) {
@@ -600,12 +767,12 @@ function mountDocumentPreview(item, openButton, options) {
   item.media.append(viewport);
 
   const controller = new AbortController();
-  const pagePreview = paged ? mountPagedDocument(item, viewport, status, options, book, contents) : null;
-  const load = pagePreview?.load || mountTextDocument(item, viewport, status, kind, controller.signal);
-  const stopObserving = observeDocumentPreview(options.board, item.node, load, pagePreview?.onVisibility);
+  const preview = paged ? mountPagedDocument(item, viewport, status, options, book, contents) :
+    mountTextDocument(item, viewport, status, kind, controller.signal);
+  const stopObserving = observeDocumentPreview(options.board, item.node, preview.load, preview.onVisibility);
   item.disposeMedia = () => {
     controller.abort();
-    pagePreview?.dispose();
+    preview.dispose?.();
     stopObserving();
   };
   return true;

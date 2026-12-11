@@ -691,7 +691,12 @@ i[data-icon] { display: inline-grid; place-items: center; flex: none; pointer-ev
 }
 .document-scroll { overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--ui-border-strong) transparent; }
 .document-scroll:focus-visible { outline: 1px solid var(--ui-ring); outline-offset: -1px; }
-.document-scroll > pre { padding: var(--ui-space-2); color: var(--ui-fg); }
+.document-text-body { padding: var(--ui-space-2); }
+.document-text-body > pre {
+  color: var(--ui-fg);
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto calc(var(--document-block-lines, 1) * 1lh);
+}
 .document-table-wrap { overflow: visible; border: 0; border-radius: 0; background: none; }
 .document-table .ui-table { font: var(--ui-text-xs)/var(--ui-leading) var(--ui-font-mono); }
 .document-table .ui-table td { padding: var(--ui-space-1) var(--ui-space-2); white-space: nowrap; }

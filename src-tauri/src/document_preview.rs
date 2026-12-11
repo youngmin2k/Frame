@@ -1,6 +1,9 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
-use std::{os::windows::ffi::OsStrExt, path::Path};
+use std::{
+    os::windows::ffi::OsStrExt,
+    path::{Component, Path, Prefix},
+};
 use windows::{
     Data::Pdf::{PdfDocument, PdfPageRenderOptions},
     Graphics::Imaging::BitmapEncoder,
@@ -13,6 +16,8 @@ use windows::{
 };
 
 const MAX_EDGE: f32 = 960.0;
+const WRONG_PASSWORD: u32 = 0x8007_052b; // HRESULT_FROM_WIN32(ERROR_WRONG_PASSWORD)
+const UNSUPPORTED_ENCRYPTION: u32 = 0x8004_8040;
 
 pub(crate) fn pdf_page(path: &Path, page: u32) -> Result<Value, String> {
     unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.map_err(crate::err)?;
@@ -22,24 +27,16 @@ pub(crate) fn pdf_page(path: &Path, page: u32) -> Result<Value, String> {
 }
 
 fn render_page(path: &Path, index: u32) -> Result<Value, String> {
-    // Board archive names contain forward slashes. StorageFile requires Windows separators.
-    let path = path
-        .as_os_str()
-        .encode_wide()
-        .map(|unit| {
-            if unit == u16::from(b'/') {
-                u16::from(b'\\')
-            } else {
-                unit
-            }
-        })
-        .collect::<Vec<_>>();
-    let file = StorageFile::GetFileFromPathAsync(&HSTRING::from_wide(&path))
+    let file = StorageFile::GetFileFromPathAsync(&storage_path(path))
         .and_then(|operation| operation.join())
         .map_err(crate::err)?;
     let document = PdfDocument::LoadFromFileAsync(&file)
         .and_then(|operation| operation.join())
-        .map_err(crate::err)?;
+        .map_err(|error| match error.code().0 as u32 {
+            WRONG_PASSWORD => "Password-protected PDF".to_owned(),
+            UNSUPPORTED_ENCRYPTION => "Unsupported PDF encryption".to_owned(),
+            _ => "This PDF could not be opened".to_owned(),
+        })?;
     let count = document.PageCount().map_err(crate::err)?;
     if index >= count {
         return Err("PDF page not found.".into());
@@ -91,4 +88,49 @@ fn render_page(path: &Path, index: u32) -> Result<Value, String> {
     Ok(
         json!({ "pageCount": count, "image": format!("data:image/jpeg;base64,{}", STANDARD.encode(bytes)) }),
     )
+}
+
+fn storage_path(path: &Path) -> HSTRING {
+    // Board archives use forward slashes and canonical Windows paths may carry an extended prefix.
+    // StorageFile expects ordinary Windows paths for drive letters and UNC shares.
+    let separator = u16::from(b'\\');
+    let mut units: Vec<_> = path
+        .as_os_str()
+        .encode_wide()
+        .map(|unit| {
+            if unit == u16::from(b'/') {
+                separator
+            } else {
+                unit
+            }
+        })
+        .collect();
+    if let Some(Component::Prefix(prefix)) = path.components().next() {
+        match prefix.kind() {
+            Prefix::VerbatimDisk(_) => {
+                units.drain(..4);
+            }
+            Prefix::VerbatimUNC(_, _) => {
+                units.drain(2..8);
+            }
+            _ => {}
+        }
+    }
+    HSTRING::from_wide(&units)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_pdf_asset_paths_for_windows_storage() {
+        for (source, expected) in [
+            (r"C:/Frame/assets/Board.pdf", r"C:\Frame\assets\Board.pdf"),
+            (r"\\?\D:\Source\Protected.pdf", r"D:\Source\Protected.pdf"),
+            (r"\\?\UNC\host\share\Board.pdf", r"\\host\share\Board.pdf"),
+        ] {
+            assert_eq!(storage_path(Path::new(source)).to_string_lossy(), expected);
+        }
+    }
 }
