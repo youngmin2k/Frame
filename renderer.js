@@ -30,7 +30,10 @@ const autoLayoutGap = element('auto-layout-gap');
 const autoLayoutWidth = element('auto-layout-width');
 const autoLayoutBounds = element('auto-layout-bounds');
 const autoLayoutMessage = element('auto-layout-message');
+const layoutGapHandles = element('layout-gap-handles');
 let autoLayout;
+let layoutGap;
+let layoutGapDrag;
 const adjustPanel = element('adjust-panel');
 const adjustPanelHandle = element('adjust-panel-handle');
 const adjustResizeHandle = element('adjust-resize-handle');
@@ -544,6 +547,7 @@ function sameSelection(a, b) {
 }
 
 function setSelection(next, sections = []) {
+  if (layoutGapDrag) finishLayoutGapDrag(false);
   const sectionIds = new Set((typeof sections === 'string' ? [sections] : [...sections]).filter(organization.hasSection));
   if (!sameSelection(selectedSections, sectionIds)) organization.invalidate();
   selectedSections = sectionIds;
@@ -693,20 +697,26 @@ function alignSelection(action) {
   changed(before);
 }
 
+function autoLayoutSelection() {
+  const scopes = new Set([...selected].map(card => card.sectionId || null));
+  if (scopes.size > 1 || selectedSections.size && !selectedSection) return null;
+  const groups = groupedReferences(selected).filter(cards => !cards.some(isPositionLocked));
+  return { groups, sectionId: selectedSection || scopes.values().next().value };
+}
+
 function openAutoLayout() {
   if (gesture || cornerDrag || autoLayout || document.querySelector('dialog[open]')) return;
-  const scopes = new Set([...selected].map(card => card.sectionId || null));
-  if (scopes.size > 1 || selectedSections.size && !selectedSection) {
+  const selection = autoLayoutSelection();
+  if (!selection) {
     toast('Select references in one section or on the canvas.');
     return;
   }
-  const groups = groupedReferences(selected).filter(cards => !cards.some(isPositionLocked));
+  const { groups, sectionId } = selection;
   if (groups.length < 2) {
     toast('Select at least two movable cards or groups.');
     return;
   }
   const cards = new Set(groups.flat());
-  const sectionId = selectedSection || scopes.values().next().value;
   const section = sectionId && organization.sectionBox(sectionId);
   const padding = section ? Math.min(sectionCardPadding, section.width / 6, section.height / 6) : 0;
   const room = section ? { x: section.x + padding, y: section.y + padding,
@@ -918,6 +928,142 @@ autoLayoutForm.addEventListener('submit', event => {
     renderItem(item);
     restyleResizedCard(item);
   }
+  renderSelectionFrame();
+  changed(before);
+});
+
+function refreshLayoutGap() {
+  const selection = selected.size > 1 ? autoLayoutSelection() : null;
+  layoutGap = selection?.groups.length > 1 ? referenceGapLayout(selection.groups.map(cards => ({
+    ...referenceUnit(cards.map(autoLayoutCardBox)), cards,
+  })), Number(autoLayoutGap.max)) : null;
+  if (layoutGap) layoutGap.sectionId = selection.sectionId;
+}
+
+function renderLayoutGapHandles() {
+  const layout = layoutGapDrag?.layout ?? layoutGap;
+  layoutGapHandles.hidden = !layout || Boolean(gesture);
+  if (layoutGapHandles.hidden) return;
+  const gap = layoutGapDrag?.value ?? layout.gap;
+  const delta = gap - layout.gap;
+  const label = `${Number(gap.toFixed(1))} px`;
+  const [horizontal, vertical] = layoutGapHandles.children;
+  const position = (handle, x, y) => {
+    const screenX = view.x + x * view.scale;
+    const screenY = view.y + y * view.scale;
+    handle.hidden = !Number.isFinite(screenX + screenY) || (layoutGapDrag?.handle !== handle &&
+      (screenX < 0 || screenX > board.clientWidth || screenY < 0 || screenY > board.clientHeight));
+    if (handle.hidden) return;
+    handle.style.left = `${screenX}px`;
+    handle.style.top = `${screenY}px`;
+    handle.setAttribute('aria-valuemin', String(layoutGapDrag?.min ?? 0));
+    handle.setAttribute('aria-valuemax', String(layoutGapDrag?.max ?? autoLayoutGap.max));
+    handle.setAttribute('aria-valuenow', String(gap));
+    handle.setAttribute('aria-valuetext', label);
+    handle.dataset.gapValue = label;
+  };
+  const rowIndex = layout.rows.findIndex(row => row.length > 1);
+  const row = layout.rows[rowIndex];
+  const first = layout.rows[0][0];
+  const second = layout.rows[1]?.[0];
+  if (row) position(horizontal, (row[0].x + row[0].width + row[1].x + delta) / 2,
+    row[0].y + row[0].height / 2 + rowIndex * delta);
+  else horizontal.hidden = true;
+  if (second) position(vertical, first.x + Math.min(first.width, second.width) / 2,
+    (first.y + first.height + second.y + delta) / 2);
+  else vertical.hidden = true;
+}
+
+function prepareLayoutGapEdit(layout) {
+  const positions = layout.rows.flatMap((row, rowIndex) => row.flatMap((unit, column) =>
+    unit.cards.map(item => ({ item, x: item.x, y: item.y, rowIndex, column }))));
+  const moving = new Set(positions.map(({ item }) => item));
+  const obstacles = items.filter(item => !item.node.hidden && !moving.has(item));
+  const room = layout.sectionId && organization.sectionBox(layout.sectionId);
+  if (!room) {
+    for (const { id, box } of organization.sectionSelectionBoxes()) {
+      if (id !== layout.sectionId) obstacles.push(box);
+    }
+  }
+  const limits = referenceGapLimits(layout, room, obstacles, Number(autoLayoutGap.max));
+  return { layout, positions, value: layout.gap, applied: layout.gap, ...limits };
+}
+
+function applyLayoutGap(edit, gap) {
+  if (edit.applied === gap) return;
+  const delta = gap - edit.layout.gap;
+  edit.applied = gap;
+  for (const start of edit.positions) {
+    const x = start.column * delta;
+    const y = start.rowIndex * delta;
+    if (start.item.x !== start.x + x || start.item.y !== start.y + y) moveReference(start, { x, y });
+  }
+  renderLayoutGapHandles();
+}
+
+function finishLayoutGapDrag(commit) {
+  const edit = layoutGapDrag;
+  if (!edit) return;
+  if (edit.frame) cancelAnimationFrame(edit.frame);
+  applyLayoutGap(edit, commit ? edit.value : edit.layout.gap);
+  layoutGapDrag = null;
+  edit.handle.removeAttribute('data-dragging');
+  if (edit.handle.hasPointerCapture(edit.pointer)) edit.handle.releasePointerCapture(edit.pointer);
+  renderSelectionFrame();
+  if (commit && edit.value !== edit.layout.gap) changed(edit.before);
+}
+
+layoutGapHandles.addEventListener('pointerdown', event => {
+  const handle = event.target.closest('.layout-gap-handle');
+  if (event.button !== 0 || !handle || !layoutGap || gesture || layoutGapDrag || cornerDrag || space) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const axis = handle.dataset.axis;
+  const start = axis === 'x' ? event.clientX : event.clientY;
+  handle.focus({ preventScroll: true });
+  handle.setPointerCapture(event.pointerId);
+  handle.setAttribute('data-dragging', '');
+  layoutGapDrag = { ...prepareLayoutGapEdit(layoutGap), handle, axis, start,
+    pointer: event.pointerId, scale: view.scale, before: historyState(), frame: 0 };
+});
+
+function updateLayoutGapDrag(edit, event) {
+  const delta = (edit.axis === 'x' ? event.clientX : event.clientY) - edit.start;
+  if (!edit.moved && Math.abs(delta) < 2) return;
+  edit.moved = true;
+  // The grip sits halfway between a stationary edge and a moving edge.
+  edit.value = clamp(Math.round(edit.layout.gap + 2 * delta / edit.scale), edit.min, edit.max);
+}
+
+layoutGapHandles.addEventListener('pointermove', event => {
+  const edit = layoutGapDrag;
+  if (!edit || edit.pointer !== event.pointerId) return;
+  updateLayoutGapDrag(edit, event);
+  if (!edit.frame && edit.value !== edit.applied) edit.frame = requestAnimationFrame(() => {
+    edit.frame = 0;
+    applyLayoutGap(edit, edit.value);
+  });
+});
+for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) layoutGapHandles.addEventListener(type, event => {
+  if (layoutGapDrag?.pointer !== event.pointerId) return;
+  event.stopPropagation();
+  if (type === 'pointerup') updateLayoutGapDrag(layoutGapDrag, event);
+  finishLayoutGapDrag(type === 'pointerup');
+});
+window.addEventListener('blur', () => finishLayoutGapDrag(false));
+window.addEventListener('resize', renderLayoutGapHandles);
+layoutGapHandles.addEventListener('keydown', event => {
+  if (layoutGapDrag || !layoutGap) return;
+  const step = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[event.key];
+  if (!step && event.key !== 'Home' && event.key !== 'End') return;
+  event.preventDefault();
+  event.stopPropagation();
+  const edit = prepareLayoutGapEdit(layoutGap);
+  const value = event.key === 'Home' ? edit.min : event.key === 'End' ? edit.max :
+    clamp(Math.round(layoutGap.gap + step * (event.shiftKey ? 10 : 1)), edit.min, edit.max);
+  if (Math.abs(value - layoutGap.gap) < 1e-8) return;
+  const before = historyState();
+  applyLayoutGap(edit, value);
   renderSelectionFrame();
   changed(before);
 });
@@ -2391,6 +2537,7 @@ function renderView() {
   if (shapePicker.matches(':popover-open')) shapePicker.hidePopover();
   world.style.transform = 'translate(' + view.x + 'px,' + view.y + 'px) scale(' + view.scale + ')';
   board.style.setProperty('--scale', view.scale);
+  renderLayoutGapHandles();
   const gridSize = 22 * (view.scale < 0.75 ? 1 : Math.min(view.scale, 2));
   board.style.setProperty('--grid', gridSize + 'px');
   board.style.setProperty('--grid-x', (view.x % gridSize) + 'px');
@@ -2543,6 +2690,8 @@ function boundsOf(group) {
 }
 
 function renderSelectionFrame() {
+  if (!gesture && !layoutGapDrag) refreshLayoutGap();
+  renderLayoutGapHandles();
   if (gesture?.sectionMove?.offset) return;
   const references = [...selected].filter(item => !selectedSections.has(item.sectionId));
   const boxes = [...selectedSections].map(organization.sectionDisplayBox).filter(Boolean);
@@ -4511,7 +4660,7 @@ board.addEventListener('pointerdown', event => {
   const sectionId = sectionHandle?.dataset.section;
   const sectionEdge = sectionHandle?.dataset.sectionEdge;
   const control = event.target.closest('button, input, .document-contents, #loop-panel, .tool-shelf, .selection-style, [contenteditable], .audio-controls, .model-canvas.orbiting, .video-card-controls, .video-note-popover');
-  if (control && !sectionId || ![0, 1].includes(event.button) || gesture) return;
+  if (control && !sectionId || ![0, 1].includes(event.button) || gesture || layoutGapDrag) return;
   if (editingNote) finishNote();
   board.focus({ preventScroll: true });
   const point = screenPoint(event);
@@ -4577,6 +4726,7 @@ board.addEventListener('pointerdown', event => {
     viewX: view.x, viewY: view.y, viewScale: view.scale, moved: false,
     before: ['move', 'resize', 'resize-selection', 'erase', 'section-move', 'section-resize'].includes(kind) ? historyState() : null,
   };
+  renderLayoutGapHandles();
   if (kind === 'marquee') gesture.sectionBoxes = organization.sectionSelectionBoxes();
   if (moving) {
     const movedBoxes = sectionMove ? sectionMove.movedBoxes : positions;
@@ -4832,6 +4982,8 @@ function finishGesture(event) {
     } else if (completed.sectionResized) organization.updateBox(completed.sectionId, completed.sectionBox);
   }
   gesture = null;
+  refreshLayoutGap();
+  renderLayoutGapHandles();
   if (completed.snapBounds && completed.moved) positionSelectionStyle();
   board.classList.remove('panning', 'zooming');
   marquee.hidden = true;
@@ -4923,7 +5075,7 @@ board.addEventListener('wheel', event => {
   if (event.target.closest('#loop-panel, .tool-shelf, .selection-style, .model-canvas.orbiting, .model-actions, .video-card-controls, .video-note-popover')) return;
   if (!space && !event.ctrlKey && !event.metaKey && event.target.closest('.document-scroll')) return;
   event.preventDefault();
-  if (gesture || cornerDrag) return;
+  if (gesture || cornerDrag || layoutGapDrag) return;
   const delta = event.deltaY * (event.deltaMode ? 14 : 1);
   zoom(view.scale * Math.exp(-delta * (event.ctrlKey ? 0.011 : 0.0018)), screenPoint(event));
 }, { passive: false });
@@ -5013,6 +5165,7 @@ function openCanvasContext(x, y, forSelection, sourceItem) {
 }
 
 board.addEventListener('contextmenu', event => {
+  if (event.target.closest('#layout-gap-handles')) { event.preventDefault(); return; }
   if (suppressContextMenu || windowGesture?.moved) {
     suppressContextMenu = false;
     event.preventDefault();
@@ -7133,6 +7286,7 @@ element('editor-form').addEventListener('submit', async event => {
 
 async function run(action, value) {
   if (busy) return;
+  if (layoutGapDrag) finishLayoutGapDrag(false);
   if (autoLayout && action !== 'auto-layout') closeAutoLayout(true);
   if (editingNote && action !== 'note-edit') finishNote();
   const onBoard = ['new', 'open', 'open-path', 'save', 'save-as', 'media', 'drop', 'paste', 'repeat-action'];
@@ -7441,6 +7595,11 @@ for (const menu of document.querySelectorAll('.status-menu')) {
 document.addEventListener('keydown', event => {
   if (event.defaultPrevented || event.isComposing) return;
   const key = event.key.toLowerCase();
+  if (layoutGapDrag) {
+    event.preventDefault();
+    if (key === 'escape') finishLayoutGapDrag(false);
+    return;
+  }
   if (cornerDrag) {
     event.preventDefault();
     if (key === 'escape') finishCornerDrag(false);

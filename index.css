@@ -744,6 +744,29 @@ i[data-icon] { display: inline-grid; place-items: center; flex: none; pointer-ev
 .board[data-auto-layout] :is(#selection-frame, #shape-corner-handles, .selection-style, .tool-shelf) { visibility: hidden; }
 .board[data-auto-layout] .reference { transform-origin: 0 0; }
 .board[data-auto-layout] .reference.selected { outline-color: transparent; }
+#layout-gap-handles { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
+.board:not([data-tool="select"]) #layout-gap-handles,
+.board:is(.space, [data-auto-layout]) #layout-gap-handles,
+.canvas-only #layout-gap-handles { display: none; }
+#layout-gap-handles .layout-gap-handle {
+  position: absolute; translate: -50% -50%; display: grid; place-items: center;
+  inline-size: 24px; block-size: 24px; min-inline-size: 0; min-block-size: 0; padding: 0;
+  border: 0; border-radius: var(--ui-radius-sm); box-shadow: none; background: transparent;
+  pointer-events: auto; touch-action: none; cursor: ew-resize;
+}
+#layout-gap-handles .layout-gap-handle[data-axis="y"] { cursor: ns-resize; }
+.layout-gap-handle::before {
+  content: ""; inline-size: 4px; block-size: 18px; border-radius: var(--ui-radius-full);
+  background: var(--ui-primary); box-shadow: 0 0 0 1px var(--ui-surface);
+}
+.layout-gap-handle[data-axis="y"]::before { inline-size: 18px; block-size: 4px; }
+.layout-gap-handle:is(:hover, [data-dragging])::before { background: var(--ui-primary-text); }
+.layout-gap-handle:is(:hover, :focus-visible, [data-dragging])::after {
+  content: attr(data-gap-value); position: absolute; inset-block-end: 100%; inset-inline-start: 50%; translate: -50%;
+  padding: var(--ui-space-1) var(--ui-space-2); border-radius: var(--ui-radius-box);
+  background: var(--ui-surface); border: 1px solid var(--ui-float-border); color: var(--ui-fg);
+  font-size: var(--ui-text-xs); font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none;
+}
 #auto-layout-bounds {
   position: absolute; pointer-events: none; z-index: 2147483647;
   outline: calc(1px / var(--scale)) dashed var(--ui-primary);

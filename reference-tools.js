@@ -129,6 +129,70 @@ function justifiedReferenceLayout(units, width, gap) {
   return { positions, width: right, height: y - gap };
 }
 
+function referenceGapLayout(units, maximumGap) {
+  if (units.length < 2) return null;
+  const tolerance = .25;
+  const rows = [];
+  const ordered = [...units].sort((a, b) => a.y - b.y || a.x - b.x);
+  for (const unit of ordered) {
+    const row = rows.at(-1);
+    if (!row || unit.y - row[0].y > tolerance) rows.push([unit]);
+    else row.push(unit);
+  }
+  let gap;
+  const accept = value => {
+    if (value < -tolerance || value > maximumGap + tolerance) return false;
+    gap ??= Math.max(0, Math.min(maximumGap, value));
+    return Math.abs(value - gap) <= tolerance;
+  };
+  for (const [rowIndex, row] of rows.entries()) {
+    row.sort((a, b) => a.x - b.x);
+    const first = row[0];
+    if (Math.abs(first.x - rows[0][0].x) > tolerance) return null;
+    const previousRow = rows[rowIndex - 1]?.[0];
+    if (previousRow && !accept(first.y - previousRow.y - previousRow.height)) return null;
+    for (const [column, unit] of row.entries()) {
+      if (Math.abs(unit.height - first.height) > tolerance) return null;
+      const previous = row[column - 1];
+      if (previous && !accept(unit.x - previous.x - previous.width)) return null;
+    }
+  }
+  return { rows, gap };
+}
+
+function referenceGapLimits(layout, section, obstacles, maximumGap) {
+  let low = -layout.gap;
+  let high = maximumGap - layout.gap;
+  const overlap = (start, end, obstacleStart, obstacleEnd, step) => {
+    if (step) return [(obstacleStart - end) / step, (obstacleEnd - start) / step];
+    return start < obstacleEnd && end > obstacleStart ? [-Infinity, Infinity] : null;
+  };
+  for (const [rowIndex, row] of layout.rows.entries()) {
+    for (const [column, unit] of row.entries()) {
+      if (!column && !rowIndex) continue;
+      const right = unit.x + unit.width;
+      const bottom = unit.y + unit.height;
+      if (section) {
+        if (column) high = Math.min(high, Math.max(0, (section.x + section.width - right) / column));
+        if (rowIndex) high = Math.min(high, Math.max(0, (section.y + section.height - bottom) / rowIndex));
+      }
+      for (const box of obstacles) {
+        const x = overlap(unit.x, right, box.x, box.x + box.width, column);
+        if (!x || x[1] <= low || x[0] >= high) continue;
+        const y = overlap(unit.y, bottom, box.y, box.y + box.height, rowIndex);
+        if (!y) continue;
+        const enter = Math.max(x[0], y[0]);
+        const exit = Math.min(x[1], y[1]);
+        if (enter >= exit) continue;
+        // Keep the current arrangement valid even if it already overlaps an object.
+        if (enter >= 0) high = Math.min(high, enter);
+        else if (exit <= 0) low = Math.max(low, exit);
+      }
+    }
+  }
+  return { min: layout.gap + low, max: layout.gap + high };
+}
+
 function referenceSnapTarget(start, end, crossStart, crossEnd, candidates, axis, scale, previous) {
   const tolerance = 7 / scale;
   const release = referenceSnapRelease / scale;

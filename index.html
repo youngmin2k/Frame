@@ -62,6 +62,10 @@
       <button class="shape-corner-handle" type="button" role="slider" data-radius-corner="sw" aria-label="Corner radius, bottom left" aria-valuemin="0" tabindex="-1"></button>
       <button class="shape-corner-handle" type="button" role="slider" data-radius-corner="se" aria-label="Corner radius, bottom right" aria-valuemin="0" tabindex="-1"></button>
     </div>
+    <div id="layout-gap-handles" role="group" aria-label="Auto layout spacing" hidden>
+      <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost layout-gap-handle" type="button" role="slider" data-axis="x" aria-label="Adjust shared gap horizontally" aria-orientation="horizontal" aria-valuemin="0" aria-valuemax="512" hidden></button>
+      <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost layout-gap-handle" type="button" role="slider" data-axis="y" aria-label="Adjust shared gap vertically" aria-orientation="vertical" aria-valuemin="0" aria-valuemax="512" hidden></button>
+    </div>
     <button class="ui-btn ui-btn--sm ui-btn--default" id="exit-isolation" type="button" data-action="isolate" title="Show all references (Esc)" hidden>Show all</button>
     <div id="empty">
       <div class="motion-stack" aria-hidden="true">
