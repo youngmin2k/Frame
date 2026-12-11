@@ -1,4 +1,11 @@
 {
+  "2.9.37": [
+    "Use Shift + A to arrange selected references directly on the canvas. Auto Layout makes evenly spaced rows based on the visible edges of images, videos, and other cards while preserving their aspect ratios.",
+    "Auto Layout groups are saved with the board. Click a reference to select its group, Ctrl + click to select one reference, or press Ctrl + D to duplicate the group beside the original.",
+    "Drag the purple handles to adjust the gap in both directions. The references keep their size and row order. Remove Auto Layout to release the references at their current positions.",
+    "Drop a reference at the purple insertion line or Ctrl-drag an existing reference to reorder it. When you remove a reference, Frame closes the gap while keeping earlier rows in place.",
+    "Canvas snapping recognizes matching edges, centers, and equal gaps. The Align & space menu aligns or distributes selected references, groups, and sections. Hold Alt while dragging to bypass snapping."
+  ],
   "2.9.36": [
     "Paste or drop direct document links onto the canvas. Frame recognizes downloadable files even without an extension, keeps the source link, and includes the downloaded original in the board for offline sharing.",
     "Preview PDF pages at their original aspect ratio. Hover to turn pages, or click the page number to jump straight to a page. File errors and password-protected PDFs show a clear status.",
