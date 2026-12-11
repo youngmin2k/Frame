@@ -287,7 +287,7 @@ function documentIconButton(setIcon, icon, label) {
 }
 
 function mountPagedDocument(item, viewport, status, options, book, contents) {
-  const { documentPage, ebookChapter, fileThumbnail, openWebsite, setIcon, onCoverSize, onFirstPage } = options;
+  const { documentPage, ebookChapter, fileThumbnail, openWebsite, setIcon, onCoverSize, onFirstPage, onPageChange } = options;
   let current = 0;
   let count = 1;
   let busy = false;
@@ -346,6 +346,7 @@ function mountPagedDocument(item, viewport, status, options, book, contents) {
       image = cached;
       status.hidden = placeholder.hidden = true;
       if (!book) onCoverSize?.(item, cached.naturalWidth, cached.naturalHeight);
+      onPageChange?.();
     }, { once: true });
   }
 
@@ -462,6 +463,7 @@ function mountPagedDocument(item, viewport, status, options, book, contents) {
           onCoverSize?.(item, page.width || candidate.naturalWidth, page.height || candidate.naturalHeight);
           onFirstPage?.(item, candidate);
         }
+        onPageChange?.();
       }
       count = total;
       current = index;
@@ -480,6 +482,7 @@ function mountPagedDocument(item, viewport, status, options, book, contents) {
             placeholder.hidden = true;
             onCoverSize?.(item, candidate.naturalWidth, candidate.naturalHeight);
             onFirstPage?.(item, candidate);
+            onPageChange?.();
           }
         }
       }

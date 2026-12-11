@@ -76,7 +76,8 @@ function alignedReferencePositions(cards, axis, anchor) {
 }
 
 function justifiedReferenceLayout(units, width, gap) {
-  const ordered = [...units].sort((a, b) => a.y - b.y || a.x - b.x);
+  const ordered = [...units].sort((a, b) => (a.orderY ?? a.y) - (b.orderY ?? b.y) ||
+    (a.orderX ?? a.x) - (b.orderX ?? b.x));
   const count = ordered.length;
   const ratios = ordered.map(unit => unit.width / unit.height);
   const heights = ordered.map(unit => unit.height).sort((a, b) => a - b);

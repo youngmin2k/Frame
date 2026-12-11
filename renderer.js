@@ -728,11 +728,43 @@ function openAutoLayout() {
   updateAutoLayoutPreview();
 }
 
+function autoLayoutCardBox(item) {
+  const { x, y, width, height } = item;
+  let mediaWidth;
+  let mediaHeight;
+  if (item.type === 'image' && !item.media.hidden && item.media.naturalWidth && item.media.naturalHeight) {
+    const geometry = imageViewGeometry(item.media.naturalWidth, item.media.naturalHeight, item.imageView);
+    mediaWidth = geometry.width;
+    mediaHeight = geometry.height;
+  } else if (item.type === 'file') {
+    const image = item.fileThumbnail?.isConnected ? item.fileThumbnail : item.media.querySelector('.document-pdf-page');
+    mediaWidth = image?.naturalWidth;
+    mediaHeight = image?.naturalHeight;
+  } else if (isVideo(item)) {
+    const poster = [item.offlineImage, item.poster].find(image => image && !image.hidden && image.naturalWidth);
+    if (poster) {
+      mediaWidth = poster.naturalWidth;
+      mediaHeight = poster.naturalHeight;
+    } else if (item.type === 'video' && !item.media.hidden) {
+      mediaWidth = item.videoWidth;
+      mediaHeight = item.videoHeight;
+    }
+  }
+  if (!(mediaWidth > 0 && mediaHeight > 0)) return { x, y, width, height };
+  const scale = Math.min(width / mediaWidth, height / mediaHeight);
+  const visibleWidth = mediaWidth * scale;
+  const visibleHeight = mediaHeight * scale;
+  return { x: x + (width - visibleWidth) / 2, y: y + (height - visibleHeight) / 2,
+    width: visibleWidth, height: visibleHeight };
+}
+
 function autoLayoutPlan(state, width, gap) {
   const units = state.groups.map(cards => {
-    const unit = referenceUnit(cards);
-    const shortest = cards.reduce((min, card) => Math.min(min, card.width, card.height), Infinity);
-    return { ...unit, minHeight: unit.height / shortest };
+    const surfaces = cards.map(item => ({ item, ...autoLayoutCardBox(item) }));
+    const unit = referenceUnit(surfaces);
+    const { left, top } = boundsOf(cards);
+    const shortest = surfaces.reduce((min, card) => Math.min(min, card.width, card.height), Infinity);
+    return { ...unit, orderX: left, orderY: top, minHeight: unit.height / shortest };
   });
   const layout = justifiedReferenceLayout(units, width, gap);
   if (!layout) return 'Increase the width to fit these references.';
@@ -755,8 +787,11 @@ function autoLayoutPlan(state, width, gap) {
       'There is no room around the other references. Try a smaller gap or a different width.';
   }
   const box = { ...group, ...origin };
-  const positions = layout.positions.flatMap(({ unit, x, y, scale }) => unit.cards.map(item => ({ item, scale,
-    x: box.x + x + (item.x - unit.x) * scale, y: box.y + y + (item.y - unit.y) * scale })));
+  const positions = layout.positions.flatMap(({ unit, x, y, scale }) => unit.cards.map(surface => ({
+    item: surface.item, surface, scale,
+    x: box.x + x + (surface.x - unit.x) * scale, y: box.y + y + (surface.y - unit.y) * scale,
+    width: surface.width * scale, height: surface.height * scale,
+  })));
   return { box, positions };
 }
 
@@ -789,22 +824,29 @@ function updateAutoLayoutPreview() {
   const result = valid ? autoLayoutPlan(state, autoLayoutWidth.valueAsNumber, autoLayoutGap.valueAsNumber) :
     autoLayoutWidth.validity.rangeOverflow ? `Width can be up to ${autoLayoutWidth.max} px in this section.` : null;
   state.plan = result && typeof result !== 'string' ? result : null;
-  const message = typeof result === 'string' ? result : '';
+  const loadingImage = state.plan && [...state.cards].some(item => item.type === 'image' && !item.media.hidden &&
+    item.media.hasAttribute('src') && !item.media.naturalWidth && !item.media.complete);
+  const message = typeof result === 'string' ? result : loadingImage ? 'Waiting for image sizes…' : '';
   if (message !== autoLayoutMessage.textContent) {
     autoLayoutMessage.textContent = message;
     autoLayoutMessage.hidden = !message;
     state.viewport = null;
   }
-  element('auto-layout-apply').disabled = !state.plan;
+  element('auto-layout-apply').disabled = !state.plan || loadingImage;
   autoLayoutBounds.hidden = !state.plan;
   if (!state.plan) {
-    for (const card of state.cards) setReferenceTransform(card, card.x, card.y);
+    clearAutoLayoutTransforms(state.cards);
     return;
   }
   const { box, positions } = state.plan;
   revealAutoLayout(state, box);
-  for (const { item, x, y, scale } of positions) {
-    setReferenceTransform(item, x, y, scale);
+  for (const { item, surface, x, y, scale } of positions) {
+    // The media is centered inside the old frame until Apply trims that frame.
+    setReferenceTransform(item, x - (surface.x - item.x) * scale, y - (surface.y - item.y) * scale, scale);
+    const insetX = Math.max(0, (item.width - surface.width) / 2);
+    const insetY = Math.max(0, (item.height - surface.height) / 2);
+    item.node.style.clipPath = Math.max(insetX, insetY) > 1e-8 ?
+      `inset(${insetY}px ${insetX}px round var(--reference-radius))` : '';
   }
   Object.assign(autoLayoutBounds.style, { transform: `translate(${box.x}px, ${box.y}px)`,
     width: box.width + 'px', height: box.height + 'px' });
@@ -814,12 +856,19 @@ function scheduleAutoLayoutPreview() {
   if (autoLayout && !autoLayout.frame) autoLayout.frame = requestAnimationFrame(updateAutoLayoutPreview);
 }
 
+function clearAutoLayoutTransforms(cards) {
+  for (const card of cards) {
+    setReferenceTransform(card, card.x, card.y);
+    card.node.style.removeProperty('clip-path');
+  }
+}
+
 function closeAutoLayout(restoreCamera) {
   const state = autoLayout;
   if (!state) return;
   autoLayout = null;
   if (state.frame) cancelAnimationFrame(state.frame);
-  for (const card of state.cards) setReferenceTransform(card, card.x, card.y);
+  clearAutoLayoutTransforms(state.cards);
   board.removeAttribute('data-auto-layout');
   autoLayoutBounds.hidden = true;
   autoLayoutDialog.close();
@@ -850,20 +899,19 @@ autoLayoutForm.addEventListener('submit', event => {
   if (!autoLayout) return;
   updateAutoLayoutPreview();
   const plan = autoLayout.plan;
-  if (!plan) return;
-  const updates = plan.positions.filter(({ item, x, y, scale }) =>
-    Math.abs(item.x - x) > 1e-8 || Math.abs(item.y - y) > 1e-8 || Math.abs(scale - 1) > 1e-8);
+  if (!plan || element('auto-layout-apply').disabled) return;
+  const updates = plan.positions.filter(({ item, x, y, width, height }) => Math.abs(item.x - x) > 1e-8 ||
+    Math.abs(item.y - y) > 1e-8 || Math.abs(item.width - width) > 1e-8 || Math.abs(item.height - height) > 1e-8);
   closeAutoLayout(!updates.length);
   if (!updates.length) return;
   const before = historyState();
-  for (const { item, x, y, scale } of updates) {
+  for (const { item, x, y, width, height, scale } of updates) {
     Object.assign(item, { x, y, autoSize: false });
-    if (Math.abs(scale - 1) <= 1e-8) {
+    if (Math.abs(item.width - width) <= 1e-8 && Math.abs(item.height - height) <= 1e-8) {
       renderItemPosition(item);
       continue;
     }
-    item.width *= scale;
-    item.height *= scale;
+    Object.assign(item, { width, height });
     if (item.textSize !== undefined) item.textSize *= scale;
     if (item.cornerRadius !== undefined) item.cornerRadius *= scale;
     item.sectionScale = undefined;
@@ -2869,6 +2917,7 @@ function showMediaError(item, detail) {
   }
   item.media.hidden = true;
   if (item.offlineImage) syncOfflineVideoPoster(item);
+  scheduleAutoLayoutPreview();
   if (item.soundButton) item.soundButton.hidden = true;
   item.node.prepend(error);
 }
@@ -2961,6 +3010,7 @@ function applyVideoSize(item, width, height) {
   if (deferSelectionMediaSize(item, applyVideoSize, width, height)) return;
   item.videoWidth = width;
   item.videoHeight = height;
+  scheduleAutoLayoutPreview();
   if (isPositionLocked(item)) return;
   if (item.autoSize) {
     initialMediaSize(item, width, height);
@@ -3373,6 +3423,7 @@ function failVideoCanvas(item, message) {
       item.videoHasFrame = true;
       syncOfflineVideoPoster(item);
       if (item.poster) item.poster.hidden = true;
+      if (firstFrame) scheduleAutoLayoutPreview();
       clearTimeout(item.videoLoadTimeout);
       clearTimeout(item.videoLoadingTimer);
       item.videoLoading.remove();
@@ -3537,6 +3588,7 @@ function addItem(data, position, id = ++nextID, sizeLimits) {
           return;
         }
         poster.hidden = false;
+        scheduleAutoLayoutPreview();
         loading.classList.add('has-poster');
         if (!item.playing) loading.textContent = '';
         syncVideoPlayback(item);
@@ -3716,11 +3768,13 @@ function showFileThumbnail(item, source) {
   image.onload = () => {
     if (!item.node.isConnected) return;
     item.media.classList.add('has-thumbnail');
+    scheduleAutoLayoutPreview();
     void storeFilePreview(item, image);
   };
   image.onerror = () => {
     item.media.classList.remove('has-thumbnail');
     image.remove();
+    scheduleAutoLayoutPreview();
     item.fileThumbnail = null;
     if (item.offlinePreview && item.canPreviewFile && !item.fileThumbnailRequested) void loadFileThumbnail(item);
   };
@@ -3822,7 +3876,7 @@ function mountFileCard(item) {
   item.documentPreview = mountDocumentPreview(item, openButton, {
     board, setIcon, documentPage: api.documentPage, ebookChapter: api.ebookChapter, fileThumbnail: api.fileThumbnail,
     openWebsite: url => api.openWebsite?.(url).catch(error => toast(String(error))),
-    onCoverSize: fitPdfCover, onFirstPage: storeFilePreview,
+    onCoverSize: fitPdfCover, onFirstPage: storeFilePreview, onPageChange: scheduleAutoLayoutPreview,
   });
 }
 
