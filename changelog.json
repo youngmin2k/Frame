@@ -1,4 +1,13 @@
 {
+  "2.9.36": [
+    "Paste or drop direct document links onto the canvas. Frame recognizes downloadable files even without an extension, keeps the source link, and includes the downloaded original in the board for offline sharing.",
+    "Preview PDF pages at their original aspect ratio. Hover to turn pages, or click the page number to jump straight to a page. File errors and password-protected PDFs show a clear status.",
+    "Read TXT, Markdown, and code previews to the end. Text loads as you scroll, and Frame detects common Notepad encodings, including UTF-16 files without a byte-order mark.",
+    "Preview EPUB with a table of contents or fixed pages. Turn pages in TIFF, CBZ, and compatible CBR files. Optional readers add support for DjVu, XPS, Office and OpenDocument files, and unprotected MOBI and AZW3 ebooks.",
+    "References that share the same document reuse preview work. EPUB previews release their readers offscreen and restore your reading position when you return.",
+    "Find ranks whole-word matches first. Advanced filters stay tucked away until needed, and previews can show PDF pages and more reference thumbnails.",
+    "Crop and Adjust are easier to reach. Adjust Image keeps the selected images in view beside the panel, and the loop editor has direct buttons for setting the start and end at the playhead."
+  ],
   "2.9.35": [
     "Adjust Image now opens on the right of the canvas with Light, Color, and Detail controls. Use Hue, Clarity, and Sharpen, type exact values, or preview the image in grayscale.",
     "Copy and paste adjustment settings or save reusable presets. Adjust several images together, check luminance in the optional histogram, and undo edits from the panel.",
