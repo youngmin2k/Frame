@@ -75,35 +75,57 @@ function alignedReferencePositions(cards, axis, anchor) {
   return cards.map(item => ({ item, x: item.x, y: item.y, [axis]: target - item[size] * anchor }));
 }
 
-function arrangedReferencePositions(cards, mode, gap) {
-  if (mode === 'masonry') {
-    const { left, top } = boundsOf(cards);
-    const { positions } = masonryLayout(cards, gap);
-    return positions.map(({ item, x, y }) => ({ item, x: left + x, y: top + y }));
-  }
-  if (mode === 'horizontal' || mode === 'vertical') {
-    return distributedReferencePositions(cards, mode === 'horizontal' ? 'x' : 'y');
-  }
+function justifiedReferenceLayout(units, width, gap) {
+  const ordered = [...units].sort((a, b) => a.y - b.y || a.x - b.x);
+  const count = ordered.length;
+  const ratios = ordered.map(unit => unit.width / unit.height);
+  const heights = ordered.map(unit => unit.height).sort((a, b) => a - b);
+  const middle = Math.floor(count / 2);
+  const targetHeight = Math.min(width, (heights[middle] + heights[Math.floor((count - 1) / 2)]) / 2);
+  const costs = Array(count + 1).fill(Infinity);
+  const rows = Array(count);
+  costs[count] = 0;
 
-  const { left, top } = boundsOf(cards);
-  const ordered = [...cards].sort(mode === 'row' ? (a, b) => a.x - b.x || a.y - b.y : (a, b) => a.y - b.y || a.x - b.x);
-  const columns = mode === 'row' ? cards.length : mode === 'column' ? 1 : Math.ceil(Math.sqrt(cards.length));
-  const widths = Array(columns).fill(0);
-  const heights = Array(Math.ceil(cards.length / columns)).fill(0);
-  ordered.forEach((item, index) => {
-    const column = index % columns;
-    const row = Math.floor(index / columns);
-    widths[column] = Math.max(widths[column], item.width);
-    heights[row] = Math.max(heights[row], item.height);
-  });
-  const offsets = (sizes, origin) => sizes.map(size => {
-    const position = origin;
-    origin += size + gap;
-    return position;
-  });
-  const x = offsets(widths, left);
-  const y = offsets(heights, top);
-  return ordered.map((item, index) => ({ item, x: x[index % columns], y: y[Math.floor(index / columns)] }));
+  // Pick row breaks together so an earlier row can leave room for a short last row.
+  for (let first = count - 1; first >= 0; first--) {
+    let ratio = 0;
+    let minHeight = 1;
+    for (let last = first; last < count; last++) {
+      const available = width - (last - first) * gap;
+      if (available <= 0) break;
+      ratio += ratios[last];
+      minHeight = Math.max(minHeight, ordered[last].minHeight ?? 1 / ratios[last]);
+      const fullHeight = available / ratio;
+      if (fullHeight < minHeight) break;
+      const lastRow = last + 1 === count;
+      const height = lastRow ? Math.min(fullHeight, Math.max(minHeight, targetHeight)) : fullHeight;
+      const unused = (available - height * ratio) / width;
+      const cost = Math.log(height / targetHeight) ** 2 + unused ** 2 + costs[last + 1];
+      if (cost < costs[first]) {
+        costs[first] = cost;
+        rows[first] = { end: last + 1, height };
+      }
+      // Once a viable row is this short, adding more cards only shrinks it further.
+      if (rows[first] && height < targetHeight / 2) break;
+    }
+  }
+  if (!rows[0]) return null;
+  const positions = [];
+  let y = 0;
+  let right = 0;
+  for (let first = 0; first < count;) {
+    const { end, height } = rows[first];
+    let x = 0;
+    for (let index = first; index < end; index++) {
+      const unit = ordered[index];
+      positions.push({ unit, x, y, scale: height / unit.height });
+      x += height * ratios[index] + gap;
+    }
+    right = Math.max(right, x - gap);
+    y += height + gap;
+    first = end;
+  }
+  return { positions, width: right, height: y - gap };
 }
 
 function referenceSnapTarget(start, end, crossStart, crossEnd, candidates, axis, scale, previous) {
@@ -306,56 +328,6 @@ function masonryLayout(cards, gap) {
     if (cost >= lowest) continue;
     best = layout;
     lowest = cost;
-  }
-  return best;
-}
-
-function fitMasonry(cards, box, gap) {
-  const padding = Math.min(sectionCardPadding, box.width / 6, box.height / 6);
-  const width = box.width - 2 * padding;
-  const height = box.height - 2 * padding;
-  const widest = cards.reduce((max, item) => Math.max(max, item.width), 0);
-  const stack = cards.reduce((sum, item) => sum + item.height + gap, -gap);
-  const maxScale = Math.min(1, width / widest);
-  let low = Math.min(maxScale, height / stack);
-  let high = maxScale;
-  let layout = packMasonry(cards, Math.max(widest, width / high), gap);
-  if (layout.height * high > height + 1e-8) {
-    layout = packMasonry(cards, width / low, gap);
-    for (let attempt = 0; attempt < 10 && high - low > .0001; attempt++) {
-      const scale = (low + high) / 2;
-      const trial = packMasonry(cards, width / scale, gap);
-      if (trial.height * scale <= height + 1e-8) {
-        low = scale;
-        layout = trial;
-      } else high = scale;
-    }
-  } else low = high;
-  return layout.positions.map(({ item, x, y }) => ({ start: item.start, scale: low,
-    x: box.x + padding + x * low, y: box.y + padding + y * low }));
-}
-
-function sectionMasonry(cards, box, fixed, gap = sectionCardGap) {
-  if (!cards.length) return [];
-  const dimensions = cards.map(start => {
-    const scale = start.sectionScale || 1;
-    return { start, width: start.width / scale, height: start.height / scale };
-  });
-  const fit = room => fitMasonry(dimensions, room, gap);
-  if (!fixed) return fit(box);
-  const right = box.x + box.width;
-  const bottom = box.y + box.height;
-  const rooms = [
-    { ...box, height: fixed.top - box.y },
-    { ...box, y: fixed.bottom, height: bottom - fixed.bottom },
-    { ...box, width: fixed.left - box.x },
-    { ...box, x: fixed.right, width: right - fixed.right },
-  ];
-  let best = [];
-  for (const room of rooms) {
-    if (room.width <= 0 || room.height <= 0) continue;
-    const layout = fit(room);
-    if (!best.length || layout[0].scale > best[0].scale) best = layout;
   }
   return best;
 }

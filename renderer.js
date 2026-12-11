@@ -24,6 +24,13 @@ const shelfTools = element('shelf-tools');
 const canvasToggle = element('canvas-only');
 const selectionMenu = element('selection-menu');
 const selectionStyle = element('selection-style');
+const autoLayoutDialog = element('auto-layout-dialog');
+const autoLayoutForm = element('auto-layout-form');
+const autoLayoutGap = element('auto-layout-gap');
+const autoLayoutWidth = element('auto-layout-width');
+const autoLayoutBounds = element('auto-layout-bounds');
+const autoLayoutMessage = element('auto-layout-message');
+let autoLayout;
 const adjustPanel = element('adjust-panel');
 const adjustPanelHandle = element('adjust-panel-handle');
 const adjustResizeHandle = element('adjust-resize-handle');
@@ -203,7 +210,7 @@ function setShortcutTip(button, label, action) {
 function refreshShortcutHints() {
   for (const [id, action] of [['paste', 'paste'], ['copy', 'copy'], ['duplicate', 'duplicate'], ['group', 'group'],
     ['ungroup', 'ungroup'], ['layer-front', 'layer-front'], ['layer-back', 'layer-back'],
-    ['repeat', 'repeat-action'], ['fit', 'fit'], ['section', 'section-tool']]) {
+    ['repeat', 'repeat-action'], ['fit', 'fit'], ['section', 'section-tool'], ['auto-layout', 'auto-layout']]) {
     const key = element(id + '-key');
     key.textContent = shortcuts.label(action);
     key.closest('button')?.setAttribute('aria-keyshortcuts', shortcuts.aria(action));
@@ -297,9 +304,9 @@ function refreshStatus() {
   copyMedia.querySelector('span').textContent = isVideo(single) ? 'Copy video frame' : 'Copy image';
   element('export-image').hidden = !api.exportImage || !image;
   element('export-selection').hidden = !api.exportImage || !hasSelection;
-  element('arrange-selection').hidden = movable.length < 2 ||
-    Boolean(selectedSections.size && (!selectedSection || !organization.sectionBox(selectedSection)));
   const alignUnits = selected.size + selectedSections.size >= 2 ? selectionAlignmentUnits() : [];
+  element('auto-layout-action').hidden = selectedSection ? movable.length < 2 :
+    Boolean(selectedSections.size) || alignUnits.filter(unit => !unit.locked).length < 2;
   const canAlign = alignUnits.length >= 2 && alignUnits.some(unit => !unit.locked);
   for (const button of element('align-selection-menu').querySelectorAll('button')) {
     button.hidden = !canAlign || (button.dataset.action.startsWith('distribute-') && alignUnits.length < 3);
@@ -629,19 +636,24 @@ function togglePositionLock() {
   changed(before);
 }
 
-function selectionAlignmentUnits() {
+function groupedReferences(cards) {
   const groups = new Map();
-  for (const card of selected) {
-    if (selectedSections.has(card.sectionId)) continue;
+  for (const card of cards) {
     const key = card.groupId || card;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(card);
   }
-  const units = [...groups.values()].map(cards => {
-    const { left, top, right, bottom } = boundsOf(cards);
-    return { x: left, y: top, width: right - left, height: bottom - top, cards,
-      locked: cards.some(isPositionLocked) };
-  });
+  return [...groups.values()];
+}
+
+function referenceUnit(cards) {
+  const { left, top, right, bottom } = boundsOf(cards);
+  return { x: left, y: top, width: right - left, height: bottom - top, cards };
+}
+
+function selectionAlignmentUnits() {
+  const loose = [...selected].filter(card => !selectedSections.has(card.sectionId));
+  const units = groupedReferences(loose).map(cards => ({ ...referenceUnit(cards), locked: cards.some(isPositionLocked) }));
   for (const id of selectedSections) {
     const display = organization.sectionDisplayBox(id);
     if (!display) continue;
@@ -681,55 +693,185 @@ function alignSelection(action) {
   changed(before);
 }
 
-function openArrangeDialog() {
-  const count = [...selected].filter(item => !isPositionLocked(item)).length;
-  if (count < 2 || selectedSections.size && (!selectedSection || !organization.sectionBox(selectedSection))) return;
-  const layout = element('reference-layout');
-  for (const option of layout.options) {
-    option.disabled = option.value !== 'masonry' && (Boolean(selectedSection) || count < 3 && ['horizontal', 'vertical'].includes(option.value));
-  }
-  if (layout.selectedOptions[0]?.disabled) layout.value = 'masonry';
-  element('reference-arrange-excluded').hidden = count === selected.size;
-  syncArrangementSpacing();
-  element('reference-arrange-dialog').showModal();
-}
-
-function syncArrangementSpacing() {
-  const distribute = ['horizontal', 'vertical'].includes(element('reference-layout').value);
-  element('reference-gap').disabled = distribute;
-  element('reference-gap-field').hidden = distribute;
-}
-
-element('reference-layout').addEventListener('change', syncArrangementSpacing);
-element('reference-arrange-form').addEventListener('submit', event => {
-  event.preventDefault();
-  const mode = element('reference-layout').value;
-  const cards = [...selected].filter(item => !isPositionLocked(item));
-  const minimum = ['horizontal', 'vertical'].includes(mode) ? 3 : 2;
-  if (cards.length < minimum) return;
-  const gap = element('reference-gap').valueAsNumber;
-  const section = selectedSection && organization.sectionBox(selectedSection);
-  if (section) {
-    const { movable, fixed } = sectionCardGeometry(selectedSection);
-    const positions = sectionMasonry(movable, section, fixed, gap);
-    if (!positions.length) toast('There is no room to rearrange around the locked cards.');
-    const before = historyState();
-    if (applySectionLayout(positions)) changed(before);
-    element('reference-arrange-dialog').close();
+function openAutoLayout() {
+  if (gesture || cornerDrag || autoLayout || document.querySelector('dialog[open]')) return;
+  const scopes = new Set([...selected].map(card => card.sectionId || null));
+  if (scopes.size > 1 || selectedSections.size && !selectedSection) {
+    toast('Select references in one section or on the canvas.');
     return;
   }
-  const positions = arrangedReferencePositions(cards, mode, gap)
-    .filter(({ item, x, y }) => item.x !== x || item.y !== y);
-  if (positions.length) {
-    const before = historyState();
-    for (const { item, x, y } of positions) {
-      Object.assign(item, { x, y });
-      organization.assignPosition(item);
-      renderItem(item);
-    }
-    changed(before);
+  const groups = groupedReferences(selected).filter(cards => !cards.some(isPositionLocked));
+  if (groups.length < 2) {
+    toast('Select at least two movable cards or groups.');
+    return;
   }
-  element('reference-arrange-dialog').close();
+  const cards = new Set(groups.flat());
+  const sectionId = selectedSection || scopes.values().next().value;
+  const section = sectionId && organization.sectionBox(sectionId);
+  const padding = section ? Math.min(sectionCardPadding, section.width / 6, section.height / 6) : 0;
+  const room = section ? { x: section.x + padding, y: section.y + padding,
+    width: section.width - 2 * padding, height: section.height - 2 * padding } : null;
+  const { left, top, right } = boundsOf(cards);
+  const initialWidth = Math.max(1, Math.floor(room?.width ?? right - left));
+  if (adjustOpen) closeAdjustPanel();
+  document.querySelector('.status-menu:popover-open')?.hidePopover();
+  closeLoop();
+  autoLayout = { groups, cards, room, sectionId, origin: selectedSection && room ? room : { x: left, y: top },
+    camera: { ...view }, sectionFocus, frame: 0, plan: null };
+  autoLayoutGap.value = sectionCardGap;
+  autoLayoutWidth.value = initialWidth;
+  autoLayoutWidth.max = room ? initialWidth : '';
+  autoLayoutMessage.textContent = '';
+  autoLayoutMessage.hidden = true;
+  board.setAttribute('data-auto-layout', '');
+  autoLayoutDialog.showModal();
+  updateAutoLayoutPreview();
+}
+
+function autoLayoutPlan(state, width, gap) {
+  const units = state.groups.map(cards => {
+    const unit = referenceUnit(cards);
+    const shortest = cards.reduce((min, card) => Math.min(min, card.width, card.height), Infinity);
+    return { ...unit, minHeight: unit.height / shortest };
+  });
+  const layout = justifiedReferenceLayout(units, width, gap);
+  if (!layout) return 'Increase the width to fit these references.';
+  const group = { ...state.origin, width: layout.width, height: layout.height };
+  const obstacles = items.filter(item => !item.node.hidden && !state.cards.has(item));
+  if (!state.room) {
+    for (const { id, box } of organization.sectionSelectionBoxes()) {
+      if (id !== state.sectionId) obstacles.push(box);
+    }
+  }
+  const padded = obstacles.map(({ x, y, width, height }) => ({ x: x - gap, y: y - gap,
+    width: width + 2 * gap, height: height + 2 * gap }));
+  // On an open canvas, keep the left edge and use the first clear space below it.
+  const bottom = !state.room && padded.reduce((end, obstacle) => Math.max(end, obstacle.y + obstacle.height), group.y);
+  const room = state.room || { ...group, width: group.width + 1e-8, height: bottom - group.y + group.height + 1e-8 };
+  const origin = nearestSectionPlacement(group, room, padded.filter(obstacle => boxesOverlap(room, obstacle)));
+  if (!origin) {
+    const extra = Math.ceil(layout.height - room.height);
+    return extra > 0 ? `This layout needs ${extra} px more height in the section.` :
+      'There is no room around the other references. Try a smaller gap or a different width.';
+  }
+  const box = { ...group, ...origin };
+  const positions = layout.positions.flatMap(({ unit, x, y, scale }) => unit.cards.map(item => ({ item, scale,
+    x: box.x + x + (item.x - unit.x) * scale, y: box.y + y + (item.y - unit.y) * scale })));
+  return { box, positions };
+}
+
+function revealAutoLayout(state, box) {
+  const margin = 24;
+  if (!state.viewport) {
+    const boardRect = board.getBoundingClientRect();
+    state.viewport = { width: boardRect.width, panelTop: autoLayoutDialog.getBoundingClientRect().top - boardRect.top };
+  }
+  const { width, panelTop } = state.viewport;
+  const availableWidth = width - 2 * margin;
+  const availableHeight = panelTop - 2 * margin;
+  if (availableWidth <= 0 || availableHeight <= 0) return;
+  const x = view.x + box.x * view.scale;
+  const y = view.y + box.y * view.scale;
+  if (x >= margin - 1 && y >= margin - 1 && x + box.width * view.scale <= availableWidth + margin + 1 &&
+    y + box.height * view.scale <= availableHeight + margin + 1) return;
+  const scale = Math.max(0.01, Math.min(view.scale, availableWidth / box.width, availableHeight / box.height));
+  Object.assign(view, { scale, x: width / 2 - (box.x + box.width / 2) * scale,
+    y: panelTop / 2 - (box.y + box.height / 2) * scale });
+  renderView();
+}
+
+function updateAutoLayoutPreview() {
+  const state = autoLayout;
+  if (!state) return;
+  if (state.frame) cancelAnimationFrame(state.frame);
+  state.frame = 0;
+  const valid = autoLayoutGap.validity.valid && autoLayoutWidth.validity.valid;
+  const result = valid ? autoLayoutPlan(state, autoLayoutWidth.valueAsNumber, autoLayoutGap.valueAsNumber) :
+    autoLayoutWidth.validity.rangeOverflow ? `Width can be up to ${autoLayoutWidth.max} px in this section.` : null;
+  state.plan = result && typeof result !== 'string' ? result : null;
+  const message = typeof result === 'string' ? result : '';
+  if (message !== autoLayoutMessage.textContent) {
+    autoLayoutMessage.textContent = message;
+    autoLayoutMessage.hidden = !message;
+    state.viewport = null;
+  }
+  element('auto-layout-apply').disabled = !state.plan;
+  autoLayoutBounds.hidden = !state.plan;
+  if (!state.plan) {
+    for (const card of state.cards) setReferenceTransform(card, card.x, card.y);
+    return;
+  }
+  const { box, positions } = state.plan;
+  revealAutoLayout(state, box);
+  for (const { item, x, y, scale } of positions) {
+    setReferenceTransform(item, x, y, scale);
+  }
+  Object.assign(autoLayoutBounds.style, { transform: `translate(${box.x}px, ${box.y}px)`,
+    width: box.width + 'px', height: box.height + 'px' });
+}
+
+function scheduleAutoLayoutPreview() {
+  if (autoLayout && !autoLayout.frame) autoLayout.frame = requestAnimationFrame(updateAutoLayoutPreview);
+}
+
+function closeAutoLayout(restoreCamera) {
+  const state = autoLayout;
+  if (!state) return;
+  autoLayout = null;
+  if (state.frame) cancelAnimationFrame(state.frame);
+  for (const card of state.cards) setReferenceTransform(card, card.x, card.y);
+  board.removeAttribute('data-auto-layout');
+  autoLayoutBounds.hidden = true;
+  autoLayoutDialog.close();
+  if (restoreCamera) {
+    sectionFocus = state.sectionFocus;
+    Object.assign(view, state.camera);
+    renderView();
+  }
+  board.focus({ preventScroll: true });
+}
+
+autoLayoutForm.addEventListener('input', scheduleAutoLayoutPreview);
+autoLayoutForm.addEventListener('keydown', event => {
+  if (event.key !== 'Enter' || event.isComposing || event.target.closest('button[type="button"]')) return;
+  event.preventDefault();
+  if (!event.repeat) autoLayoutForm.requestSubmit();
+});
+autoLayoutDialog.addEventListener('cancel', event => { event.preventDefault(); closeAutoLayout(true); });
+autoLayoutDialog.addEventListener('close', () => { if (!autoLayoutDialog.open) closeAutoLayout(true); });
+element('auto-layout-cancel').addEventListener('click', () => closeAutoLayout(true));
+window.addEventListener('resize', () => {
+  if (!autoLayout) return;
+  autoLayout.viewport = null;
+  scheduleAutoLayoutPreview();
+});
+autoLayoutForm.addEventListener('submit', event => {
+  event.preventDefault();
+  if (!autoLayout) return;
+  updateAutoLayoutPreview();
+  const plan = autoLayout.plan;
+  if (!plan) return;
+  const updates = plan.positions.filter(({ item, x, y, scale }) =>
+    Math.abs(item.x - x) > 1e-8 || Math.abs(item.y - y) > 1e-8 || Math.abs(scale - 1) > 1e-8);
+  closeAutoLayout(!updates.length);
+  if (!updates.length) return;
+  const before = historyState();
+  for (const { item, x, y, scale } of updates) {
+    Object.assign(item, { x, y, autoSize: false });
+    if (Math.abs(scale - 1) <= 1e-8) {
+      renderItemPosition(item);
+      continue;
+    }
+    item.width *= scale;
+    item.height *= scale;
+    if (item.textSize !== undefined) item.textSize *= scale;
+    if (item.cornerRadius !== undefined) item.cornerRadius *= scale;
+    item.sectionScale = undefined;
+    renderItem(item);
+    restyleResizedCard(item);
+  }
+  renderSelectionFrame();
+  changed(before);
 });
 
 function openReferenceTags() {
@@ -2540,8 +2682,13 @@ function jumpToSearchResult({ item, note }) {
   board.focus({ preventScroll: true });
 }
 
+function setReferenceTransform(item, x, y, scale = 1) {
+  const offset = `translate(${x}px, ${y}px)`;
+  item.node.style.transform = scale === 1 ? offset : `${offset} scale(${scale})`;
+}
+
 function renderItemPosition(item) {
-  item.node.style.transform = 'translate(' + item.x + 'px,' + item.y + 'px)';
+  if (!(autoLayout?.plan && autoLayout.cards.has(item))) setReferenceTransform(item, item.x, item.y);
   if (item.sectionId) organization.invalidate();
   if (selected.has(item)) {
     if (!selectionFrameUpdate && (selected.size > 1 || !selectionFrame.hidden)) {
@@ -2569,6 +2716,7 @@ function renderItem(item) {
     item.node.toggleAttribute('data-blend', Boolean(item.blendMode));
   }
   renderItemPosition(item);
+  scheduleAutoLayoutPreview();
 }
 
 function arrowSilhouette([start, tip, upper, , lower]) {
@@ -4461,39 +4609,9 @@ board.addEventListener('pointermove', event => {
   }
 });
 
-function sectionCardGeometry(id) {
-  const movable = [];
-  const locked = [];
-  for (const item of items) {
-    if (item.sectionId !== id) continue;
-    if (isPositionLocked(item)) locked.push(item);
-    else movable.push({ item, x: item.x, y: item.y, width: item.width, height: item.height,
-      textSize: item.textSize, autoSize: item.autoSize, sectionScale: item.sectionScale });
-  }
-  return { movable: masonryOrder(movable), fixed: locked.length ? boundsOf(locked) : null };
-}
-
 function restyleResizedCard(item) {
   if (item.type === 'drawing') paintDrawing(item);
   if (isVideo(item)) renderVideoNotes(item);
-}
-
-function applySectionLayout(positions) {
-  let updated = false;
-  for (const { start, scale, x, y } of positions) {
-    const { item } = start;
-    const factor = scale / (start.sectionScale || 1);
-    const width = start.width * factor;
-    const height = start.height * factor;
-    const resized = item.width !== width || item.height !== height;
-    if (!resized && item.x === x && item.y === y) continue;
-    Object.assign(item, { x, y, width, height, textSize: start.textSize === undefined ? undefined : start.textSize * factor,
-      autoSize: false, sectionScale: scale < 1 ? scale : undefined });
-    renderItem(item);
-    if (resized) restyleResizedCard(item);
-    updated = true;
-  }
-  return updated;
 }
 
 function sectionForDrop(point, sections) {
@@ -6961,6 +7079,7 @@ element('editor-form').addEventListener('submit', async event => {
 
 async function run(action, value) {
   if (busy) return;
+  if (autoLayout && action !== 'auto-layout') closeAutoLayout(true);
   if (editingNote && action !== 'note-edit') finishNote();
   const onBoard = ['new', 'open', 'open-path', 'save', 'save-as', 'media', 'drop', 'paste', 'repeat-action'];
   if (onBoard.includes(action)) busy = true;
@@ -7044,7 +7163,7 @@ async function run(action, value) {
       case 'align-left': case 'align-center': case 'align-right':
       case 'align-top': case 'align-middle': case 'align-bottom':
       case 'distribute-horizontal': case 'distribute-vertical': alignSelection(action); break;
-      case 'arrange-selection': openArrangeDialog(); break;
+      case 'auto-layout': openAutoLayout(); break;
       case 'tag-selection': openReferenceTags(); break;
       case 'lock-selection': togglePositionLock(); break;
       case 'offline-reference': await toggleOfflinePreview(value?.source || single); break;

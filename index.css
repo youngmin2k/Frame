@@ -741,6 +741,14 @@ i[data-icon] { display: inline-grid; place-items: center; flex: none; pointer-ev
 }
 #selection-frame[data-single] { outline-width: calc(1.5px / var(--scale)); }
 .board[data-tool="select"]:not(.space) #selection-frame:not([data-locked], [data-single]) .resize-handle { display: block; pointer-events: auto; }
+.board[data-auto-layout] :is(#selection-frame, #shape-corner-handles, .selection-style, .tool-shelf) { visibility: hidden; }
+.board[data-auto-layout] .reference { transform-origin: 0 0; }
+.board[data-auto-layout] .reference.selected { outline-color: transparent; }
+#auto-layout-bounds {
+  position: absolute; pointer-events: none; z-index: 2147483647;
+  outline: calc(1px / var(--scale)) dashed var(--ui-primary);
+  outline-offset: calc(4px / var(--scale));
+}
 .canvas-only #selection-frame { display: none; }
 body.canvas-only { grid-template-rows: minmax(0, 1fr); }
 .canvas-only :is(.titlebar, .tool-shelf, .selection-style, #loop-panel, #empty),
@@ -845,6 +853,19 @@ dialog header { justify-content: space-between; }
 dialog h2 { font-size: var(--ui-text-xl); font-weight: var(--ui-weight-heading); --ui-icon-weight: var(--ui-icon-medium); }
 dialog form, dialog label { display: grid; gap: var(--ui-space-2); }
 dialog input { width: 100%; }
+#auto-layout-dialog {
+  inline-size: min(27rem, calc(100% - var(--ui-space-4))); margin: 0 auto;
+  inset: auto 0 calc(var(--ui-h-sm) + var(--ui-space-4)); padding: var(--ui-pad-sm);
+  border-radius: var(--ui-radius-box); transform: none;
+}
+#auto-layout-dialog::backdrop { background: transparent; backdrop-filter: none; }
+#auto-layout-form { display: flex; justify-content: space-between; align-items: end; }
+.auto-layout-fields { display: flex; flex: 1 1 11rem; gap: var(--ui-space-2); }
+.auto-layout-fields .ui-field { flex: 1; min-inline-size: 0; gap: var(--ui-space-1); }
+.auto-layout-number { height: var(--ui-h-sm); gap: var(--ui-space-1); padding-inline: var(--ui-space-2); }
+.auto-layout-number input[type="number"] { appearance: textfield; }
+.auto-layout-number input::-webkit-inner-spin-button { appearance: none; }
+#auto-layout-message { flex-basis: 100%; margin: 0; }
 .editor-actions { justify-content: flex-end; flex-wrap: wrap; padding-block-start: var(--ui-space-2); }
 #editor-error { color: var(--ui-danger-text); }
 #replace-video-options { display: grid; gap: var(--ui-space-1); margin: 0; padding: var(--ui-pad-sm); border: 1px solid var(--ui-border); border-radius: var(--ui-radius-sm); }

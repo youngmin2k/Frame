@@ -16,6 +16,7 @@ function createFrameShortcuts(dialog, { isMac, onChange, setIcon }) {
       ['isolate', 'Isolate selection / Show all', 'Mod+Shift+I'],
       ['copy', 'Copy references', 'Mod+C'], ['paste', 'Paste references', 'Mod+V'],
       ['duplicate', 'Duplicate selection', 'Mod+D'], ['delete', 'Delete selection', 'Delete', 'Backspace'],
+      ['auto-layout', 'Auto layout', 'Shift+A'],
       ['undo', 'Undo', 'Mod+Z'], ['redo', 'Redo', 'Mod+Shift+Z', 'Mod+Y'],
       ['repeat-action', 'Repeat last edit', 'Mod+Shift+R'],
     ]],
