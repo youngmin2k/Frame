@@ -4,6 +4,7 @@ const referenceTagLimit = 20;
 const offlinePreviewLimit = 1024 * 1024;
 const sectionCardGap = 12;
 const sectionCardPadding = 24;
+const referenceSnapRelease = 11;
 
 function validOfflinePreview(value) {
   return typeof value === 'string' && value.length <= offlinePreviewLimit &&
@@ -47,6 +48,33 @@ function normalizeReferenceTags(tags) {
   return [...unique.values()];
 }
 
+function distributedReferencePositions(cards, axis) {
+  if (cards.length < 3) return [];
+  const size = axis === 'x' ? 'width' : 'height';
+  const ordered = [...cards].sort((a, b) => a[axis] - b[axis] || b[size] - a[size]);
+  const first = ordered[0];
+  const end = card => card[axis] + card[size];
+  const last = ordered.reduce((outer, card) => end(card) >= end(outer) ? card : outer);
+  if (first === last) return [];
+  const total = ordered.reduce((sum, card) => sum + card[size], 0);
+  const spacing = (end(last) - first[axis] - total) / (ordered.length - 1);
+  if (ordered.some(card => card[size] + spacing < 0)) return [];
+  let cursor = end(first) + spacing;
+  return ordered.filter(card => card !== first && card !== last).map(item => {
+    const position = { item, x: item.x, y: item.y, [axis]: cursor };
+    cursor += item[size] + spacing;
+    return position;
+  });
+}
+
+function alignedReferencePositions(cards, axis, anchor) {
+  const size = axis === 'x' ? 'width' : 'height';
+  const start = cards.reduce((min, card) => Math.min(min, card[axis]), Infinity);
+  const end = cards.reduce((max, card) => Math.max(max, card[axis] + card[size]), -Infinity);
+  const target = start + (end - start) * anchor;
+  return cards.map(item => ({ item, x: item.x, y: item.y, [axis]: target - item[size] * anchor }));
+}
+
 function arrangedReferencePositions(cards, mode, gap) {
   if (mode === 'masonry') {
     const { left, top } = boundsOf(cards);
@@ -54,19 +82,7 @@ function arrangedReferencePositions(cards, mode, gap) {
     return positions.map(({ item, x, y }) => ({ item, x: left + x, y: top + y }));
   }
   if (mode === 'horizontal' || mode === 'vertical') {
-    const axis = mode === 'horizontal' ? 'x' : 'y';
-    const size = mode === 'horizontal' ? 'width' : 'height';
-    const ordered = [...cards].sort((a, b) => a[axis] - b[axis]);
-    const start = ordered[0][axis];
-    const end = ordered.reduce((right, item) => Math.max(right, item[axis] + item[size]), start);
-    const total = ordered.reduce((sum, item) => sum + item[size], 0);
-    const spacing = Math.max(0, (end - start - total) / (ordered.length - 1));
-    let cursor = start;
-    return ordered.map(item => {
-      const position = { item, x: item.x, y: item.y, [axis]: cursor };
-      cursor += item[size] + spacing;
-      return position;
-    });
+    return distributedReferencePositions(cards, mode === 'horizontal' ? 'x' : 'y');
   }
 
   const { left, top } = boundsOf(cards);
@@ -88,6 +104,79 @@ function arrangedReferencePositions(cards, mode, gap) {
   const x = offsets(widths, left);
   const y = offsets(heights, top);
   return ordered.map((item, index) => ({ item, x: x[index % columns], y: y[Math.floor(index / columns)] }));
+}
+
+function referenceSnapTarget(start, end, crossStart, crossEnd, candidates, axis, scale, previous) {
+  const tolerance = 7 / scale;
+  const release = referenceSnapRelease / scale;
+  const reach = 160 / scale;
+  let best = null;
+  let bestScore = Infinity;
+  let bestCrossGap = Infinity;
+  let before = null;
+  let after = null;
+  const center = (start + end) / 2;
+  const sharesLane = (card, neighbor) => {
+    if (card.section) return false;
+    let low = Math.max(crossStart, card.crossStart);
+    let high = Math.min(crossEnd, card.crossEnd);
+    let smallest = Math.min(crossEnd - crossStart, card.crossEnd - card.crossStart);
+    if (neighbor) {
+      low = Math.max(low, neighbor.crossStart);
+      high = Math.min(high, neighbor.crossEnd);
+      smallest = Math.min(smallest, neighbor.crossEnd - neighbor.crossStart);
+    }
+    return high - low >= smallest / 2;
+  };
+  const consider = (offset, crossGap, kind, a, b, source, target) => {
+    const held = previous?.kind === kind && previous.a === a && previous.b === b &&
+      previous.source === source && (kind !== 'align' || previous.target === target);
+    const distance = Math.abs(offset);
+    if (distance > (held ? release : tolerance)) return;
+    const score = held ? -1 : distance;
+    if (score > bestScore || score === bestScore && crossGap >= bestCrossGap) return;
+    bestScore = score;
+    bestCrossGap = crossGap;
+    best = { offset, kind, a, b, source, target };
+  };
+  // The axis records are projected once at drag start. Each move scans them at most twice.
+  const anchors = [start, center, end];
+  for (const card of candidates[axis]) {
+    const crossGap = Math.max(0, card.crossStart - crossEnd, crossStart - card.crossEnd);
+    if (crossGap > reach) continue;
+    if (card.end >= start - release && card.start <= end + release) {
+      for (let source = 0; source < anchors.length; source++) {
+        const target = card.anchors[source];
+        consider(target - anchors[source], crossGap, 'align', card, null, source, target);
+      }
+      if (start >= card.end - release) consider(card.end - start, crossGap, 'align', card, null, 0, card.end);
+      if (end <= card.start + release) consider(card.start - end, crossGap, 'align', card, null, 2, card.start);
+    }
+    if (!sharesLane(card)) continue;
+    if (card.end <= start + release && (!before || card.end > before.end)) before = card;
+    if (card.start >= end - release && (!after || card.start < after.start)) after = card;
+  }
+
+  const size = end - start;
+  if (before && after && after.start - before.end > size && sharesLane(before, after)) {
+    const target = (before.end + after.start - size) / 2;
+    consider(target - start, 0, 'between', before, after, 0, target);
+  }
+  let outerBefore = null;
+  let outerAfter = null;
+  for (const card of (before || after ? candidates[axis] : [])) {
+    if (before && card.end < before.start && (!outerBefore || card.end > outerBefore.end) && sharesLane(card, before)) outerBefore = card;
+    if (after && card.start > after.end && (!outerAfter || card.start < outerAfter.start) && sharesLane(card, after)) outerAfter = card;
+  }
+  if (outerBefore) {
+    const target = before.end + before.start - outerBefore.end;
+    consider(target - start, 0, 'after', outerBefore, before, 0, target);
+  }
+  if (outerAfter) {
+    const target = after.start - (outerAfter.start - after.end) - size;
+    consider(target - start, 0, 'before', after, outerAfter, 0, target);
+  }
+  return best;
 }
 
 function masonryOrder(cards) {

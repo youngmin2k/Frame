@@ -1,4 +1,7 @@
 import {
+  AlignHorizontalJustifyStart, AlignHorizontalJustifyCenter, AlignHorizontalJustifyEnd,
+  AlignVerticalJustifyStart, AlignVerticalJustifyCenter, AlignVerticalJustifyEnd,
+  AlignHorizontalSpaceBetween, AlignVerticalSpaceBetween,
   createElement, AlignCenter, AlignLeft, AlignRight, ArrowUpRight, Bold, Bug, Camera, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Circle, CircleHelp, Clapperboard, ClipboardPaste, Copy, Diamond, Download, Eclipse, Ellipsis, Eraser, FileText, Focus, FolderOpen,
   BringToFront, Globe, Grid2X2, GripVertical, Group, Highlighter, Image, ImagePlus, Link2, ListTree, LockKeyhole, LockKeyholeOpen, Maximize, MessageSquarePlus, Minimize, Minus, Minimize2, Paintbrush, Palette, PanelTopClose, PanelTopOpen, Pause, Pencil, Pin, Pipette, Play, Plus, SendToBack, Tag,
   RectangleHorizontal, Repeat2, Replace, RotateCw, Save, Search, Shapes, ShieldCheck, SkipBack, SlidersHorizontal, Trash2, Type, Volume2, VolumeX, X,
@@ -22,6 +25,9 @@ const controls = {
   'video-note': MessageSquarePlus, 'timeline-note': timelineMarker, snapshot: Camera, download: Download,
   rectangle: RectangleHorizontal, ellipse: Circle, diamond: Diamond, triangle: Triangle, line: Minus, arrow: ArrowUpRight, folder: FolderOpen,
   bold: Bold, 'align-left': AlignLeft, 'align-center': AlignCenter, 'align-right': AlignRight,
+  'object-align-left': AlignHorizontalJustifyStart, 'object-align-center': AlignHorizontalJustifyCenter, 'object-align-right': AlignHorizontalJustifyEnd,
+  'object-align-top': AlignVerticalJustifyStart, 'object-align-middle': AlignVerticalJustifyCenter, 'object-align-bottom': AlignVerticalJustifyEnd,
+  'object-space-horizontal': AlignHorizontalSpaceBetween, 'object-space-vertical': AlignVerticalSpaceBetween,
   save: Save, link: Link2, plus: Plus, image: Image, 'add-media': ImagePlus, fit: Focus,
   help: CircleHelp, copy: Copy, paste: ClipboardPaste, trash: Trash2, repeat: Repeat2, play: Play, pause: Pause,
   restart: SkipBack, reload: RotateCw, 'sound-on': Volume2, 'sound-off': VolumeX,

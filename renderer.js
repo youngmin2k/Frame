@@ -8,7 +8,7 @@ const selectionFrame = element('selection-frame');
 const empty = element('empty');
 const marquee = element('marquee');
 const sectionDropOutline = element('section-drop-outline');
-const [verticalGuide, horizontalGuide] = element('snap-guides').children;
+const snapGuides = element('snap-guides');
 const inkPreview = element('ink-preview');
 const boardName = element('board-name');
 const dialog = element('editor');
@@ -299,6 +299,11 @@ function refreshStatus() {
   element('export-selection').hidden = !api.exportImage || !hasSelection;
   element('arrange-selection').hidden = movable.length < 2 ||
     Boolean(selectedSections.size && (!selectedSection || !organization.sectionBox(selectedSection)));
+  const alignUnits = selected.size + selectedSections.size >= 2 ? selectionAlignmentUnits() : [];
+  const canAlign = alignUnits.length >= 2 && alignUnits.some(unit => !unit.locked);
+  for (const button of element('align-selection-menu').querySelectorAll('button')) {
+    button.hidden = !canAlign || (button.dataset.action.startsWith('distribute-') && alignUnits.length < 3);
+  }
   element('tag-selection').hidden = !selected.size;
   const source = sourceMenuState(single);
   element('open-original-selection').hidden = source['open-original'].hidden;
@@ -621,6 +626,58 @@ function togglePositionLock() {
   for (const id of selectedSections) organization.setSectionLocked(id, locked);
   for (const item of cards) item.locked = locked || undefined;
   refreshPositionLocks();
+  changed(before);
+}
+
+function selectionAlignmentUnits() {
+  const groups = new Map();
+  for (const card of selected) {
+    if (selectedSections.has(card.sectionId)) continue;
+    const key = card.groupId || card;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(card);
+  }
+  const units = [...groups.values()].map(cards => {
+    const { left, top, right, bottom } = boundsOf(cards);
+    return { x: left, y: top, width: right - left, height: bottom - top, cards,
+      locked: cards.some(isPositionLocked) };
+  });
+  for (const id of selectedSections) {
+    const display = organization.sectionDisplayBox(id);
+    if (!display) continue;
+    const cards = organization.members(id, true);
+    units.push({ ...display, id, box: organization.sectionBox(id), cards,
+      locked: organization.sectionLocked(id) || cards.some(card => card.locked) });
+  }
+  return units;
+}
+
+function alignSelection(action) {
+  if (gesture || cornerDrag) return;
+  const units = selectionAlignmentUnits();
+  const distribute = action.startsWith('distribute-');
+  if (units.length < (distribute ? 3 : 2)) return;
+  const [, direction] = action.split('-');
+  const axis = ['left', 'center', 'right', 'horizontal'].includes(direction) ? 'x' : 'y';
+  const anchor = ['left', 'top'].includes(direction) ? 0 : ['right', 'bottom'].includes(direction) ? 1 : 0.5;
+  const positions = distribute ? distributedReferencePositions(units, axis) : alignedReferencePositions(units, axis, anchor);
+  const moves = positions.filter(({ item, x, y }) => Math.abs(item.x - x) > 1e-8 || Math.abs(item.y - y) > 1e-8);
+  if (distribute && (!positions.length || moves.some(({ item }) => item.locked))) {
+    toast('Cannot space evenly with these positions.');
+    return;
+  }
+  const movable = moves.filter(({ item }) => !item.locked);
+  if (!movable.length) return;
+  const before = historyState();
+  for (const { item, x, y } of movable) {
+    const offset = { x: x - item.x, y: y - item.y };
+    if (item.box) moveSectionBox(item, offset);
+    for (const card of item.cards) {
+      if (!item.id) card.autoSize = false;
+      moveReference({ item: card, x: card.x, y: card.y }, offset);
+    }
+  }
+  renderSelectionFrame();
   changed(before);
 }
 
@@ -1672,6 +1729,10 @@ function positionSelectionStyle() {
   if (stylePositionFrame) return;
   stylePositionFrame = requestAnimationFrame(() => {
     stylePositionFrame = 0;
+    if (gesture?.snapBounds && gesture.moved) {
+      selectionStyle.hidden = cornerHandles.hidden = true;
+      return;
+    }
     const item = styledSelection();
     if (!item) {
       cornerHandles.hidden = true;
@@ -2307,57 +2368,62 @@ function renderSelectionFrame() {
   selectionFrame.style.height = bottom - top + 'px';
 }
 
-function snapCandidates() {
-  const margin = 8 / view.scale;
+function snapCandidates(sections) {
+  const margin = referenceSnapRelease / view.scale;
   const min = worldPoint({ x: 0, y: 0 });
   const max = worldPoint({ x: board.clientWidth, y: board.clientHeight });
-  return items.filter(item => !selected.has(item) && !item.node.hidden &&
-    item.x <= max.x + margin && item.x + item.width >= min.x - margin &&
-    item.y <= max.y + margin && item.y + item.height >= min.y - margin);
-}
-
-function nearestSnap(start, end, crossStart, crossEnd, candidates, horizontal) {
-  const anchors = [start, (start + end) / 2, end];
-  const tolerance = 7 / view.scale;
-  const reach = 96 / view.scale;
-  let best;
-  let distance = tolerance;
-  let crossGap = Infinity;
-  for (const card of candidates) {
-    const cardStart = horizontal ? card.x : card.y;
-    const cardSize = horizontal ? card.width : card.height;
-    const cardCrossStart = horizontal ? card.y : card.x;
-    const cardCrossEnd = cardCrossStart + (horizontal ? card.height : card.width);
-    const gap = Math.max(0, cardCrossStart - crossEnd, crossStart - cardCrossEnd);
-    if (gap > reach || cardStart > end + tolerance || cardStart + cardSize < start - tolerance) continue;
-    const targets = [cardStart, cardStart + cardSize / 2, cardStart + cardSize];
-    for (let source = 0; source < anchors.length; source++) {
-      // Centers align with centers, while edges may also meet an opposing edge.
-      for (let target = source === 1 ? 1 : 0; target < targets.length; target += 2) {
-        const offset = targets[target] - anchors[source];
-        const delta = Math.abs(offset);
-        if (delta > distance || (delta === distance && gap >= crossGap)) continue;
-        distance = delta;
-        crossGap = gap;
-        best = { offset, at: targets[target], crossStart: cardCrossStart, crossEnd: cardCrossEnd };
-      }
-    }
+  const visible = item => item.x <= max.x + margin && item.x + item.width >= min.x - margin &&
+    item.y <= max.y + margin && item.y + item.height >= min.y - margin;
+  const candidates = { x: [], y: [] };
+  const add = (box, section) => {
+    if (!visible(box)) return;
+    const { x, y, width, height } = box;
+    candidates.x.push({ start: x, end: x + width, anchors: [x, x + width / 2, x + width],
+      crossStart: y, crossEnd: y + height, section });
+    candidates.y.push({ start: y, end: y + height, anchors: [y, y + height / 2, y + height],
+      crossStart: x, crossEnd: x + width, section });
+  };
+  for (const item of items) {
+    if (!selected.has(item) && !item.node.hidden) add(item, false);
   }
-  return best;
+  for (const { id, box } of sections) {
+    if (!selectedSections.has(id)) add(box, true);
+  }
+  return candidates;
 }
 
-function showSnapGuide(line, match, start, end, vertical) {
-  line.hidden = !match;
+function showSnapGuide(axis, match, start, end, crossStart, crossEnd) {
+  const guide = snapGuides.children[axis === 'x' ? 0 : 1];
+  guide.hidden = !match;
   if (!match) return;
-  const axisOrigin = vertical ? view.x : view.y;
-  const crossOrigin = vertical ? view.y : view.x;
-  const axis = Math.round(match.at * view.scale + axisOrigin);
-  const min = Math.round(Math.min(match.crossStart, start) * view.scale + crossOrigin) - 3;
-  const max = Math.round(Math.max(match.crossEnd, end) * view.scale + crossOrigin) + 3;
-  Object.assign(line.style, {
-    left: (vertical ? axis : min) + 'px', top: (vertical ? min : axis) + 'px',
-    width: (vertical ? 1 : max - min) + 'px', height: (vertical ? max - min : 1) + 'px',
-  });
+  const [first, second] = guide.children;
+  const horizontal = axis === 'x';
+  const axisToScreen = value => Math.round(value * view.scale + view[axis]);
+  const crossToScreen = value => Math.round(value * view.scale + (horizontal ? view.y : view.x));
+  const draw = (line, x, y, width, height) => {
+    Object.assign(line.style, { left: x + 'px', top: y + 'px', width: width + 'px', height: height + 'px' });
+  };
+  const { kind, a, b, target } = match;
+  guide.toggleAttribute('data-spacing', kind !== 'align');
+  second.hidden = kind === 'align';
+  if (kind === 'align') {
+    const at = axisToScreen(target);
+    const min = crossToScreen(Math.min(a.crossStart, crossStart)) - 3;
+    const max = crossToScreen(Math.max(a.crossEnd, crossEnd)) + 3;
+    if (horizontal) draw(first, at, min, 1, max - min);
+    else draw(first, min, at, max - min, 1);
+    return;
+  }
+  const stops = kind === 'between' ? [a.end, start, end, b.start] :
+    kind === 'after' ? [a.end, b.start, b.end, start] : [end, a.start, a.end, b.start];
+  const cross = crossToScreen((Math.max(a.crossStart, b.crossStart, crossStart) +
+    Math.min(a.crossEnd, b.crossEnd, crossEnd)) / 2);
+  for (const [i, line] of [first, second].entries()) {
+    const low = axisToScreen(stops[i * 2]);
+    const size = Math.max(1, axisToScreen(stops[i * 2 + 1]) - low);
+    if (horizontal) draw(line, low, cross - 3, size, 7);
+    else draw(line, cross - 3, low, 7, size);
+  }
 }
 
 function moveSelection(dx, dy, bypass) {
@@ -2366,8 +2432,10 @@ function moveSelection(dx, dy, bypass) {
   const right = snapBounds.right + dx;
   const top = snapBounds.top + dy;
   const bottom = snapBounds.bottom + dy;
-  const xSnap = bypass ? null : nearestSnap(left, right, top, bottom, candidates, true);
-  const ySnap = bypass ? null : nearestSnap(top, bottom, left, right, candidates, false);
+  const xSnap = bypass ? null : referenceSnapTarget(left, right, top, bottom, candidates, 'x', view.scale, gesture.xSnap);
+  const ySnap = bypass ? null : referenceSnapTarget(top, bottom, left, right, candidates, 'y', view.scale, gesture.ySnap);
+  gesture.xSnap = xSnap;
+  gesture.ySnap = ySnap;
   const xAdjust = xSnap?.offset ?? 0;
   const yAdjust = ySnap?.offset ?? 0;
   const offset = { x: dx + xAdjust, y: dy + yAdjust };
@@ -2383,8 +2451,8 @@ function moveSelection(dx, dy, bypass) {
     if (!selectedSections.has(position.item.sectionId)) position.item.autoSize = false;
     moveReference(position, offset);
   }
-  showSnapGuide(verticalGuide, xSnap, top + yAdjust, bottom + yAdjust, true);
-  showSnapGuide(horizontalGuide, ySnap, left + xAdjust, right + xAdjust, false);
+  showSnapGuide('x', xSnap, left + xAdjust, right + xAdjust, top + yAdjust, bottom + yAdjust);
+  showSnapGuide('y', ySnap, top + yAdjust, bottom + yAdjust, left + xAdjust, right + xAdjust);
 }
 
 function moveReference({ item, x, y }, offset) {
@@ -4308,12 +4376,13 @@ board.addEventListener('pointerdown', event => {
     before: ['move', 'resize', 'resize-selection', 'erase', 'section-move', 'section-resize'].includes(kind) ? historyState() : null,
   };
   if (kind === 'marquee') gesture.sectionBoxes = organization.sectionSelectionBoxes();
-  if (kind === 'move' && !sectionMove && positions.length) gesture.sectionDropBoxes = organization.sectionSelectionBoxes();
   if (moving) {
     const movedBoxes = sectionMove ? sectionMove.movedBoxes : positions;
     if (movedBoxes.length) {
+      const sections = organization.sectionSelectionBoxes();
+      if (!sectionMove) gesture.sectionDropBoxes = sections;
       gesture.snapBounds = boundsOf(movedBoxes);
-      gesture.candidates = snapCandidates();
+      gesture.candidates = snapCandidates(sections);
     } else gesture.before = null;
   }
   if (kind === 'resize-selection') {
@@ -4369,7 +4438,7 @@ board.addEventListener('pointermove', event => {
   } else if (gesture.kind === 'section-draw') {
     showMarquee(gesture.start, point);
   } else if (gesture.kind === 'move' || gesture.kind === 'section-move') {
-    if (gesture.snapBounds && (!gesture.sectionMove || gesture.moved)) moveSelection(dx / view.scale, dy / view.scale, event.altKey);
+    if (gesture.snapBounds) moveSelection(dx / view.scale, dy / view.scale, event.altKey);
     if (gesture.sectionDropBoxes && gesture.moved) {
       const current = gesture;
       current.sectionDropTarget = sectionForDrop(worldPoint(point), current.sectionDropBoxes);
@@ -4576,10 +4645,10 @@ function finishGesture(event) {
     if (completed.sectionDropFrame) cancelAnimationFrame(completed.sectionDropFrame);
     organization.showDropTarget();
     sectionDropOutline.hidden = true;
-    if (event.type === 'pointerup' && completed.moved) {
-      const point = screenPoint(event);
-      moveSelection((point.x - completed.start.x) / completed.viewScale, (point.y - completed.start.y) / completed.viewScale, event.altKey);
-    }
+  }
+  if (completed.snapBounds && event.type === 'pointerup' && completed.moved) {
+    const point = screenPoint(event);
+    moveSelection((point.x - completed.start.x) / completed.viewScale, (point.y - completed.start.y) / completed.viewScale, event.altKey);
   }
   if (event.type === 'pointerup' && completed.moved) dragReleases.add(event);
   if (completed.kind === 'erase' && event.type === 'pointerup') eraseBetween(completed.lastPoint, screenPoint(event));
@@ -4591,10 +4660,11 @@ function finishGesture(event) {
     } else if (completed.sectionResized) organization.updateBox(completed.sectionId, completed.sectionBox);
   }
   gesture = null;
+  if (completed.snapBounds && completed.moved) positionSelectionStyle();
   board.classList.remove('panning', 'zooming');
   marquee.hidden = true;
   inkPreview.hidden = true;
-  verticalGuide.hidden = horizontalGuide.hidden = true;
+  for (const guide of snapGuides.children) guide.hidden = true;
   if (completed.kind === 'ink' || completed.kind === 'shape') {
     if (event.type !== 'pointerup') return;
     const end = screenPoint(event);
@@ -6971,6 +7041,9 @@ async function run(action, value) {
       case 'paste': await pasteReferences(canvasInsertionPoint(value?.point)); break;
       case 'duplicate': duplicateSelection(); break;
       case 'group': groupSelection(); break;
+      case 'align-left': case 'align-center': case 'align-right':
+      case 'align-top': case 'align-middle': case 'align-bottom':
+      case 'distribute-horizontal': case 'distribute-vertical': alignSelection(action); break;
       case 'arrange-selection': openArrangeDialog(); break;
       case 'tag-selection': openReferenceTags(); break;
       case 'lock-selection': togglePositionLock(); break;

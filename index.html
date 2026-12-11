@@ -74,7 +74,10 @@
       <div class="empty-hint"><span>Drop files here or paste a link</span><kbd class="ui-kbd" id="paste-key">Ctrl V</kbd></div>
     </div>
     <div id="marquee" hidden></div>
-    <div id="snap-guides" aria-hidden="true"><span hidden></span><span hidden></span></div>
+    <div id="snap-guides" aria-hidden="true">
+      <div data-axis="x" hidden><span></span><span></span></div>
+      <div data-axis="y" hidden><span></span><span></span></div>
+    </div>
     <canvas id="ink-preview" hidden></canvas>
     <div id="drop-target" hidden><i data-icon="plus"></i>Drop to add to your board</div>
     <div id="toast" class="ui-toast" role="status" hidden></div>
@@ -235,6 +238,17 @@
         <button class="ui-menu-item" id="color-section-action" type="button" data-action="section-color" hidden><i data-icon="palette"></i>Section color…</button>
         <button class="ui-menu-item" id="menu-edit-note" type="button" data-action="note-edit" hidden><i data-icon="note"></i><span>Edit note…</span></button>
         <button class="ui-menu-item" id="group-selection" type="button" data-action="group" hidden><i data-icon="group"></i>Group <kbd class="ui-kbd menu-key" id="group-key">Ctrl G</kbd></button>
+        <details class="selection-menu-group" id="align-selection-menu" name="selection-action-group" hidden>
+          <summary class="ui-menu-item"><i data-icon="object-align-middle"></i><span>Align &amp; space</span><i data-icon="chevron" class="ui-menu-sub-arrow"></i></summary>
+          <button class="ui-menu-item" type="button" data-action="align-left" hidden><i data-icon="object-align-left"></i>Align left</button>
+          <button class="ui-menu-item" type="button" data-action="align-center" hidden><i data-icon="object-align-center"></i>Align horizontal centers</button>
+          <button class="ui-menu-item" type="button" data-action="align-right" hidden><i data-icon="object-align-right"></i>Align right</button>
+          <button class="ui-menu-item" type="button" data-action="align-top" hidden><i data-icon="object-align-top"></i>Align top</button>
+          <button class="ui-menu-item" type="button" data-action="align-middle" hidden><i data-icon="object-align-middle"></i>Align vertical centers</button>
+          <button class="ui-menu-item" type="button" data-action="align-bottom" hidden><i data-icon="object-align-bottom"></i>Align bottom</button>
+          <button class="ui-menu-item" type="button" data-action="distribute-horizontal" hidden><i data-icon="object-space-horizontal"></i>Space horizontally</button>
+          <button class="ui-menu-item" type="button" data-action="distribute-vertical" hidden><i data-icon="object-space-vertical"></i>Space vertically</button>
+        </details>
         <button class="ui-menu-item" id="arrange-selection" type="button" data-action="arrange-selection" aria-haspopup="dialog" hidden><i data-icon="arrange"></i>Arrange…</button>
         <button class="ui-menu-item" id="duplicate-selection" type="button" data-action="duplicate"><i data-icon="copy"></i><span>Duplicate</span> <kbd class="ui-kbd menu-key" id="duplicate-key">Ctrl D</kbd></button>
         <button class="ui-menu-item" id="replace-selection" type="button" data-action="replace-link" hidden><i data-icon="replace-link"></i>Replace with link…</button>
