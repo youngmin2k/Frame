@@ -401,7 +401,13 @@ fn drag_data_contains_files_from_multiple_packaged_asset_folders() {
         }
         OleUninitialize();
     }
-    assert_eq!(actual, [image, video]);
+    // Windows Shell expands short (8.3) aliases in TEMP on some hosts.
+    // Check both file identities in order, regardless of that spelling.
+    assert_eq!(actual.len(), 2);
+    for (received, expected) in actual.iter().zip([image, video]) {
+        assert!(received.is_absolute());
+        assert_eq!(received.canonicalize().unwrap(), expected.canonicalize().unwrap());
+    }
 }
 
 async fn save_image(window: &WebviewWindow, transfer: &mut Transfer) -> Result<Value, String> {
