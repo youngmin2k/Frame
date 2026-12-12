@@ -365,6 +365,13 @@ function setToolSwatch(picker, color) {
   picker.style.setProperty('--tool-swatch', color);
 }
 
+function refreshInkWidth() {
+  const { min, max, valueAsNumber, disabled } = inkWidthInput;
+  const fraction = (valueAsNumber - min) / (max - min);
+  inkWidthInput.parentElement.style.setProperty('--stroke-fill', fraction * 100 + '%');
+  inkWidthValue.value = disabled ? '—' : valueAsNumber + ' px';
+}
+
 function refreshInkOptions() {
   const current = inkColors[inkTool] || inkColors.pen;
   const erasing = inkTool === 'eraser';
@@ -373,7 +380,7 @@ function refreshInkOptions() {
   picker.disabled = erasing;
   inkWidthInput.disabled = erasing;
   if (!erasing) inkWidthInput.value = inkWidths[inkTool];
-  inkWidthValue.value = erasing ? '—' : inkWidths[inkTool] + ' px';
+  refreshInkWidth();
   for (const button of element('ink-modes').querySelectorAll('button')) {
     button.setAttribute('aria-pressed', String(button.dataset.action === inkTool));
   }
@@ -7936,7 +7943,7 @@ for (const button of document.querySelectorAll('[data-color]')) {
 inkWidthInput.addEventListener('input', () => {
   if (inkWidthInput.disabled) return;
   inkWidths[inkTool] = inkWidthInput.valueAsNumber;
-  inkWidthValue.value = inkWidthInput.value + ' px';
+  refreshInkWidth();
 });
 element('ink-color').addEventListener('click', event => {
   const picker = event.currentTarget;
