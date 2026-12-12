@@ -16,6 +16,7 @@
     if (Array.isArray(result)) return result.map(convert);
     if (result?.scene) result.scene.elements = result.scene.elements.map(convert);
     if (result?.items) result.items = result.items.map(convert);
+    if (result?.xAttachments) result.xAttachments = result.xAttachments.map(convert);
     if (result?.matches) result.matches.forEach(match => convert(match.media));
     return convert(result);
   };
@@ -146,7 +147,7 @@
     dragOriginalFiles: paths => request('drag-original-files', { paths }),
     captureVideoCanvas: id => core.invoke('capture_web_video_frame', { id }),
     captureRemoteVideoFrame: (link, time) => core.invoke('capture_remote_video_frame', { link, time }),
-    resolveLink: (link, hint) => call('resolve-link', { link, hint }),
+    resolveLink: (link, hint, expandPost = false) => call('resolve-link', { link, hint, expandPost }),
     captureWebsite: link => request('website-preview', { link }),
     openWebsiteSession: (id, link) => request('website-live-open', { id, link }),
     websiteSessionFrame: id => core.invoke('website_frame', { id }),

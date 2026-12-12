@@ -388,13 +388,34 @@ async fn resolve_link(
     state: &Runtime,
     link: &str,
     hint: Option<&str>,
+    expand_post: bool,
 ) -> Result<Value, String> {
+    if expand_post && let Some(post) = web_url(link.trim()).as_ref().and_then(x_video::Post::parse) {
+        let source = post.link();
+        let cards = x_video::resolve_all(&state.client, &post, hint).await;
+        let grouped = cards.len() > 1;
+        let mut resolved = Vec::with_capacity(cards.len());
+        for card in cards {
+            let mut item = playable(app, state, card.media);
+            item["sourceUrl"] = json!(source.as_str());
+            if grouped {
+                item["aspect"] = json!(card.aspect);
+            }
+            resolved.push(item);
+        }
+        return Ok(if grouped {
+            json!({ "xAttachments": resolved })
+        } else {
+            resolved.pop().unwrap_or(Value::Null)
+        });
+    }
     let mut link_only = false;
     let media = resolve_link_media(state, link, hint, &mut link_only).await?;
     Ok(media.map_or(Value::Null, |media| {
         let downloaded_document = media.kind == "file" && media.local_path().is_some();
         let mut item = playable(app, state, media);
-        if downloaded_document {
+        if downloaded_document || (item["type"] == "image"
+            && web_url(link.trim()).as_ref().and_then(x_video::Post::parse).is_some()) {
             item["sourceUrl"] = json!(link.trim());
         }
         if link_only {
@@ -867,7 +888,7 @@ async fn paste(app: &AppHandle, state: &Runtime) -> Result<Value, String> {
         if pinterest::board_path(&url).is_some() || pinterest::short_link(&url) {
             return Ok(json!({"pinterestLink": url.as_str()}));
         }
-        return resolve_link(app, state, &text, None).await;
+        return resolve_link(app, state, &text, None, true).await;
     }
     Ok(json!(describe(&text, Some("text"), None)))
 }
@@ -1212,7 +1233,10 @@ async fn frame_request(
             )
         }
         "resolve-link" => {
-            resolve_link(app, state, input(&payload, "link"), payload["hint"].as_str()).await
+            resolve_link(
+                app, state, input(&payload, "link"), payload["hint"].as_str(),
+                payload["expandPost"].as_bool().unwrap_or(false),
+            ).await
         }
         "pinterest-board" => {
             let Some(link) = web_url(input(&payload, "link")) else { return Ok(Value::Null); };

@@ -227,3 +227,36 @@ test('overview reuses a covered layer during zoom and sharpens at rest or outsid
   tick();
   assert.ok(fixture.draws() > afterZoom);
 });
+
+test('a mixed X post inserts one ordered, non-overlapping layout with one history entry', () => {
+  const renderer = fs.readFileSync(path.join(__dirname, '../renderer.js'), 'utf8');
+  const imports = renderer.slice(renderer.indexOf('function addPostLayout('), renderer.indexOf('async function importPinterestSection('));
+  let selected, changes = 0, sections = 0;
+  const ctx = load(['reference-tools'], {
+    crypto: require('node:crypto'), view: { scale: 1 }, worldPoint: point => point,
+    referenceSizeLimits: () => ({ width: 420, height: 320 }),
+    organization: { assignPosition(box) { sections++; box.sectionId = 'inside'; } },
+    revealAutoLayout() {}, historyState: () => 'before',
+    addItem: card => card, setTool() {}, setSelection(cards) { selected = cards; },
+    changed(before) { assert.equal(before, 'before'); changes++; },
+  });
+  vm.runInContext(imports, ctx);
+  const xAttachments = [1, 16 / 9, 9 / 16, 4 / 3].map((aspect, i) => ({
+    aspect, type: i === 0 ? 'image' : 'video', path: 'attachment-' + i,
+  }));
+  ctx.addGroup([{ xAttachments }], { x: 500, y: 250 });
+  assert.equal(changes, 1);
+  assert.equal(sections, 1);
+  assert.equal(selected.length, 4);
+  assert.ok(selected[0].layoutId);
+  for (const [i, card] of selected.entries()) {
+    assert.equal(card.path, xAttachments[i].path);
+    assert.equal(card.sectionId, 'inside');
+    assert.equal(card.layoutId, selected[0].layoutId);
+    assert.ok(Math.abs(card.width / card.height - xAttachments[i].aspect) < 1e-9);
+    for (const earlier of selected.slice(0, i)) {
+      assert.ok(earlier.x + earlier.width + card.layoutGap <= card.x + 1e-8 ||
+        earlier.y + earlier.height + card.layoutGap <= card.y + 1e-8);
+    }
+  }
+});

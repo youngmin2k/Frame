@@ -15,6 +15,9 @@ function fragment(start, end) {
   return renderer.slice(from, to);
 }
 const source = [
+  fragment('function sameSelection(', 'function moveSelectionLayer('),
+  fragment('function layoutKey(', 'function groupedReferences('),
+  fragment('function removeAutoLayout(', 'function autoLayoutCardBox('),
   fragment('function usesVideoCanvas(', 'function failVideoCanvas('),
   fragment('function setPlayback(', 'let linkRequest'),
   'function mountNative(item, media) {',
@@ -49,6 +52,11 @@ function harness() {
   const noop = () => {};
   const ctx = {
     board: {}, document, window: new EventTarget(), gesture: null,
+    imageViewport: { invalidate: noop }, layoutGapDrag: null, cancelPendingAutoLayout: noop,
+    organization: { hasSection: () => true, invalidate: noop }, selectedSections: new Set(),
+    noteColorPreview: null, refreshNotePickers: noop, orbitItem: null, adjustOpen: false,
+    renderSelectionFrame: noop, refreshShelfOptions: noop, refreshStatus: noop,
+    historyState: noop, changed: noop,
     api: { webVideoCanvas: true }, items: [], selected: new Set(), loopItem: null,
     boardCenter: () => center, worldPoint: p => p, isVideo: item => item?.type === 'video' || item?.type === 'webvideo',
     setTimeout: later, clearTimeout: key => timers.delete(key),
@@ -74,7 +82,8 @@ function harness() {
     const item = {
       x, y: 0, width: 2, height: 2, media, time: 12, type: 'video', localVideo: true,
       src: 'local', playing: false, videoVisible: true, videoPaused: false,
-      node: { isConnected: true, hidden: false, remove() { this.isConnected = false; } },
+      node: { isConnected: true, hidden: false, classList: { add: noop, remove: noop },
+        remove() { this.isConnected = false; } },
       metadata: () => listeners.loadedmetadata(), ...overrides,
     };
     if (item.type === 'video') ctx.mountNative(item, media);
@@ -209,4 +218,57 @@ test('a paused playhead survives unloading, and playing videos resume only after
   assert.equal(playing.media.currentTime, 12);
   assert.equal(playing.media.paused, false);
   assert.ok(ctx.items.every(v => v.resumeVideoAt === undefined));
+});
+
+test('a whole Auto Layout starts only visible videos, respects manual pause and stops on detach', () => {
+  const { ctx, card, advance, starts } = harness();
+  const layout = { layoutId: 'layout' };
+  const a = card(1, layout);
+  const b = card(2, layout);
+  const c = card(3, { ...layout, videoVisible: false });
+  const photo = card(4, { ...layout, type: 'image' });
+  const group = [a, b, c, photo];
+  ctx.setSelection([a, b]);
+  advance(200);
+  assert.deepEqual(starts, []);
+  ctx.setSelection(group);
+  advance(0);
+  assert.deepEqual(starts, [1, 2]);
+  ctx.setPlayback(b, false);
+  ctx.setSelection(group);
+  c.videoVisible = true;
+  ctx.syncVideoPlayback(c);
+  advance(200);
+  assert.deepEqual(starts, [1, 2, 3]);
+  assert.ok(b.media.paused);
+  ctx.removeAutoLayout();
+  advance(200);
+  assert.ok(group.every(i => !i.layoutId && i.media.paused));
+});
+
+test('layout playback cancels queued starts and avoids section, partial and marquee-in-progress selections', () => {
+  const { ctx, card, advance, starts } = harness();
+  const group = [1, 2, 3, 4].map(x => card(x, { layoutId: 'same', sectionId: 's' }));
+  const outsider = card(5);
+  ctx.setSelection(group, ['s']);
+  advance(500);
+  ctx.gesture = { kind: 'marquee' };
+  ctx.setSelection(group);
+  advance(500);
+  ctx.gesture = null;
+  ctx.setSelection([...group, outsider]);
+  advance(500);
+  assert.deepEqual(starts, []);
+  ctx.setSelection(group);
+  advance(0);
+  assert.deepEqual(starts, [1, 2]);
+  ctx.setSelection(group.slice(0, 3));
+  advance(1000);
+  assert.deepEqual(starts, [1, 2]);
+  assert.ok(group.every(i => i.media.paused));
+  ctx.setSelection(group);
+  advance(120);
+  ctx.setSelection([]);
+  advance(1000);
+  assert.ok(group.every(i => i.media.paused));
 });

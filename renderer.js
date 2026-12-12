@@ -577,14 +577,19 @@ function setSelection(next, sections = []) {
   if (orbitItem && orbitItem !== single) setModelOrbit(null);
   for (const item of previous) {
     if (selected.has(item)) continue;
-    if (item.marqueePlayback) {
-      item.marqueePlayback = false;
+    if (batchVideoSelected(item)) {
+      item.layoutPlayback = item.marqueePlayback = false;
       playbackChanges.add(item);
     }
     item.node.classList.remove('selected', 'section-member-selected');
   }
+  const playLayout = gesture?.kind !== 'marquee' && selected.size > 1 && Boolean(selectedAutoLayout());
   for (const item of selected) {
     if (!previous.has(item)) item.node.classList.add('selected');
+    if (!isVideo(item) || Boolean(item.layoutPlayback) === playLayout) continue;
+    item.layoutPlayback = playLayout;
+    if (playLayout && !item.marqueePlayback) setPlayback(item, true, { batch: true });
+    else playbackChanges.add(item);
   }
   if (loopItem && (selected.size !== 1 || !selected.has(loopItem))) closeLoop();
   if (former !== single) {
@@ -876,7 +881,7 @@ function removeAutoLayout() {
   for (const item of selected) {
     if (layouts.has(layoutKey(item))) item.layoutId = item.layoutGap = undefined;
   }
-  renderSelectionFrame();
+  setSelection(selected);
   changed(before);
 }
 
@@ -3410,6 +3415,10 @@ let webVideoPreviewUpdate;
 let lastVideoPreviewScale;
 let nativeVideoReleaseBatch;
 
+function batchVideoSelected(item) {
+  return item.marqueePlayback || item.layoutPlayback;
+}
+
 function videoPreviewScale() {
   return view.scale * Math.min(devicePixelRatio, 2);
 }
@@ -3479,7 +3488,7 @@ function nearestMarqueeVideos(queue, center) {
   let nearest = Infinity, next = Infinity;
   for (const item of queue) {
     if (!item.node.isConnected || item.node.hidden || !item.videoVisible || item.videoFailed ||
-        !item.marqueePlayback || item.videoPaused) {
+        !batchVideoSelected(item) || item.videoPaused) {
       queue.delete(item);
       continue;
     }
@@ -3585,7 +3594,7 @@ function syncSectionMedia(affected) {
     if (item.type === 'image') imageViewport.moved(item);
     if (!item.node.isConnected || !item.node.hidden) continue;
     if (isVideo(item)) {
-      item.videoVisible = item.videoHovered = item.videoHoverReady = item.marqueePlayback = false;
+      item.videoVisible = item.videoHovered = item.videoHoverReady = item.layoutPlayback = item.marqueePlayback = false;
       clearTimeout(item.videoHoverTimer);
       syncVideoPlayback(item);
     } else if (item.type === 'model') {
@@ -4383,15 +4392,39 @@ function sceneSnapshot() {
   };
 }
 
+function addPostLayout(attachments, position) {
+  const limits = referenceSizeLimits();
+  const gap = sectionCardGap;
+  const units = attachments.map(({ aspect, ...media }) => {
+    const height = Math.min(limits.height, limits.width / aspect);
+    return { media, width: height * aspect, height };
+  });
+  const layout = justifiedReferenceLayout(units, 2 * limits.width + gap, gap, true);
+  const box = { x: position.x - layout.width / 2, y: position.y - layout.height / 2,
+    width: layout.width, height: layout.height };
+  // Use the whole layout to decide section membership. Splitting a post across
+  // two sections would break its shared selection and gap controls.
+  organization.assignPosition(box);
+  const layoutId = crypto.randomUUID();
+  const added = layout.positions.map(({ unit, x, y, scale }) => addItem({
+    ...unit.media, x: box.x + x, y: box.y + y, width: unit.width * scale, height: unit.height * scale,
+    sectionId: box.sectionId, layoutId, layoutGap: gap,
+  }));
+  revealAutoLayout(box);
+  return added;
+}
+
 function addGroup(media, point = boardCenter()) {
   if (!media.length) return;
   const before = historyState();
   const position = worldPoint(point);
-  const added = media.map((item, index) => addItem(item, {
-    x: position.x + index * 28 / view.scale,
-    y: position.y + index * 26 / view.scale,
-  }));
-  added.forEach(organization.assignPosition);
+  const added = media.flatMap((item, index) => {
+    const center = { x: position.x + index * 28 / view.scale, y: position.y + index * 26 / view.scale };
+    if (item.xAttachments) return addPostLayout(item.xAttachments, center);
+    const card = addItem(item, center);
+    organization.assignPosition(card);
+    return [card];
+  });
   setTool('select');
   setSelection(added);
   changed(before);
@@ -6054,7 +6087,7 @@ function refreshVideoCard(item) {
 
 function selectVideoForControl(item) {
   if (tool !== 'select') setTool('select');
-  if (!item.marqueePlayback && (selected.size !== 1 || !selected.has(item))) {
+  if (!batchVideoSelected(item) && (selected.size !== 1 || !selected.has(item))) {
     setSelection([item]);
   }
 }
@@ -6407,7 +6440,7 @@ function closeLoop() {
 function setPlayback(item, playing, { batch = false } = {}) {
   if (!isVideo(item) || item.videoFailed) return;
   if (playing) {
-    if (item.marqueePlayback && !batch) item.marqueeBatchReady = true;
+    if (batchVideoSelected(item) && !batch) item.marqueeBatchReady = true;
     flushVideoCardSeek(item);
     if (Number.isFinite(item.pausedVideoTime)) item.time = item.pausedVideoTime;
     delete item.pausedVideoTime;
@@ -6421,7 +6454,7 @@ function syncVideoPlayback(item) {
   const visible = item.videoVisible && !item.node.hidden && !document.hidden;
   const singleSelected = gesture?.kind !== 'marquee' && selected.size === 1 && selected.has(item);
   const focused = visible && (singleSelected || item.videoHovered && item.videoHoverReady);
-  const wantsMarquee = visible && item.marqueePlayback && !item.videoPaused;
+  const wantsMarquee = visible && batchVideoSelected(item) && !item.videoPaused;
   if (!wantsMarquee) {
     item.marqueeBatchReady = false;
   } else if (focused || item.playing) {
@@ -7134,8 +7167,8 @@ function replaceVideo(item, data) {
   replaceReference(item, { ...itemState(item), sourceUrl: originalReferenceLink(item) || undefined, ...data }, item.id);
 }
 
-async function resolveEditorLink({ url, hint }) {
-  const media = await api.resolveLink(url, hint);
+async function resolveEditorLink({ url, hint }, expandPost = false) {
+  const media = await api.resolveLink(url, hint, expandPost);
   if (!media) throw new Error('Enter a valid website or media URL.');
   return media;
 }
@@ -7635,7 +7668,7 @@ element('editor-form').addEventListener('submit', async event => {
       if (dialog.open && token === linkRequest) dialog.close();
       return;
     }
-    const media = await resolveEditorLink(settings);
+    const media = await resolveEditorLink(settings, !replacement);
     if (!dialog.open || token !== linkRequest) return;
     if (replacement) {
       replaceWithLink(replacement, media, settings);
@@ -7698,7 +7731,7 @@ async function run(action, value) {
         }
         if (links.length) {
           const resolved = await Promise.allSettled(links.map(async ({ url, type, sourceUrl }) => {
-            const media = await api.resolveLink(url, type);
+            const media = await api.resolveLink(url, isXPostLink(url) ? undefined : type, true);
             return media && sourceUrl ? { ...media, sourceUrl } : media;
           }));
           const media = resolved.flatMap(result => result.status === 'fulfilled' && result.value ? [result.value] : []);
