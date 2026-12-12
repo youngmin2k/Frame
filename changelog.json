@@ -1,4 +1,12 @@
 {
+  "2.9.38": [
+    "Paste or drop a public X post to import its available photos, videos, and animated GIFs in order. Frame puts multiple attachments in one Auto Layout and keeps the source link. Paste a link ending in /video/3 to add just the third video.",
+    "Select an Auto Layout to play its visible videos together. You can still pause individual videos. Deselect the layout to stop group playback.",
+    "Pan and zoom more smoothly on large boards. Fit All loads small image previews progressively and restores the originals when you zoom in or select an image.",
+    "Large boards open and save faster in many cases. Reopening the same board can reuse verified media files, reducing temporary disk usage.",
+    "If Frame cannot read every card, Save now offers to save a copy and protects the original from being overwritten. Empty notes keep their size and styling, and Recovery retries temporary write failures.",
+    "Search large Libraries faster and jump to the correct card after Undo. Moving a few cards on a large board also takes less undo history space."
+  ],
   "2.9.37": [
     "Use Shift + A to arrange selected references directly on the canvas. Auto Layout makes evenly spaced rows based on the visible edges of images, videos, and other cards while preserving their aspect ratios.",
     "Auto Layout groups are saved with the board. Click a reference to select its group, Ctrl + click to select one reference, or press Ctrl + D to duplicate the group beside the original.",
