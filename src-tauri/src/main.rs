@@ -2,6 +2,7 @@
 
 mod board_bundle;
 mod board_protection;
+mod board_save;
 mod card_ocr;
 #[cfg(windows)]
 mod clipboard_media;
@@ -290,11 +291,20 @@ async fn open_board(app: &AppHandle, state: &Runtime, path: PathBuf) -> Result<V
     let cache = state.package_cache.clone();
     let packages = state.packages.clone();
     let allowed = state.allowed.clone();
-    let (data, handle) =
-        tauri::async_runtime::spawn_blocking(move || packages.open(&source, &cache, allowed))
+    let (data, handle, revision) =
+        tauri::async_runtime::spawn_blocking(move || {
+            let version = board_save::revision(&source)?.ok_or("Board not found.")?;
+            let (data, handle) = packages.open(&source, &cache, allowed)?;
+            let current = board_save::revision(&source);
+            if !matches!(current, Ok(Some(ref token)) if token == &version) {
+                if let Some((id, _)) = handle { let _ = packages.release(id); }
+                return Err::<_, String>("The board changed while opening. Open it again.".into());
+            }
+            Ok((data, handle, version))
+        })
             .await
             .map_err(err)??;
-    let response = if let Some((lease, folder)) = handle {
+    let mut response = if let Some((lease, folder)) = handle {
         let opened = app.asset_protocol_scope().allow_directory(&folder, true).map_err(err)
             .and_then(|_| board_response(app, state, &data, Some(&folder), Some(&path)));
         let mut response = opened.inspect_err(|_| { let _ = state.packages.release(lease); })?;
@@ -303,6 +313,7 @@ async fn open_board(app: &AppHandle, state: &Runtime, path: PathBuf) -> Result<V
     } else {
         board_response(app, state, &data, path.parent(), Some(&path))?
     };
+    response["diskRevision"] = json!(revision);
     remember(state, &path);
     Ok(response)
 }
@@ -345,7 +356,8 @@ async fn save_board(
     let previous = PathBuf::from(input(&value, "path"));
     let mut path = previous.clone();
     let partial = state.partial_boards.lock().map_err(err)?.skipped(&previous) > 0;
-    if partial || value["saveAs"].as_bool().unwrap_or(false)
+    let copy_only = value["copyOnly"] == true;
+    if partial || copy_only || value["saveAs"].as_bool().unwrap_or(false)
         || scene::extension(&path.to_string_lossy()) != "frame"
     {
         let mut dialog = AsyncFileDialog::new()
@@ -358,7 +370,7 @@ async fn save_board(
                     .file_stem()
                     .and_then(|name| name.to_str())
                     .unwrap_or("Untitled board"),
-                if partial { " copy" } else { "" }
+                if partial || copy_only { " copy" } else { "" }
             ));
         if let Some(parent) = previous.parent().filter(|path| path.is_dir()) {
             dialog = dialog.set_directory(parent);
@@ -374,13 +386,31 @@ async fn save_board(
     // Validate the final path after dialog selection and extension normalization.
     state.partial_boards.lock().map_err(err)?.check_target(&path)?;
     let target = path.clone();
+    let profile = state.profile.clone();
+    let expected = value["diskRevision"].as_str().map(str::to_owned);
     let scene = value["scene"].take();
     let allowed = state.allowed.lock().map_err(err)?.clone();
-    tauri::async_runtime::spawn_blocking(move || board_bundle::save(&target, scene, &allowed))
+    let outcome = tauri::async_runtime::spawn_blocking(move || {
+        let expected = if copy_only {
+            if board_protection::same_path(&previous, &target) || target.try_exists().map_err(err)? {
+                return Err("Choose a new filename for the copy to keep both boards.".into());
+            }
+            None
+        } else if board_protection::same_path(&previous, &target) {
+            expected
+        } else {
+            // A different target was explicitly chosen in the native Save As dialog.
+            board_save::revision(&target)?
+        };
+        board_save::save(&profile, &target, expected.as_deref(), scene, &allowed)
+    })
         .await
         .map_err(err)??;
+    let board_save::Outcome::Saved(revision) = outcome else {
+        return Ok(json!({"conflict":true,"filePath":path}));
+    };
     remember(state, &path);
-    Ok(json!(path))
+    Ok(json!({"filePath":path,"diskRevision":revision}))
 }
 
 async fn resolve_link(

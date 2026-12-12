@@ -20,6 +20,10 @@ fn key(path: &Path) -> PathBuf {
     resolved
 }
 
+pub(crate) fn same_path(a: &Path, b: &Path) -> bool {
+    a == b || (!a.as_os_str().is_empty() && key(a) == key(b))
+}
+
 impl PartialBoards {
     pub(crate) fn record(&mut self, path: &Path, skipped: usize) {
         if skipped != 0 {

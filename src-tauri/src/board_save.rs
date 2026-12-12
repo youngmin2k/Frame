@@ -1,0 +1,263 @@
+//! Optimistic concurrency for .frame files. The revision travels with the
+//! opened canvas, not a process-wide map (two views may start at different revisions).
+use crate::{board_bundle, err};
+use serde_json::Value;
+use std::{
+    collections::HashSet,
+    fs::{self, File},
+    io,
+    path::{Path, PathBuf},
+};
+use tempfile::NamedTempFile;
+
+#[cfg(windows)]
+fn identity(file: &File) -> Result<String, String> {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::{
+        Foundation::HANDLE,
+        Storage::FileSystem::{
+            BY_HANDLE_FILE_INFORMATION, FILE_BASIC_INFO, FileBasicInfo, GetFileInformationByHandle,
+            GetFileInformationByHandleEx,
+        },
+    };
+    let handle = HANDLE(file.as_raw_handle());
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    let mut basic = FILE_BASIC_INFO::default();
+    // The file stays open for both calls. The index changes on atomic replacement,
+    // even if an editor preserved the old size and modification time.
+    unsafe {
+        GetFileInformationByHandle(handle, &mut info).map_err(err)?;
+        GetFileInformationByHandleEx(
+            handle,
+            FileBasicInfo,
+            (&raw mut basic).cast(),
+            size_of::<FILE_BASIC_INFO>() as u32,
+        )
+        .map_err(err)?;
+    }
+    Ok(format!(
+        "{}:{}:{}:{}:{}",
+        info.dwVolumeSerialNumber,
+        info.nFileIndexHigh,
+        info.nFileIndexLow,
+        basic.CreationTime,
+        basic.ChangeTime
+    ))
+}
+
+#[cfg(not(windows))]
+fn identity(file: &File) -> Result<String, String> {
+    use std::os::unix::fs::MetadataExt;
+    let m = file.metadata().map_err(err)?;
+    Ok(format!(
+        "{}:{}:{}:{}",
+        m.dev(),
+        m.ino(),
+        m.ctime(),
+        m.ctime_nsec()
+    ))
+}
+
+pub fn revision(path: &Path) -> Result<Option<String>, String> {
+    let file = match File::open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("Cannot check the board on disk: {e}")),
+    };
+    let meta = file.metadata().map_err(err)?;
+    let modified = meta.modified().map_err(err)?;
+    Ok(Some(format!(
+        "{}:{}:{modified:?}",
+        identity(&file)?,
+        meta.len()
+    )))
+}
+
+pub fn check_space(required: u64, available: Option<u64>) -> Result<(), String> {
+    if let Some(free) = available.filter(|free| *free < required) {
+        return Err(format!(
+            "Not enough free space for a safe save. Need about {} MiB, {} MiB available. Choose another drive.",
+            required.div_ceil(1 << 20),
+            free >> 20
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+pub fn free_space(dir: &Path) -> Option<u64> {
+    use windows::{Win32::Storage::FileSystem::GetDiskFreeSpaceExW, core::HSTRING};
+    let mut available = 0;
+    unsafe {
+        GetDiskFreeSpaceExW(
+            &HSTRING::from(dir.as_os_str()),
+            Some(&mut available),
+            None,
+            None,
+        )
+        .ok()?;
+    }
+    Some(available)
+}
+
+#[cfg(not(windows))]
+pub fn free_space(_: &Path) -> Option<u64> {
+    None
+}
+
+pub enum Outcome {
+    Saved(String),
+    Conflict,
+}
+
+pub fn save(
+    profile: &Path,
+    target: &Path,
+    expected: Option<&str>,
+    data: Value,
+    allowed: &HashSet<PathBuf>,
+) -> Result<Outcome, String> {
+    if revision(target)?.as_deref() != expected {
+        return Ok(Outcome::Conflict);
+    }
+    let staged = board_bundle::stage(target, data, allowed)?;
+    commit(profile, target, expected, staged)
+}
+
+fn commit(
+    profile: &Path,
+    target: &Path,
+    expected: Option<&str>,
+    staged: NamedTempFile,
+) -> Result<Outcome, String> {
+    // Serialize only the final check and replace across Frame processes for
+    // this user. A profile lock leaves no sidecar files next to shared boards.
+    fs::create_dir_all(profile).map_err(err)?;
+    let lock = File::options()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(profile.join("board-commit.lock"))
+        .map_err(err)?;
+    lock.lock().map_err(err)?;
+    if revision(target)?.as_deref() != expected {
+        return Ok(Outcome::Conflict);
+    }
+    if expected.is_none() {
+        if let Err(e) = staged.persist_noclobber(target) {
+            if e.error.kind() == io::ErrorKind::AlreadyExists {
+                return Ok(Outcome::Conflict);
+            }
+            return Err(err(e.error));
+        }
+    } else {
+        staged.persist(target).map_err(|e| err(e.error))?;
+    }
+    let current = revision(target)?.ok_or("Could not verify the saved board. Save a copy.")?;
+    Ok(Outcome::Saved(current))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn board(label: &str) -> Value {
+        json!({"elements":[{"type":"text","path":label}]})
+    }
+
+    #[test]
+    fn simultaneous_saves_from_one_revision_have_exactly_one_winner() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("board.frame");
+        board_bundle::save(&path, board("original"), &Default::default()).unwrap();
+        let old = revision(&path).unwrap().unwrap();
+        let pending = ["left", "right"]
+            .map(|name| board_bundle::stage(&path, board(name), &Default::default()).unwrap());
+        let outcomes = std::thread::scope(|s| {
+            let threads = pending.map(|temp| {
+                let args = (root.path(), &path, &old);
+                s.spawn(move || commit(args.0, args.1, Some(args.2), temp).unwrap())
+            });
+            threads.map(|t| t.join().unwrap())
+        });
+        let winner = match outcomes {
+            [Outcome::Saved(token), Outcome::Conflict] => ("left", token),
+            [Outcome::Conflict, Outcome::Saved(token)] => ("right", token),
+            _ => panic!("exactly one save should succeed"),
+        };
+        assert_eq!(
+            board_bundle::manifest(&path).unwrap().0["elements"][0]["path"],
+            winner.0
+        );
+        assert_eq!(revision(&path).unwrap().unwrap(), winner.1);
+        assert!(matches!(
+            save(
+                root.path(),
+                &path,
+                Some(&winner.1),
+                board("next"),
+                &Default::default()
+            )
+            .unwrap(),
+            Outcome::Saved(_)
+        ));
+    }
+
+    #[test]
+    fn detects_replaced_moved_and_new_targets_without_touching_them() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("art.frame");
+        fs::write(&path, b"0000").unwrap();
+        let old = revision(&path).unwrap().unwrap();
+        let modified = fs::metadata(&path).unwrap().modified().unwrap();
+        fs::rename(&path, root.path().join("moved.frame")).unwrap();
+        let attempt = |expected| {
+            save(
+                root.path(),
+                &path,
+                expected,
+                board("changed"),
+                &Default::default(),
+            )
+            .unwrap()
+        };
+        assert!(matches!(attempt(Some(&old)), Outcome::Conflict));
+        assert!(!path.exists());
+        fs::write(&path, b"1111").unwrap();
+        File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(modified)
+            .unwrap();
+        assert!(matches!(attempt(Some(&old)), Outcome::Conflict));
+        assert!(matches!(attempt(None), Outcome::Conflict));
+        assert_eq!(fs::read(&path).unwrap(), b"1111");
+    }
+
+    #[test]
+    fn detects_external_change_during_packaging_and_discards_temp_file() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("board.frame");
+        fs::write(&path, b"v1").unwrap();
+        let old = revision(&path).unwrap();
+        let staged = board_bundle::stage(&path, board("v2"), &Default::default()).unwrap();
+        let temp_path = staged.path().to_owned();
+        fs::write(&path, b"external update").unwrap();
+        assert!(matches!(
+            commit(root.path(), &path, old.as_deref(), staged).unwrap(),
+            Outcome::Conflict
+        ));
+        assert!(!temp_path.exists());
+        assert_eq!(fs::read(&path).unwrap(), b"external update");
+    }
+
+    #[test]
+    fn preflight_allows_unknown_capacity_and_refuses_insufficient_space() {
+        assert!(check_space(100, None).is_ok());
+        assert!(check_space(100, Some(100)).is_ok());
+        assert!(check_space(100, Some(99)).is_err());
+    }
+}

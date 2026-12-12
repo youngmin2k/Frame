@@ -91,6 +91,7 @@ let sectionFocus;
 let selectionFrameUpdate = 0;
 let lastRepeatableEdit;
 let boardPath = null;
+let diskRevision = null;
 let packageLease = null;
 const libraryPositions = createLibraryPositions();
 let showCanvasWelcome = true;
@@ -4570,6 +4571,7 @@ function clearBoard() {
   packageLease = null;
   Object.assign(view, { x: 0, y: 0, scale: 1 });
   boardPath = null;
+  diskRevision = null;
   revision = 0;
   savedRevision = 0;
   undoStack.length = 0;
@@ -4602,6 +4604,7 @@ function loadBoard(result) {
   clearBoard();
   packageLease = result.packageLease || null;
   boardPath = result.filePath;
+  diskRevision = result.diskRevision || null;
   const scene = result.scene;
   organization.setData(scene);
   Object.assign(view, { x: scene.translate.translateX, y: scene.translate.translateY, scale: scene.currentScale });
@@ -4641,19 +4644,34 @@ async function recoverBoard(id) {
   }
 }
 
-async function save(saveAs = false) {
+async function resolveSaveConflict(target) {
+  const modal = element('save-conflict');
+  element('conflict-reload').hidden = target !== boardPath || installingUpdate;
+  modal.returnValue = 'cancel';
+  const choice = new Promise(resolve => modal.addEventListener('close', () => resolve(modal.returnValue), { once: true }));
+  modal.showModal();
+  switch (await choice) {
+    case 'copy': return save(true, true);
+    case 'reload': await open(target); break;
+  }
+}
+
+async function save(saveAs = false, copyOnly = false) {
   const snapshotRevision = revision;
   const savedItems = [...items];
   const message = 'Saving board…';
   toast(message, 0);
   let result;
   try {
-    result = await api.saveBoard(boardPath, sceneSnapshot(), saveAs);
+    result = await api.saveBoard(boardPath, sceneSnapshot(), saveAs, diskRevision, copyOnly);
   } finally {
     if (element('toast').textContent === message) element('toast').hidden = true;
   }
   if (!result) return;
-  boardPath = result;
+  if (result.conflict) return resolveSaveConflict(result.filePath);
+  // The legacy Electron bridge returns just the path.
+  boardPath = result.filePath || result;
+  diskRevision = result.diskRevision || null;
   libraryPositions.saved(savedItems, items);
   savedRevision = snapshotRevision;
   if (revision === savedRevision) boardRecovery.saved();

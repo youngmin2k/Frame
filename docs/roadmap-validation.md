@@ -1,0 +1,26 @@
+# Frame · Kiểm chứng thay đổi
+
+## Mốc đối chiếu e8ba216
+
+Ngày 12/12/2026, chạy `python -B scripts/bench/run.py --full --fit-all --repeat 3 --timeout 300` sau khi build UI. Dữ liệu tổng hợp trong hồ sơ riêng, canvas 1120 × 694, WebView2 158, i7-14700KF, RTX 4070 SUPER. Mỗi ô là trung vị của ba lượt. Đơn vị ms, riêng bộ nhớ là đỉnh private bytes tính theo MiB của cả cây tiến trình. Pan và zoom dùng trung vị các p95 từng lượt. Mở đo đến callback thứ hai, không đại diện cho mọi pixel đã hiện.
+
+| Board | Mở | Ảnh trong vùng nhìn sẵn sàng¹ | Lưu | Pan p95 | Zoom p95 | Fit All đủ kích thước | Bộ nhớ |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 100 ảnh | 53,4 | 86,2 | 19,5 | 16,8 | 16,8 | — | 307 |
+| 500 ảnh | 149 | 215 | 77,8 | 16,8 | 16,8 | — | 388 |
+| 1.000 ảnh | 273 | 319 | 145 | 16,8 | 16,8 | — | 398 |
+| 5.000 ảnh | 1.314 | 1.348 | 448 | 16,8 | 16,8 | 2.688 | 615 |
+| 10.000 ảnh | 2.833 | 2.838 | 875 | 16,8 | 16,8 | 6.010 | 741 |
+| 624 ảnh Full HD và 16 video | 598 | 922 | 2.889 | 16,9 | 16,9 | — | 1.050 |
+| 125 ảnh, PDF, OBJ, MP4 | 62 | 155 | 22 | 16,8 | 16,8 | — | 556 |
+
+¹ Mốc visibleReady chờ toàn bộ ảnh trong khung ban đầu có naturalWidth. Chưa đo riêng pixel đầu, GPU, ổ tạm hay mở nguội sau khi xóa cache hệ điều hành. Không so số liệu này với audit cũ như thể máy và tải hệ thống giống hệt.
+
+16 video 1080p khởi động nhóm trong 865,5 ms, bỏ 4/3.603 khung, bộ nhớ 1.014 MiB. Bốn clip 4K mất 131,4 ms, bỏ 4/930 khung, bộ nhớ 1.038 MiB. Đây là mẫu ngắn.
+
+## F04 và F05 · Lưu an toàn
+
+- Khi mở, bản Windows ghi nhận định danh và metadata file trước và sau đọc. Lưu kiểm tra lại trước khi đóng gói và dưới khóa liên tiến trình ngay trước khi thay tệp. Đổi tên, thay file cùng kích thước và thời gian sửa, thay file trong lúc đóng gói, tạo trùng đích mới và hai lượt ghi đồng thời có kiểm thử Rust.
+- Tệp tạm ở cùng thư mục với đích. Ước lượng chỗ trống cho tất cả tài nguyên kể cả texture và manifest. Sau khi sync, kiểm tra lại thư mục ZIP và đọc manifest tới cuối. Không đọc lại toàn bộ media trên mỗi lần Save. Trường hợp không đo được dung lượng vẫn xử lý lỗi ghi thực tế.
+- Chạy native `--cases 100 mixed large`. Đã thử xung đột qua cầu nối Tauri, chọn Keep editing, kiểm tra trạng thái chưa lưu và đọc lại bản trên đĩa. Đối chiếu SHA-256, thứ tự và hình học trên 100, 128 và 640 thẻ, có PDF, 3D, video, loop và note. Kiểm tra bố cục thông báo tại 520 × 440.
+- Khóa điều phối các bản Frame cùng hồ sơ. Không có khóa phân tán với máy khác. Phát hiện chỉnh sửa ngoài dựa trên thông tin hệ thống tệp, không đảm bảo với nhà cung cấp đồng bộ có metadata không ổn định hoặc cập nhật bên ngoài đúng lúc thay file. Lỗi thiếu đĩa được mô phỏng qua kiểm thử hạn mức, chưa làm đầy ổ thật.

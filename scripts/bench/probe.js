@@ -62,6 +62,32 @@
     await log('scope', { inside, outside, rejected });
   }
 
+  async function checkConflict() {
+    const target = dir + '/saved.frame';
+    loadBoard(await api.openBoard(target));
+    const initial = diskRevision;
+    check(initial, 'Missing on-disk revision');
+    await save();
+    check(diskRevision && diskRevision !== initial, 'Could not update the same file');
+    const external = await api.saveBoard(target, sceneSnapshot(), false, diskRevision);
+    check(external.diskRevision && external.diskRevision !== diskRevision, 'Second writer did not save');
+    const before = historyState();
+    items[0].x += 20;
+    changed(before);
+    const pending = run('save');
+    const conflict = element('save-conflict');
+    await until(() => conflict.open, 'Stale save was not blocked');
+    check(!element('conflict-reload').hidden, 'Reload unavailable');
+    conflict.querySelector('[value="cancel"]').click();
+    await pending;
+    check(revision !== savedRevision && !conflict.open, 'Conflict dismissed unsaved changes');
+    const current = await api.openBoard(target);
+    check(current.diskRevision === external.diskRevision &&
+      current.scene.elements[0].x === items[0].x - 20, 'Conflicting writer replaced the board');
+    await api.releaseBoardMedia(current.packageLease);
+    await log('conflict', { preserved: true, keptEdits: true });
+  }
+
   async function videoTest() {
     const videos = items.slice();
     const playing = v => !v.media.paused && v.media.currentTime > 0;
@@ -295,7 +321,10 @@
       } while (true);
       await log('soak', { cycles, elapsed: now() - start });
     } else if (name === '1080p' || name === '4k') await videoTest();
-    else await canvasTest();
+    else {
+      await canvasTest();
+      if (name === '100') await checkConflict();
+    }
     clearBoard();
     await delay(300);
     check(!errors.length, errors.join('\n'));

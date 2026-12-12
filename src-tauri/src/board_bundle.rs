@@ -120,16 +120,6 @@ pub(crate) fn media_layout(path: &Path) -> Result<Vec<(PathBuf, String)>, String
     Ok(layout)
 }
 
-fn add_media(zip: &mut ZipWriter<&mut File>, path: &Path) -> Result<String, String> {
-    let prefix = format!("assets/{}", Uuid::new_v4());
-    let layout = media_layout(path)?;
-    let main = format!("{prefix}/{}", layout.first().ok_or("Missing media.")?.1);
-    for (source, name) in layout {
-        write_asset(zip, &source, &format!("{prefix}/{name}"))?;
-    }
-    Ok(main)
-}
-
 pub(crate) fn health(data: &Value, allowed: &HashSet<PathBuf>) -> Result<Value, String> {
     let elements = data["elements"].as_array().ok_or("Invalid board.")?;
     let mut inspected = HashSet::new();
@@ -252,13 +242,19 @@ pub(crate) fn relink(
     Ok((found, ambiguous, unmatched))
 }
 
-pub fn save(path: &Path, mut data: Value, allowed: &HashSet<PathBuf>) -> Result<(), String> {
+#[cfg(test)]
+pub fn save(path: &Path, data: Value, allowed: &HashSet<PathBuf>) -> Result<(), String> {
+    stage(path, data, allowed)?.persist(path).map_err(|e| err(e.error))?;
+    Ok(())
+}
+
+pub fn stage(path: &Path, mut data: Value, allowed: &HashSet<PathBuf>) -> Result<NamedTempFile, String> {
     let parent = path
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let mut temp = NamedTempFile::new_in(parent).map_err(err)?;
-    let mut zip = ZipWriter::new(temp.as_file_mut());
+    let mut entries = Vec::new();
+    let mut required = 4096_u64;
     let mut assets = HashMap::<PathBuf, String>::new();
     for element in elements_mut(&mut data)? {
         if external_reference(element) {
@@ -284,7 +280,15 @@ pub fn save(path: &Path, mut data: Value, allowed: &HashSet<PathBuf>) -> Result<
         let name = match assets.get(&key) {
             Some(name) => name.clone(),
             None => {
-                let name = add_media(&mut zip, source)?;
+                let prefix = format!("assets/{}", Uuid::new_v4());
+                let layout = media_layout(source)?;
+                let name = format!("{prefix}/{}", layout.first().ok_or("Missing media.")?.1);
+                for (file, relative) in layout {
+                    let entry = format!("{prefix}/{relative}");
+                    let bytes = fs::metadata(&file).map_err(err)?.len();
+                    required = required.saturating_add(bytes).saturating_add(256 + 2 * entry.len() as u64);
+                    entries.push((file, entry));
+                }
                 assets.insert(key, name.clone());
                 name
             }
@@ -292,6 +296,16 @@ pub fn save(path: &Path, mut data: Value, allowed: &HashSet<PathBuf>) -> Result<
         element["path"] = name.into();
     }
     data["packageVersion"] = 1.into();
+    // The old board is still present until commit. Budget the whole new archive,
+    // counting shared assets once and including data URLs in the manifest.
+    let mut manifest_size = ByteCount(0);
+    serde_json::to_writer(&mut manifest_size, &data).map_err(err)?;
+    crate::board_save::check_space(required.saturating_add(manifest_size.0), crate::board_save::free_space(parent))?;
+    let mut temp = NamedTempFile::new_in(parent).map_err(err)?;
+    let mut zip = ZipWriter::new(temp.as_file_mut());
+    for (source, name) in &entries {
+        write_asset(&mut zip, source, name)?;
+    }
     zip.start_file(
         MANIFEST,
         SimpleFileOptions::default()
@@ -307,8 +321,27 @@ pub fn save(path: &Path, mut data: Value, allowed: &HashSet<PathBuf>) -> Result<
         manifest.flush().map_err(err)?;
     }
     zip.finish().map_err(err)?.sync_all().map_err(err)?;
-    temp.persist(path).map_err(|error| err(error.error))?;
-    Ok(())
+    {
+        let mut archive = ZipArchive::new(BufReader::new(temp.as_file_mut())).map_err(err)?;
+        if archive.len() != entries.len() + 1 {
+            return Err("Could not verify all board entries.".into());
+        }
+        let mut manifest = archive.by_name(MANIFEST).map_err(err)?;
+        if io::copy(&mut manifest, &mut io::sink()).map_err(err)? != manifest_size.0 {
+            return Err("Could not verify the board manifest.".into());
+        }
+    }
+    Ok(temp)
+}
+
+struct ByteCount(u64);
+
+impl Write for ByteCount {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0 += bytes.len() as u64;
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> io::Result<()> { Ok(()) }
 }
 
 #[cfg(test)]

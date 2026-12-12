@@ -77,7 +77,8 @@
     libraryOcr: ({ board, index }) => request('library-ocr', { board, index }),
     libraryReference: ({ board, index }) => call('library-reference', { board, index }),
     locateLibraryReference: ({ board, index }) => request('library-locate', { board, index }),
-    saveBoard: (path, scene, saveAs) => request('save-board', { path, scene, saveAs }),
+    saveBoard: (path, scene, saveAs, diskRevision, copyOnly) =>
+      request('save-board', { path, scene, saveAs, diskRevision, copyOnly }),
     inspectBoard: (path, scene) => request('board-health', { path, scene }),
     relinkBoard: paths => call('board-relink', { paths }),
     recognizeCardText: pixels => core.invoke('recognize_card_text', pixels),

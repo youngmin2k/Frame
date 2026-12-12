@@ -407,6 +407,19 @@
     </section>
     <footer><button class="ui-btn ui-btn--sm ui-btn--outline" type="button" data-action="show-recovery">Recovery copies</button></footer>
   </dialog>
+  <dialog class="ui-dialog" id="save-conflict" aria-labelledby="save-conflict-title" aria-describedby="save-conflict-description">
+    <div class="ui-dialog-header">
+      <h2 class="ui-dialog-title" id="save-conflict-title">Board changed on disk</h2>
+      <p class="ui-dialog-description" id="save-conflict-description">Another app or window changed or moved this file. Save your edits as a separate board to keep both versions.</p>
+    </div>
+    <form method="dialog">
+      <div class="ui-dialog-footer">
+        <button class="ui-btn ui-btn--sm ui-btn--ghost" value="cancel" autofocus>Keep editing</button>
+        <button class="ui-btn ui-btn--sm ui-btn--default" value="reload" id="conflict-reload">Reload…</button>
+        <button class="ui-btn ui-btn--sm ui-btn--primary" value="copy">Save a copy…</button>
+      </div>
+    </form>
+  </dialog>
   <dialog class="ui-dialog board-tools" id="recovery-dialog" aria-labelledby="recovery-title">
     <header><h2 id="recovery-title">Recovery copies</h2><button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" type="button" data-action="dialog-close" aria-label="Close recovery"><i data-icon="close"></i></button></header>
     <p class="board-tool-hint" id="recovery-status" role="status"></p>

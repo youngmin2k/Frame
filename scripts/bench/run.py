@@ -41,7 +41,7 @@ GUARD = '''    match action.as_str() {
             let root = std::env::current_dir().map_err(err)?;
             let path = Path::new(input(&payload, "path"));
             let valid = if action == "open-board" {
-                path == root.join("source.frame")
+                path == root.join("source.frame") || path == root.join("saved.frame")
             } else {
                 payload["saveAs"] == false &&
                     (path == root.join("saved.frame") || path == root.join("rejected.frame"))
