@@ -17,6 +17,13 @@ let documentPageCacheSize = 0;
 let documentPreviewObserver;
 let documentPreviewActive = 0;
 
+function resetDocumentPreviews() {
+  for (const job of documentPreviewJobs.splice(0)) job.resolve();
+  documentPageCache.clear();
+  documentPagesInFlight.clear();
+  documentPageCacheSize = 0;
+}
+
 function documentPreviewKind(name) {
   if (/\.(pdf|tiff?|cbz|cbr|djvu?|o?xps|docx|odt|pptx|odp)$/i.test(name)) return 'pages';
   if (/\.(epub|mobi|azw3)$/i.test(name)) return 'book';
@@ -44,7 +51,9 @@ function readDocumentPage(read, item, index) {
   }
   const inFlight = documentPagesInFlight.get(key);
   if (inFlight) return inFlight;
+  const epoch = frameJobs.epoch;
   const request = read(item.path, index).then(page => {
+    if (frameJobs.epoch !== epoch) return page;
     const cost = 2 * ((page?.image?.length || 0) + (page?.html?.length || 0) + (page?.coverImage?.length || 0) +
       (page?.bodyAttributes?.length || 0) + (page?.chapters?.reduce((sum, title) => sum + title.length, 0) || 0));
     if (cost > 0 && cost <= documentPageCacheLimit) {
@@ -57,7 +66,7 @@ function readDocumentPage(read, item, index) {
       documentPageCacheSize += cost;
     }
     return page;
-  }).finally(() => documentPagesInFlight.delete(key));
+  }).finally(() => { if (documentPagesInFlight.get(key) === request) documentPagesInFlight.delete(key); });
   documentPagesInFlight.set(key, request);
   return request;
 }
@@ -66,7 +75,7 @@ function drainDocumentPreviews() {
   while (documentPreviewActive < 2 && documentPreviewJobs.length) {
     const job = documentPreviewJobs.shift();
     documentPreviewActive++;
-    Promise.resolve().then(job.run).then(job.resolve, job.reject).finally(() => {
+    frameJobs.run(job.run, job.priority ? 0 : 1).then(job.resolve, job.reject).finally(() => {
       documentPreviewActive--;
       drainDocumentPreviews();
     });
@@ -75,7 +84,7 @@ function drainDocumentPreviews() {
 
 function queueDocumentPreview(run, priority = false) {
   return new Promise((resolve, reject) => {
-    const job = { run, resolve, reject };
+    const job = { run, resolve, reject, priority };
     if (priority) documentPreviewJobs.unshift(job);
     else documentPreviewJobs.push(job);
     drainDocumentPreviews();

@@ -3427,7 +3427,31 @@ const nativeVideoReleases = new Map();
 const webVideoPreviewSizes = [192, 256, 384, 512, 700];
 const videoHoverDelay = 100;
 const parkedVideoLifetime = 4000;
-const marqueeVideoBatchInterval = 120;
+let conserveVideo = globalThis.localStorage?.getItem('frame.conserveVideo') === '1';
+const videoQualitySamples = new WeakMap();
+let videoPressureUntil = 0;
+
+// Only sample during startup. Slow the queue instead of dropping selected clips.
+function videoStartBudget(late) {
+  const now = performance.now();
+  let sampled = 0, frames = 0, dropped = 0;
+  for (const item of selected) {
+    if (!item.playing || !item.media?.getVideoPlaybackQuality) continue;
+    const q = item.media.getVideoPlaybackQuality();
+    const prev = videoQualitySamples.get(item);
+    if (prev && now - prev.at < 1500 && q.totalVideoFrames >= prev.frames) {
+      frames += q.totalVideoFrames - prev.frames;
+      dropped += Math.max(0, q.droppedVideoFrames - prev.dropped);
+    }
+    videoQualitySamples.set(item, { frames: q.totalVideoFrames, dropped: q.droppedVideoFrames, at: now });
+    if (++sampled === 12) break;
+  }
+  const heap = performance.memory;
+  if (late > 48 || frames >= 10 && dropped / frames > .08 ||
+      heap && heap.usedJSHeapSize > heap.jsHeapSizeLimit * .82) videoPressureUntil = now + 900;
+  if (conserveVideo || now < videoPressureUntil) return { starts: 1, interval: 195 };
+  return { starts: 2, interval: frames >= 8 && dropped === 0 ? 75 : 120 };
+}
 let closingIdlePreviews = 0;
 let previewScheduler;
 let marqueeVideoScheduler;
@@ -3450,7 +3474,7 @@ function webVideoPreview(item) {
   const minimum = focused ? 384 : 192;
   const target = Math.max(minimum, displayed);
   const pixels = webVideoPreviewSizes.find(size => size >= target) ?? 700;
-  return { pixels, interval: !item.videoCanvasActive ? 160 : item.videoPaused ? 100 : focused ? 50 : 83 };
+  return { pixels, interval: !item.videoCanvasActive ? 160 : item.videoPaused ? 100 : focused ? 50 : conserveVideo ? 140 : 83 };
 }
 
 function updateWebVideoPreview(item) {
@@ -3482,7 +3506,7 @@ function cancelIdlePreview(item) {
 }
 
 function scheduleIdlePreviews() {
-  if (document.hidden || previewScheduler || marqueeVideoQueue.size || !idleVideoQueue.size || idleVideoSlots.size + closingIdlePreviews >= 2) return;
+  if (document.hidden || conserveVideo || previewScheduler || marqueeVideoQueue.size || !idleVideoQueue.size || idleVideoSlots.size + closingIdlePreviews >= 2) return;
   previewScheduler = requestAnimationFrame(() => {
     previewScheduler = null;
     while (!marqueeVideoQueue.size && idleVideoQueue.size && idleVideoSlots.size + closingIdlePreviews < 2) {
@@ -3529,11 +3553,14 @@ function nearestMarqueeVideos(queue, center) {
 
 function scheduleMarqueeVideos() {
   if (document.hidden || marqueeVideoScheduler || !marqueeVideoQueue.size) return;
+  const due = Math.max(performance.now(), nextMarqueeVideoBatch);
   marqueeVideoScheduler = setTimeout(() => {
     marqueeVideoScheduler = null;
     if (document.hidden) return;
-    const batch = nearestMarqueeVideos(marqueeVideoQueue, worldPoint(boardCenter()));
-    if (batch.length) nextMarqueeVideoBatch = performance.now() + marqueeVideoBatchInterval;
+    const { starts, interval } = videoStartBudget(performance.now() - due);
+    const batch = nearestMarqueeVideos(marqueeVideoQueue, worldPoint(boardCenter())).slice(0, starts);
+    if (batch.length) globalThis.frameJobs?.interrupt(interval);
+    if (batch.length) nextMarqueeVideoBatch = performance.now() + interval;
     for (const item of batch) {
       marqueeVideoQueue.delete(item);
       item.marqueeBatchReady = true;
@@ -4234,8 +4261,9 @@ function showFileThumbnail(item, source) {
 async function loadFileThumbnail(item) {
   if (item.fileThumbnailRequested) return;
   item.fileThumbnailRequested = true;
-  const source = await api.fileThumbnail(item.path).catch(() => null);
-  if (source && item.node.isConnected) showFileThumbnail(item, source);
+  const path = item.path;
+  const source = await frameJobs.run(() => item.node.isConnected && api.fileThumbnail(path)).catch(() => null);
+  if (source && item.path === path && item.node.isConnected) showFileThumbnail(item, source);
 }
 
 function fileHeading(item, kind) {
@@ -4345,9 +4373,13 @@ function mountModelCard(item) {
   zoomControls.hidden = true;
   actions.append(zoomControls, orbit);
   item.node.append(actions);
-  import('./multimedia.js').then(module => module.mountModel(item.media, item.src, item.path, api.localAsset))
+  const source = item.src;
+  frameJobs.run(async () => {
+    const module = await import('./multimedia.js');
+    if (item.node.isConnected && item.src === source) return module.mountModel(item.media, source, item.path, api.localAsset);
+  })
     .then(model => {
-      if (!model || !item.node.isConnected) { model?.dispose(); return; }
+      if (!model || !item.node.isConnected || item.src !== source) { model?.dispose(); return; }
       item.disposeMedia = model.dispose;
       item.setModelPlaying = model.setPlaying;
       if (model.setPlaying) syncModelPlayback();
@@ -4570,6 +4602,8 @@ function duplicateSelection() {
 }
 
 function clearBoard() {
+  frameJobs.reset();
+  resetDocumentPreviews();
   sectionFocus = undefined;
   boardSearch.reset();
   boardRecovery.reset();
@@ -6527,7 +6561,7 @@ function syncVideoPlayback(item) {
   const active = focused || wantsMarquee && item.marqueeBatchReady;
   if (usesVideoCanvas(item)) {
     const wantsIdle = visible && !active &&
-      (!wantsMarquee && !item.videoHovered || idleVideoSlots.has(item)) && needsIdleWebVideo(item);
+      !conserveVideo && (!wantsMarquee && !item.videoHovered || idleVideoSlots.has(item)) && needsIdleWebVideo(item);
     if (!wantsIdle) cancelIdlePreview(item);
     if (active) releaseIdleSlot(item);
     const showIdle = wantsIdle && idleVideoSlots.has(item);
@@ -7972,9 +8006,16 @@ async function run(action, value) {
       case 'pin': case 'minimize': case 'maximize': case 'close':
         await api.windowAction(action);
         break;
+      case 'conserve-video':
+        conserveVideo = !conserveVideo;
+        localStorage.setItem('frame.conserveVideo', conserveVideo ? '1' : '0');
+        items.forEach(syncVideoPlayback);
+        scheduleWebVideoPreviews();
+        toast(conserveVideo ? 'Video saver on · Slower group starts, no idle player preload' : 'Video saver off · Adaptive playback');
+        break;
       case 'board-menu': {
         const bounds = element('board-title').getBoundingClientRect();
-        await api.menu('board', { x: bounds.left, y: bounds.bottom, canUndo: Boolean(undoStack.length), canRedo: Boolean(redoStack.length), helpShortcut: shortcuts.label('help') });
+        await api.menu('board', { x: bounds.left, y: bounds.bottom, conserveVideo, canUndo: Boolean(undoStack.length), canRedo: Boolean(redoStack.length), helpShortcut: shortcuts.label('help') });
         break;
       }
       case 'help': shortcuts.open(); break;

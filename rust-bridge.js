@@ -61,6 +61,7 @@
   }
   window.frame = {
     webVideoCanvas: true,
+    overviewImages: paths => core.invoke('overview_images', { paths }),
     getWindowState: () => request('window-state'),
     getWindowBounds: () => request('window-bounds'),
     moveWindow: (x, y) => request('window-move', { x, y }),

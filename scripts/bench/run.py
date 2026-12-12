@@ -94,7 +94,7 @@ def prepare(home):
         shutil.copy2(ROOT / name, home / name)
     shutil.copytree(ROOT / "out/ui", home / "out/ui")
     for name in ("renderer.js", "rust-bridge.js", "board-library.js", "board-health.js", "board-sharing.js",
-                 "board-history.js", "image-viewport.js", "image-overview.js"):
+                 "board-history.js", "image-viewport.js", "image-overview.js", "background-work.js"):
         if (home / "out/ui" / name).read_bytes() != (ROOT / name).read_bytes():
             raise RuntimeError("Run npm run build:ui before benchmarking: " + name)
     with (home / "out/ui/renderer.js").open("a", encoding="utf8") as output:
@@ -150,6 +150,7 @@ def execute(home, name, args):
     offset = log.stat().st_size if log.exists() else 0
     start = time.monotonic()
     peak = 0
+    gpu_tool = shutil.which("nvidia-smi") if args.soak_minutes else None
     next_sample = start
     with subprocess.Popen([home / "frame-bench.exe"], env=env, cwd=home) as process:
         try:
@@ -165,6 +166,15 @@ def execute(home, name, args):
                         if args.soak_minutes and time.monotonic() >= next_sample:
                             row = dict(elapsed=round(time.monotonic()-start, 1), privateMiB=round(private / 2**20, 1),
                                        cpuSeconds=round(sum(sum(p.cpu_times()[:2]) for p in group), 2))
+                            if gpu_tool:
+                                try:
+                                    fields = subprocess.check_output([
+                                        gpu_tool, "--query-gpu=utilization.gpu,memory.used", "--format=csv,noheader,nounits"
+                                    ], text=True, timeout=3, creationflags=subprocess.CREATE_NO_WINDOW)
+                                    percent, used = fields.splitlines()[0].split(",")
+                                    row.update(systemGpuPercent=int(percent), systemVramMiB=int(used))
+                                except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+                                    gpu_tool = None
                             with (home / "soak.jsonl").open("a", encoding="utf8") as output:
                                 print(json.dumps(row), file=output)
                             next_sample += 10

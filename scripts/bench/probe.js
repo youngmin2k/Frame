@@ -258,8 +258,20 @@
           throw error;
         }
         check(referenceAt(document.elementFromPoint(x, y), { clientX: x, clientY: y }) === target, 'Overview hit target changed');
-        await until(() => items.every(item => item.media.naturalWidth), 'Incomplete overview', 90000);
+        await until(() => items.every(item => item.media.naturalWidth || item.overviewDimensions?.[0]), 'Incomplete overview', 90000);
+        const native = items.filter(item => item.overviewDimensions);
+        check(native.every(item => item.overviewDimensions[0] === 320 && item.overviewDimensions[1] === 180), 'Wrong source dimensions');
         const dimensionsReady = now() - start;
+        const addresses = items.map(card => {
+          const px = Math.floor((box.x + view.x + (card.x + card.width / 2) * view.scale - layerBox.x) * layer.width / layerBox.width);
+          const py = Math.floor((box.y + view.y + (card.y + card.height / 2) * view.scale - layerBox.y) * layer.height / layerBox.height);
+          return 4 * (py * layer.width + px) + 3;
+        });
+        await until(() => {
+          const pixels = ctx.getImageData(0, 0, layer.width, layer.height).data;
+          return addresses.every(index => pixels[index] > 0);
+        }, 'Not all overview thumbnails were painted', 30000);
+        const painted = now() - start;
         await delay(400);
         // Travel beyond both sides of the overscan threshold, returning to
         // the same camera so we can check the original hit target again.
@@ -271,10 +283,16 @@
         setSelection([target]);
         await tick();
         check(target.node.isConnected && target.imageWindow.isConnected && !target.overview, 'Selected card missing original');
+        await until(() => target.media.naturalWidth === 320 && target.media.naturalHeight === 180, 'Zoom did not restore original');
+        if (api.overviewImages) {
+          let denied = false;
+          try { await api.overviewImages([dir + '/outside.jpg']); } catch { denied = true; }
+          check(denied, 'Overview allowed an unopened image');
+        }
         setSelection([]);
         await tick();
         check(target.overview, 'Deselected card did not return to overview');
-        await log('overview', { pan, zoomMs, dimensionsReady });
+        await log('overview', { pan, zoomMs, dimensionsReady, painted, native: native.length });
       }
       await log('fit', { elapsed, scale: view.scale, dom: world.getElementsByTagName('*').length, overview: Boolean(layer) });
     }

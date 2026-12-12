@@ -17,6 +17,7 @@ function createImageOverview(world, view, items, invalidate) {
   let settled = false;
   let width, height, radius;
   let geometryDirty = false;
+  let nativeEnabled = false;
 
   function eligible(item, pixels) {
     return item.type === 'image' && !item.parked && !item.node.hidden && !item.autoSize &&
@@ -28,6 +29,7 @@ function createImageOverview(world, view, items, invalidate) {
   }
 
   function restore(item, entry, removing = false) {
+    delete item.overviewDimensions;
     entry.bitmap?.close();
     queue.delete(item);
     previews.delete(item);
@@ -52,7 +54,7 @@ function createImageOverview(world, view, items, invalidate) {
       context.clearRect(0, 0, width, height);
       for (const item of cards) {
         const entry = previews.get(item);
-        if (!entry?.bitmap) continue;
+        if (!entry?.bitmap && !entry?.atlas) continue;
         const { bitmap: thumb, sourceWidth, sourceHeight } = entry;
         const { scale } = camera;
         const ratio = Math.min(item.width / sourceWidth, item.height / sourceHeight) * scale;
@@ -67,7 +69,8 @@ function createImageOverview(world, view, items, invalidate) {
           context.roundRect(x, y, w, h, corner);
           context.clip();
         }
-        context.drawImage(thumb, x, y, w, h);
+        if (thumb) context.drawImage(thumb, x, y, w, h);
+        else context.drawImage(entry.atlas, 0, 32 * entry.row, 32, 32, x, y, w, h);
         if (corner >= .5) context.restore();
       }
     }
@@ -88,6 +91,8 @@ function createImageOverview(world, view, items, invalidate) {
       if (entry !== previews.get(item)) { bitmap.close(); return; }
       entry.bitmap?.close();
       entry.bitmap = bitmap;
+      entry.atlas = null;
+      delete item.overviewDimensions;
       entry.sourceWidth = image.naturalWidth;
       entry.sourceHeight = image.naturalHeight;
       paintFrame ||= requestAnimationFrame(paint);
@@ -104,12 +109,58 @@ function createImageOverview(world, view, items, invalidate) {
     }
   }
 
-  function pump() {
-    while (decoding < 12 && queue.size) {
-      const item = queue.values().next().value;
-      queue.delete(item);
-      void decode(item, previews.get(item));
+  let nativeJobs = 0;
+  async function fetchBatch(batch) {
+    nativeJobs++;
+    let atlas, dimensions;
+    try {
+      const current = () => batch.some(([item, entry]) => previews.get(item) === entry);
+      const bytes = await frameJobs.run(() => current() && window.frame.overviewImages(batch.map(([item]) => item.path)));
+      if (!bytes || !current()) return;
+      const offset = 8 * batch.length;
+      const pixels = new ImageData(new Uint8ClampedArray(bytes, offset), 32, 32 * batch.length);
+      atlas = new OffscreenCanvas(pixels.width, pixels.height);
+      atlas.getContext('2d', { willReadFrequently: true }).putImageData(pixels, 0, 0);
+      dimensions = new Uint32Array(bytes, 0, 2 * batch.length);
+    } catch { /* Unsupported or unavailable originals use normal browser decoding. */ }
+    finally { nativeJobs--; queueMicrotask(pump); }
+    for (const [index, [item, entry]] of batch.entries()) {
+      if (previews.get(item) !== entry) continue;
+      if (!dimensions?.[2 * index]) {
+        entry.browserOnly = true;
+        queue.add(item);
+        continue;
+      }
+      entry.bitmap?.close();
+      entry.bitmap = null;
+      entry.atlas = atlas;
+      entry.row = index;
+      entry.sourceWidth = dimensions[2 * index];
+      entry.sourceHeight = dimensions[2 * index + 1];
+      item.overviewDimensions = [entry.sourceWidth, entry.sourceHeight];
+      paintFrame ||= requestAnimationFrame(paint);
     }
+    pump();
+  }
+
+  function pump() {
+    const batch = [];
+    while (queue.size) {
+      const item = queue.values().next().value;
+      const entry = previews.get(item);
+      if (nativeEnabled && !entry.browserOnly && !item.media.naturalWidth && entry.side <= 32 &&
+          item.size <= 1024 * 1024 && /\.jpe?g$/i.test(item.path)) {
+        if (nativeJobs >= 6) break;
+        queue.delete(item);
+        batch.push([item, entry]);
+        if (batch.length === 32) void fetchBatch(batch.splice(0));
+      } else {
+        if (decoding >= 12) break;
+        queue.delete(item);
+        void decode(item, entry);
+      }
+    }
+    if (batch.length) void fetchBatch(batch);
   }
 
   function refresh(w, h) {
@@ -232,6 +283,17 @@ function createImageOverview(world, view, items, invalidate) {
     if (redraw) {
       if (paintFrame) cancelAnimationFrame(paintFrame);
       paint();
+    }
+    if (queue.size && redraw) {
+      // Keep ready media and the center of the visible camera ahead of overscan.
+      const cx = (w / 2 - view.x) / view.scale, cy = (h / 2 - view.y) / view.scale;
+      const ordered = [...queue].map(item => ({
+        item, distance: item.media.naturalWidth ? -1 :
+          (item.x + item.width / 2 - cx) ** 2 + (item.y + item.height / 2 - cy) ** 2,
+      })).sort((a, b) => a.distance - b.distance);
+      queue.clear();
+      for (const { item } of ordered) queue.add(item);
+      nativeEnabled = cardCount > 1024 && Boolean(globalThis.window?.frame?.overviewImages);
     }
     pump();
   }

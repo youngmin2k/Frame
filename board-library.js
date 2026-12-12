@@ -133,7 +133,9 @@ function createLibraryDialog(dialog, { api, setIcon, goTo, add, notify }) {
         if (current !== revision || !dialog.open || !input.value.trim()) break;
         const { entry } = row;
         if (!entry.preview || entry.ocr != null) continue;
-        const text = await api.libraryOcr(entry).catch(() => '');
+        const text = await frameJobs.run(() => current === revision && dialog.open ?
+          api.libraryOcr(entry) : undefined, 2).catch(() => '');
+        if (text === undefined) break;
         if (current !== revision || !dialog.open) break;
         if (text === null) { ocrUnavailable = true; break; }
         entry.ocr = text;

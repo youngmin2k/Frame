@@ -7,7 +7,7 @@ const test = require('node:test');
 const vm = require('node:vm');
 const { setImmediate: settle } = require('node:timers/promises');
 
-const scripts = ['board-search.js', 'board-library.js'].map(name =>
+const scripts = ['background-work.js', 'board-search.js', 'board-library.js'].map(name =>
   fs.readFileSync(path.join(__dirname, '..', name), 'utf8')).join('\n');
 
 function reference(index, fields = {}) {
@@ -38,6 +38,8 @@ async function openLibrary(entries, api = {}) {
   dialog.close = () => { dialog.open = false; dialog.dispatchEvent(new Event('close')); };
   const context = { setTimeout, clearTimeout, document: { createElement: () => new Element() } };
   vm.runInNewContext(scripts, context);
+  context.frameJobs = context.createWorkBudget({ threads: 4, hidden: () => false, focused: () => true,
+    now: () => 0, delay: setTimeout, cancel: clearTimeout });
   const library = context.createLibraryDialog(dialog, {
     api: {
       scanLibrary: async () => ({ entries, root: 'C:\\Art' }),

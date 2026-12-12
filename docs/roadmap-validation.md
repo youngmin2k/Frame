@@ -1,5 +1,22 @@
 # Frame · Kiểm chứng thay đổi
 
+## F12–F15 · Hiệu năng canvas và video
+
+Cùng máy, chạy `--cases 100 mixed 1000 5000 10000 1080p 4k --fit-all --repeat 3`. Mọi lượt kiểm tra xong cả số thẻ, SHA-256 của tài nguyên đã lưu hoặc tiến độ phát từng video.
+
+| Tải | Mốc ban đầu | Trung vị mới | Kiểm tra bổ sung |
+|---|---:|---:|---|
+| 1.000 JPEG, p95 pan / zoom | 16,8 / 16,8 ms | 16,8 / 16,8 ms | 383 MiB private đỉnh |
+| 5.000 JPEG, đủ kích thước nguồn | 2.688 ms | 765 ms | 783 ms đủ pixel giữa từng thẻ, 562 MiB |
+| 10.000 JPEG, đủ kích thước nguồn | 6.010 ms | 1.650 ms | 1.684 ms đủ pixel giữa từng thẻ, 668 MiB |
+| 16 video Full HD | 866 ms | 721 ms | 2/3.631 khung rơi. Lượt chậm nhất 1.472 ms |
+| 4 video 4K | 131 ms | 127 ms | 6/929 khung rơi, tăng 2 khung so với mẫu trước |
+
+- Mốc kích thước trước dùng naturalWidth, sau dùng kích thước ảnh gốc Rust đọc hoặc naturalWidth. Không so với thời gian giải mã toàn bộ ảnh gốc khi zoom gần. Probe còn đọc alpha tại tâm của từng ảnh trên layer, thử chọn để lấy lại đúng 320 × 180 và từ chối tệp ngoài phạm vi. Thử tăng song song lên 48 lượt giải mã vẫn mất 5.741 ms. Thử gom tệp thành blob mất 7.967 ms, đỉnh 1.358 MiB. Cả hai phương án đã loại.
+- Đường nhanh dùng JPEG local tối đa 1 MiB, 4 triệu pixel và cạnh preview tối đa 32 px. Tối đa 32 ảnh mỗi lô, 6 lô đang xử lý. Ảnh ICC, thẻ có crop, blend, chỉnh màu, palette và thẻ qua ngưỡng dùng luồng cũ. Không thay URL gốc. Kết quả này chưa đại diện cho thư viện ảnh RAW hoặc các lớp xen kẽ.
+- Video saver trong menu board giới hạn khởi động nhóm, bỏ preload player web nhàn rỗi và giãn nhịp preview web ngoài focus. Mặc định phản hồi theo trễ bộ hẹn giờ, số khung rơi và heap JS khi trình duyệt cung cấp. Đây là tín hiệu gần đúng, không đo áp lực VRAM. Hàng đợi nền chia sẻ slot giữa thumbnail, trang tài liệu, 3D và OCR. Công việc native đang chạy không bị cưỡng bức dừng khi đổi board.
+- Đo dài hạn dùng `--cases 1080p --soak-minutes 60`. Các số systemGpuPercent và systemVramMiB là của toàn GPU, có thể bao gồm ứng dụng khác. Bài dài hạn được theo dõi riêng, không tính vào các số ngắn trên.
+
 ## F08–F11 · Chia sẻ và PureRef
 
 - Đã thử 100 ảnh qua Tauri, mở và đóng Prepare for sharing, so sánh dữ liệu trước và sau, từ chối URL .test ở cả bước kiểm tra và tải. Rust dùng máy chủ thử nội bộ tách khỏi client sản phẩm để kiểm tra truyền byte, phản hồi 206, MIME sai, trùng nội dung và hủy. Giao diện dùng cầu nối mô phỏng tại 800 × 650 và 520 × 440, gồm lỗi tải và thay link. Hai lượt truyền đồng thời. Pause chờ lượt hiện tại, đóng sẽ hủy hàng đợi và thu hồi nguồn tạm. Đường dẫn tệp giống nhau dùng chung tài nguyên. Các lượt tải cùng loại có SHA-256 giống nhau dùng chung tệp tạm. Chưa gộp hai tệp local khác đường dẫn.

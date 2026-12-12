@@ -129,6 +129,28 @@ test('a large queue is visited once and invalid candidates are dropped', () => {
   assert.deepEqual(Array.from(pair, item => item.x), [1, 2]);
 });
 
+test('pressure slows startup and recovers without skipping any selected video', () => {
+  const { ctx, card, starts, advance } = harness();
+  const group = Array.from({ length: 8 }, (_, i) => card(i, { marqueePlayback: true }));
+  const first = group[0];
+  group.forEach(item => ctx.selected.add(item));
+  let frames = 10, dropped = 0;
+  first.media.getVideoPlaybackQuality = () => ({ totalVideoFrames: frames, droppedVideoFrames: dropped });
+  group.forEach(ctx.syncVideoPlayback);
+  advance(120);
+  assert.equal(starts.length, 4);
+  frames += 20;
+  dropped += 5;
+  advance(120);
+  assert.equal(starts.length, 5);
+  advance(194);
+  assert.equal(starts.length, 5);
+  advance(1200);
+  assert.equal(new Set(starts).size, 8);
+  assert.equal(ctx.videoStartBudget(0).starts, 2);
+  assert.equal(ctx.videoStartBudget(60).starts, 1);
+});
+
 test('hidden windows cancel scheduled work and restart visible marquee videos on return', () => {
   const { ctx, hide, card, timers, starts, advance } = harness();
   const group = [0, 1, 2, 3].map(x => card(x, { marqueePlayback: true, localVideo: false }));

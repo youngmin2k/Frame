@@ -120,7 +120,11 @@ function createSearchTextIndex(recognize, loadPinterestImage, onProgress) {
           }
         }
         if (!onBoard(item)) continue;
-        const text = pixels && recognize ? await recognize(pixels).catch(() => '') : '';
+        const owner = cache;
+        const text = pixels && recognize ? await frameJobs.run(() =>
+          owner === cache && onBoard(item) ? recognize(pixels) : undefined, 2).catch(() => '') : '';
+        if (owner !== cache || text === undefined || !onBoard(item) || searchPreview(item) !== source) continue;
+        if (source instanceof HTMLImageElement && (source.currentSrc || source.getAttribute('src')) !== key) continue;
         if (text === null) {
           unavailable = true;
           pending.length = 0;

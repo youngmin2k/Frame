@@ -19,6 +19,7 @@ mod file_thumbnail;
 mod media_session;
 mod model_assets;
 mod package_cache;
+mod overview;
 mod paged_document;
 mod pinterest;
 mod pur_import;
@@ -796,6 +797,7 @@ fn popup(window: &WebviewWindow, state: &Runtime, value: &Value) -> Result<(), S
             .separator()
             .text("organize", "Organize board…")
             .text("board-health", "Board Health…")
+            .text("conserve-video", if options["conserveVideo"] == true { "Turn off Video saver" } else { "Turn on Video saver" })
             .separator()
             .text(
                 "help",
@@ -1501,6 +1503,24 @@ fn player_server() -> Result<String, String> {
 }
 
 #[tauri::command]
+async fn overview_images(window: WebviewWindow, state: State<'_, Runtime>, paths: Vec<PathBuf>) -> Result<tauri::ipc::Response, String> {
+    if window.label() != "main" || paths.len() > 32 {
+        return Err("Invalid overview request".into());
+    }
+    let lease = state.packages.borrow_active()?;
+    {
+        let allowed = state.allowed.lock().map_err(err)?;
+        if paths.iter().any(|path| !allowed.contains(path) || !matches!(scene::extension(&path.to_string_lossy()).as_str(), "jpg" | "jpeg" | "png" | "bmp")) {
+            return Err("Only images from this board can be previewed".into());
+        }
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let _lease = lease;
+        tauri::ipc::Response::new(overview::atlas(&paths))
+    }).await.map_err(err)
+}
+
+#[tauri::command]
 async fn pinterest_search_image(window: WebviewWindow, state: State<'_, Runtime>, link: String) -> Result<tauri::ipc::Response, String> {
     if window.label() != "main" {
         return Err("Unavailable outside the Frame canvas.".into());
@@ -1645,6 +1665,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             card_ocr::recognize_card_text,
+            overview_images,
             pinterest_search_image,
             frame_request,
             transfers::write_media_chunk,
