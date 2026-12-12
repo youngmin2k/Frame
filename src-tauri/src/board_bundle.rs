@@ -3,10 +3,11 @@ use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
     fs::{self, File},
-    io::{self, BufRead, BufReader, Read, Seek},
+    io::{self, BufRead, BufReader, BufWriter, Read, Seek, Write},
     path::{Path, PathBuf},
+    sync::Arc,
 };
-use tempfile::{Builder, NamedTempFile};
+use tempfile::{Builder, NamedTempFile, TempDir};
 use uuid::Uuid;
 use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
@@ -78,7 +79,7 @@ fn write_asset(zip: &mut ZipWriter<&mut File>, source: &Path, name: &str) -> Res
             .large_file(size >= u32::MAX as u64),
     )
     .map_err(err)?;
-    if io::copy(&mut file, zip).map_err(err)? != size {
+    if copy_bytes(&mut file, zip, size)? != size {
         return Err(format!("Media changed while saving: {}", source.display()));
     }
     Ok(())
@@ -298,12 +299,19 @@ pub fn save(path: &Path, mut data: Value, allowed: &HashSet<PathBuf>) -> Result<
             .large_file(true),
     )
     .map_err(err)?;
-    serde_json::to_writer(&mut zip, &data).map_err(err)?;
+    // Coalesce JSON's many tiny writes while keeping the manifest streaming.
+    // Flush explicitly so a final write error cannot replace a good board.
+    {
+        let mut manifest = BufWriter::with_capacity(64 * 1024, &mut zip);
+        serde_json::to_writer(&mut manifest, &data).map_err(err)?;
+        manifest.flush().map_err(err)?;
+    }
     zip.finish().map_err(err)?.sync_all().map_err(err)?;
     temp.persist(path).map_err(|error| err(error.error))?;
     Ok(())
 }
 
+#[cfg(test)]
 pub fn open(path: &Path, cache: &Path) -> Result<(Value, Option<PathBuf>), String> {
     open_items(path, cache, None)
 }
@@ -321,7 +329,7 @@ pub(crate) fn manifest(path: &Path) -> Result<(Value, bool), String> {
     if scene.size() > LIBRARY_MANIFEST_LIMIT {
         return Err("The board manifest is too large to index.".into());
     }
-    let data: Value = serde_json::from_reader(scene).map_err(err)?;
+    let data: Value = serde_json::from_reader(BufReader::new(scene)).map_err(err)?;
     if data["packageVersion"].as_u64() != Some(1) {
         return Err("This packaged board requires a compatible version of Frame.".into());
     }
@@ -361,7 +369,106 @@ pub(crate) fn open_items(
     cache: &Path,
     index: Option<usize>,
 ) -> Result<(Value, Option<PathBuf>), String> {
-    let mut input = BufReader::new(File::open(path).map_err(err)?);
+    // A Library insertion has its own lifetime, independent of the open board.
+    let (data, extracted) = open_reusing(path, cache, index, None)?;
+    let path = extracted
+        .map(|entry| {
+            Arc::into_inner(entry)
+                .map(|entry| entry.directory.keep())
+                .ok_or("Unexpected shared Library extraction.")
+        })
+        .transpose()?;
+    Ok((data, path))
+}
+
+pub(crate) struct Extracted {
+    directory: TempDir,
+    names: Vec<String>,
+}
+
+impl Extracted {
+    pub fn path(&self) -> &Path {
+        self.directory.path()
+    }
+
+    // A path, timestamp or CRC alone is not sufficient. Compare the incoming
+    // bytes against the actual working files, which external editors can change.
+    // A mismatch always creates a fresh directory, never replacing a live file.
+    fn matches(&self, zip: &mut ZipArchive<BufReader<File>>) -> Result<bool, String> {
+        if zip.len() != self.names.len() {
+            return Ok(false);
+        }
+        let mut original = vec![0; 64 * 1024];
+        let mut local = vec![0; original.len()];
+        for i in 0..zip.len() {
+            let mut entry = zip.by_index(i).map_err(err)?;
+            if self.names[i] != entry.name() {
+                return Ok(false);
+            }
+            if entry.name() == MANIFEST {
+                continue;
+            }
+            if !entry.is_file()
+                || entry.is_symlink()
+                || entry.compression() != CompressionMethod::Stored
+                || entry.compressed_size() != entry.size()
+            {
+                return Ok(false);
+            }
+            let path = self.path().join(asset_name(entry.name())?);
+            for ancestor in path.ancestors().take_while(|p| p.starts_with(self.path())) {
+                let Ok(metadata) = fs::symlink_metadata(ancestor) else {
+                    return Ok(false);
+                };
+                if !crate::media_session::regular(&metadata) {
+                    return Ok(false);
+                }
+            }
+            let Ok(mut file) = File::open(path) else {
+                return Ok(false);
+            };
+            if !file
+                .metadata()
+                .is_ok_and(|meta| meta.is_file() && meta.len() == entry.size())
+            {
+                return Ok(false);
+            }
+            let mut remaining = entry.size();
+            loop {
+                let n = entry.read(&mut original).map_err(err)?;
+                if n == 0 {
+                    if remaining != 0 {
+                        return Err("Incomplete packaged media.".into());
+                    }
+                    break;
+                }
+                remaining -= n as u64;
+                if file.read_exact(&mut local[..n]).is_err() || original[..n] != local[..n] {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
+    }
+}
+
+pub(crate) fn open_reusing(
+    path: &Path,
+    cache: &Path,
+    index: Option<usize>,
+    cached: Option<&Arc<Extracted>>,
+) -> Result<(Value, Option<Arc<Extracted>>), String> {
+    let mut options = File::options();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows::Win32::Storage::FileSystem::{FILE_SHARE_DELETE, FILE_SHARE_READ};
+        // Allow atomic replacement but reject in-place writers. All workers
+        // receive bytes from the same file handle, even across a rename.
+        options.share_mode((FILE_SHARE_READ | FILE_SHARE_DELETE).0);
+    }
+    let mut input = BufReader::new(options.open(path).map_err(err)?);
     if !input.fill_buf().map_err(err)?.starts_with(b"PK\x03\x04") {
         let mut data = serde_json::from_reader(input).map_err(err)?;
         retain_item(&mut data, index)?;
@@ -369,12 +476,28 @@ pub(crate) fn open_items(
     }
     input.rewind().map_err(err)?;
     let mut zip = ZipArchive::new(input).map_err(err)?;
-    let mut data: Value =
-        serde_json::from_reader(zip.by_name(MANIFEST).map_err(err)?).map_err(err)?;
+    let manifest = zip.by_name(MANIFEST).map_err(err)?;
+    let mut data: Value = serde_json::from_reader(BufReader::new(manifest)).map_err(err)?;
     if data["packageVersion"].as_u64() != Some(1) {
         return Err("This packaged board requires a compatible version of Frame.".into());
     }
     retain_item(&mut data, index)?;
+    // Always validate the freshly read manifest, including on a cache hit.
+    for element in elements_mut(&mut data)? {
+        if !external_reference(element) {
+            asset_name(
+                element["path"]
+                    .as_str()
+                    .ok_or("A board item is missing its packaged path.")?,
+            )?;
+        }
+    }
+    if index.is_none()
+        && let Some(previous) = cached
+        && previous.matches(&mut zip)?
+    {
+        return Ok((data, Some(previous.clone())));
+    }
     let prefix = if index.is_some() {
         let item = &data["elements"][0];
         if external_reference(item) {
@@ -396,45 +519,131 @@ pub(crate) fn open_items(
         .prefix("board-")
         .tempdir_in(cache)
         .map_err(err)?;
-    let mut seen = HashSet::new();
-    for index in 0..zip.len() {
-        let mut entry = zip.by_index(index).map_err(err)?;
-        if !seen.insert(entry.name().to_lowercase()) {
-            return Err(format!("Duplicate packaged path: {}", entry.name()));
-        }
-        if entry.name() == MANIFEST {
-            continue;
-        }
-        if prefix
-            .as_ref()
-            .is_some_and(|prefix| !entry.name().starts_with(prefix))
-        {
-            continue;
-        }
-        if !entry.is_file()
-            || entry.is_symlink()
-            || entry.compression() != CompressionMethod::Stored
-        {
-            return Err(format!("Invalid packaged asset: {}", entry.name()));
-        }
-        let output = folder.path().join(asset_name(entry.name())?);
-        fs::create_dir_all(output.parent().ok_or("Invalid asset directory.")?).map_err(err)?;
-        let mut file = File::create_new(output).map_err(err)?;
-        io::copy(&mut entry, &mut file).map_err(err)?;
-    }
-    for element in elements_mut(&mut data)? {
-        if external_reference(element) {
-            continue;
-        }
-        let name = element["path"]
+    let writers = if index.is_none() && zip.len() >= 128 {
+        std::thread::available_parallelism()
+            .map_or(1, usize::from)
+            .min(if zip.len() >= 1024 { 8 } else { 4 })
+    } else {
+        0
+    };
+    let names = extract_assets(&mut zip, folder.path(), prefix.as_deref(), writers)?;
+    if index.is_some() {
+        let name = data["elements"][0]["path"]
             .as_str()
-            .ok_or("A board item is missing its packaged path.")?;
-        let asset = asset_name(name)?;
-        if index.is_some() && !folder.path().join(asset).is_file() {
+            .ok_or("Missing packaged path.")?;
+        if !folder.path().join(asset_name(name)?).is_file() {
             return Err(format!("The board is missing its packaged media: {name}"));
         }
     }
-    Ok((data, Some(folder.keep())))
+    Ok((
+        data,
+        Some(Arc::new(Extracted {
+            directory: folder,
+            names,
+        })),
+    ))
+}
+
+// Stream large media in larger blocks without allocating a full-size buffer
+// for every tiny image. Flush before closing a ZIP entry or publishing a file.
+fn copy_bytes(reader: &mut impl Read, writer: &mut impl Write, size: u64) -> Result<u64, String> {
+    if size < 128 * 1024 {
+        return io::copy(reader, writer).map_err(err);
+    }
+    let mut buffered = BufWriter::with_capacity(128 * 1024, writer);
+    let written = io::copy(reader, &mut buffered).map_err(err)?;
+    buffered.flush().map_err(err)?;
+    Ok(written)
+}
+
+fn copy_asset(output: &Path, mut source: impl Read, expected: u64) -> Result<(), String> {
+    fs::create_dir_all(output.parent().ok_or("Invalid asset directory.")?).map_err(err)?;
+    let mut file = File::create_new(output).map_err(err)?;
+    if copy_bytes(&mut source, &mut file, expected)? != expected {
+        return Err("Incomplete packaged media.".into());
+    }
+    Ok(())
+}
+
+// Read and CRC-check entries on a single archive handle. For image-heavy boards,
+// overlap NTFS creates with reading the next asset. The first available writer
+// gets the next buffer. The queue holds at most one buffer per requested
+// worker, and larger files always stream directly from the archive.
+fn extract_assets(
+    zip: &mut ZipArchive<BufReader<File>>,
+    folder: &Path,
+    prefix: Option<&str>,
+    writers: usize,
+) -> Result<Vec<String>, String> {
+    use std::{
+        sync::{Mutex, mpsc::sync_channel},
+        thread,
+    };
+    const BUFFER_LIMIT: u64 = 512 * 1024;
+    thread::scope(|scope| {
+        let (sender, receiver) = sync_channel::<(PathBuf, Vec<u8>)>(writers);
+        let receiver = Arc::new(Mutex::new(receiver));
+        let mut tasks = Vec::new();
+        for _ in 0..writers {
+            let inbox = receiver.clone();
+            let worker = thread::Builder::new().spawn_scoped(scope, move || {
+                loop {
+                    // Release the receiver lock before starting any disk I/O.
+                    let message = inbox.lock().map_err(err)?.recv();
+                    let Ok((output, bytes)) = message else { break };
+                    copy_asset(&output, bytes.as_slice(), bytes.len() as u64)?;
+                }
+                Ok::<_, String>(())
+            });
+            let Ok(task) = worker else { break };
+            tasks.push(task);
+        }
+        // If all writers fail, a blocked send must wake and abort extraction.
+        drop(receiver);
+        let result = (|| {
+            let mut seen = HashSet::with_capacity(zip.len());
+            let mut names = Vec::with_capacity(zip.len());
+            for index in 0..zip.len() {
+                let mut entry = zip.by_index(index).map_err(err)?;
+                if !seen.insert(entry.name().to_lowercase()) {
+                    return Err(format!("Duplicate packaged path: {}", entry.name()));
+                }
+                names.push(entry.name().to_owned());
+                if entry.name() == MANIFEST {
+                    continue;
+                }
+                if prefix.is_some_and(|prefix| !entry.name().starts_with(prefix)) {
+                    continue;
+                }
+                if !entry.is_file()
+                    || entry.is_symlink()
+                    || entry.compression() != CompressionMethod::Stored
+                    || entry.compressed_size() != entry.size()
+                {
+                    return Err(format!("Invalid packaged asset: {}", entry.name()));
+                }
+                let output = folder.join(asset_name(entry.name())?);
+                let size = entry.size();
+                if size <= BUFFER_LIMIT && !tasks.is_empty() {
+                    let mut bytes = vec![0; size as usize];
+                    entry.read_exact(&mut bytes).map_err(err)?;
+                    if entry.read(&mut [0]).map_err(err)? != 0 {
+                        return Err("Invalid packaged media length.".into());
+                    }
+                    sender.send((output, bytes)).map_err(err)?;
+                } else {
+                    copy_asset(&output, entry, size)?;
+                }
+            }
+            Ok(names)
+        })();
+        drop(sender);
+        for task in tasks {
+            task.join()
+                .map_err(|_| "Media extraction was interrupted.")??;
+        }
+        result
+    })
 }
 
 #[cfg(test)]
@@ -442,6 +651,65 @@ mod tests {
     use super::*;
     use serde_json::json;
     use std::io::Write;
+
+    fn many_assets(board: &Path, extra: &str) {
+        let mut zip = ZipWriter::new(File::create(board).unwrap());
+        let options = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+        zip.start_file(MANIFEST, options).unwrap();
+        zip.write_all(br#"{"packageVersion":1,"elements":[]}"#)
+            .unwrap();
+        for i in 0..160 {
+            zip.start_file(format!("assets/group/{i}.png"), options)
+                .unwrap();
+            zip.write_all(&[i; 512]).unwrap();
+        }
+        zip.start_file(extra, options).unwrap();
+        zip.write_all(&[240; 64]).unwrap();
+        zip.start_file("assets/group/large.mp4", options).unwrap();
+        zip.write_all(&vec![42; 600 * 1024]).unwrap();
+        zip.finish().unwrap();
+    }
+
+    #[test]
+    fn parallel_extraction_preserves_bytes_and_rejects_corruption() {
+        let work = tempfile::tempdir().unwrap();
+        let board = work.path().join("large.frame");
+        let cache = tempfile::tempdir().unwrap();
+        many_assets(&board, "assets/group/extra.png");
+        let (_, files) = open_reusing(&board, cache.path(), None, None).unwrap();
+        let files = files.unwrap();
+        for i in 0..160 {
+            let file = files.path().join(format!("assets/group/{i}.png"));
+            assert_eq!(fs::read(file).unwrap(), [i; 512]);
+        }
+        assert_eq!(
+            fs::read(files.path().join("assets/group/large.mp4")).unwrap(),
+            vec![42; 600 * 1024]
+        );
+        drop(files);
+        let mut bytes = fs::read(&board).unwrap();
+        let position = bytes.windows(64).position(|w| w == [240; 64]).unwrap();
+        bytes[position] ^= 1;
+        fs::write(&board, bytes).unwrap();
+        assert!(open(&board, cache.path()).is_err());
+        assert_eq!(fs::read_dir(cache.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn failed_parallel_extraction_never_publishes_partial_or_overlapping_assets() {
+        let work = tempfile::tempdir().unwrap();
+        let board = work.path().join("bad.frame");
+        let cache = tempfile::tempdir().unwrap();
+        for name in [
+            "assets/group/12.png/file",
+            "assets/group/12.PNG",
+            "assets/group/../escape",
+        ] {
+            many_assets(&board, name);
+            assert!(open(&board, cache.path()).is_err());
+            assert_eq!(fs::read_dir(cache.path()).unwrap().count(), 0);
+        }
+    }
 
     #[test]
     fn damaged_package_opens_and_reports_missing_media_for_relink() {

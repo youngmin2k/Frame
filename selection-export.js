@@ -95,6 +95,16 @@ async function drawSelection(selection, options, captureVideo, cancelled) {
   const test = probe.getContext('2d', { willReadFrequently: true });
   // Export at board size. Only undo the radius cap used when zoomed past 100%.
   const radiusScale = Math.max(1, selection.scale);
+  // Detached cards have no computed CSS. Sample the same radius in the world
+  // once without mounting (and loading) every offscreen image in the export.
+  let parkedRadius = 0;
+  if (selection.cards.some(({ item }) => item.parked || item.overview)) {
+    const sample = document.createElement('article');
+    sample.className = 'reference';
+    document.getElementById('world').append(sample);
+    parkedRadius = parseFloat(getComputedStyle(sample).borderTopLeftRadius) || 0;
+    sample.remove();
+  }
   let placeholders = 0;
   for (const card of selection.cards) {
     if (cancelled()) break;
@@ -102,7 +112,8 @@ async function drawSelection(selection, options, captureVideo, cancelled) {
     const x = options.padding + card.x - selection.bounds.left;
     const y = options.padding + card.y - selection.bounds.top;
     const style = getComputedStyle(item.media);
-    const radius = item.type === 'drawing' ? 0 : (parseFloat(getComputedStyle(item.node).borderTopLeftRadius) || 0) * radiusScale;
+    const radius = item.type === 'drawing' ? 0 :
+      (item.parked || item.overview ? parkedRadius : parseFloat(getComputedStyle(item.node).borderTopLeftRadius) || 0) * radiusScale;
     context.save();
     try {
       context.translate(x, y);

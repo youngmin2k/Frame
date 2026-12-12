@@ -1,0 +1,308 @@
+// Appended only to a private copy of renderer.js, so this exercises its real handlers.
+;(async function benchmarkFrame() {
+  const invoke = (action, payload = {}) => window.__TAURI__.core.invoke('frame_request', { action, payload });
+  const { name, dir, count, fitAll, soakMinutes } = await invoke('bench-options');
+  const log = (stage, fields = {}) => invoke('bench-log', { stage, at: Date.now(), ...fields });
+  const now = () => performance.now();
+  const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const tick = () => new Promise(resolve => requestAnimationFrame(() => resolve(now())));
+  const check = (ok, message) => { if (!ok) throw Error(message); };
+  const errors = [];
+  window.addEventListener('error', event => errors.push(event.message));
+  window.addEventListener('unhandledrejection', event => errors.push(String(event.reason)));
+
+  async function until(predicate, message, timeout = 15000) {
+    const start = now();
+    while (!predicate()) {
+      check(now() - start < timeout, message);
+      await tick();
+    }
+  }
+
+  async function frames(update) {
+    let last = await tick();
+    const intervals = [];
+    for (let i = 0; i < 24; i++) {
+      update(i);
+      const current = await tick();
+      intervals.push(current - last);
+      last = current;
+    }
+    return intervals;
+  }
+
+  async function openSource() {
+    const start = now();
+    const result = await api.openBoard(dir + '/source.frame');
+    const read = now();
+    loadBoard(result);
+    const mount = now();
+    check(items.length === count && !result.scene.skipped, 'Unexpected card count');
+    await tick();
+    const second = await tick();
+    const visible = items.filter(c => c.type === 'image' && c.x < board.clientWidth && c.y < board.clientHeight);
+    await until(() => visible.every(c => c.node.isConnected && c.media.naturalWidth), 'Visible image did not load');
+    await tick();
+    await log('opened', { backend: read - start, build: mount - read, second: second - start,
+      visibleReady: now() - start, visible: visible.length, dom: world.getElementsByTagName('*').length,
+      loaded: items.filter(v => v.type === 'image' && v.media.naturalWidth).length });
+  }
+
+  async function checkScope() {
+    const { inside, outside } = await invoke('bench-scope', { path: items[0].path });
+    check(inside && !outside, 'Unexpected native asset scope');
+    const denied = { type: 'image', path: dir + '/outside.jpg' };
+    let rejected = false;
+    try {
+      await api.saveBoard(dir + '/rejected.frame', { elements: [denied] }, false);
+    } catch (error) {
+      rejected = String(error).includes('Open or import the media');
+    }
+    check(rejected, 'Unopened fixture must fail the native save allowlist check');
+    await log('scope', { inside, outside, rejected });
+  }
+
+  async function videoTest() {
+    const videos = items.slice();
+    const playing = v => !v.media.paused && v.media.currentTime > 0;
+    await until(() => videos.every(v => v.media.readyState >= 1), 'Video metadata unavailable');
+    check(videos.every(v => v.media.muted && v.media.paused), 'Unexpected initial video state');
+    setSelection([videos[0]]);
+    await until(() => playing(videos[0]), 'Selected video did not play');
+    await delay(650);
+    setSelection(videos);
+    const start = now();
+    for (const item of selected) {
+      item.marqueePlayback = true;
+      setPlayback(item, true, { batch: true });
+    }
+    await until(() => videos.every(playing), 'Some selected videos did not play');
+    const groupMs = now() - start;
+    const quality = () => videos.map(v => v.media.getVideoPlaybackQuality());
+    const first = quality();
+    await delay(2500);
+    const last = quality();
+    const delta = key => last.reduce((sum, q, i) => sum + q[key] - first[i][key], 0);
+    const total = delta('totalVideoFrames');
+    check(videos.every(playing) && last.every((q, i) => q.totalVideoFrames > first[i].totalVideoFrames),
+      'Not all players advanced');
+    setSelection([]);
+    await until(() => videos.every(v => v.media.paused), 'Deselection did not pause videos');
+    view.x = -5000;
+    renderView();
+    await until(() => videos.every(v => !v.media.hasAttribute('src')), 'Offscreen sources still loaded', 8000);
+    view.x = 0;
+    renderView();
+    await until(() => videos.every(v => v.media.readyState >= 1), 'Video reload failed');
+    await log('video', { groupMs, total, dropped: delta('droppedVideoFrames') });
+  }
+
+  async function checkEdits() {
+    const pair = items.slice(-2);
+    check(pair.every(item => item.parked), 'Expected two offscreen image cards');
+    const bounds = boundsOf(pair);
+    const selection = { bounds, scale: 1, cards: pair.map(item => ({
+      item, x: item.x, y: item.y, width: item.width, height: item.height,
+    })) };
+    const result = await drawSelection(selection, {
+      width: bounds.right - bounds.left, height: bounds.bottom - bounds.top, padding: 0,
+    }, null, () => false);
+    const ctx = result.canvas.getContext('2d');
+    check(!result.placeholders && ctx.getImageData(0, 0, 1, 1).data[3] === 0 &&
+      ctx.getImageData(100, 50, 1, 1).data[3] === 255, 'Offscreen export lost content or radius');
+    gesture = { kind: 'marquee', sectionBoxes: [] };
+    updateMarquee({ x: bounds.left, y: bounds.top }, { x: bounds.right, y: bounds.bottom }, new Set());
+    gesture = undefined;
+    marquee.hidden = true;
+    check(selected.size === 2 && pair.every(item => selected.has(item)), 'Marquee missed parked cards');
+    await run('group');
+    check(pair[0].groupId && pair[0].groupId === pair[1].groupId, 'Group failed');
+    await run('undo');
+    check(!pair[0].groupId && !pair[1].groupId, 'Undo group failed');
+    organization.createSection({ x: bounds.left - 5, y: bounds.top - 5,
+      width: bounds.right - bounds.left + 10, height: bounds.bottom - bounds.top + 10 },
+      { name: 'Two cards', members: pair });
+    const id = pair[0].sectionId;
+    organization.setCollapsed(id, true);
+    check(pair.every(item => item.node.hidden), 'Section collapse failed');
+    organization.setCollapsed(id, false);
+    check(pair.every(item => !item.node.hidden), 'Section expand failed');
+    await run('undo');
+    await run('undo');
+    await run('undo');
+    check(!pair[0].sectionId && !pair[1].sectionId, 'Undo section failed');
+    const sourceId = items[1].id;
+    setSelection([items[1]]);
+    deleteSelection();
+    await run('undo');
+    check(items[1].id === sourceId && items[1].sourceIndex === 1, 'Undo lost Library mapping');
+    setSelection(items.slice(0, 5));
+    await run('auto-layout');
+    await until(() => items[0].layoutId, 'Auto layout not created');
+    const key = items[0].layoutId;
+    await run('undo');
+    check(!items[0].layoutId, 'Undo Auto layout failed');
+    await run('redo');
+    check(items.slice(0, 5).every(item => item.layoutId === key), 'Redo Auto layout failed');
+    await log('edits', { export: true, marquee: true, group: true, section: true, library: true, layout: true });
+  }
+
+  async function checkMixedBoard() {
+    const [, pdf, model, video] = items;
+    const page = () => pdf.node.querySelector('.document-pdf-page');
+    await until(() => page()?.naturalWidth, 'Missing PDF preview');
+    const next = pdf.node.querySelector('button[title="Next page"]');
+    check(next, 'Missing PDF navigation');
+    next.click();
+    await until(() => page()?.alt.endsWith('page 2') && page().naturalWidth, 'PDF page did not change');
+    await until(() => model.disposeMedia && model.setOrbit, '3D preview unavailable');
+    model.setOrbit(true);
+    model.setOrbit(false);
+    setSelection([video]);
+    await until(() => !video.media.paused && video.media.currentTime > 0, 'Mixed video did not play');
+    setSelection([]);
+    await until(() => video.media.paused, 'Mixed video did not pause');
+    await log('mixed', { page: page().alt, orbit: true, video: true });
+  }
+
+  async function canvasTest() {
+    if (name === 'mixed') await checkMixedBoard();
+    await delay(450);
+    const pan = await frames(i => { view.x = -i * 12; renderView(); });
+    const zoomMs = await frames(i => zoom(1 - (i % 12) * 0.03));
+    await log('interaction', { pan, zoomMs });
+    if (fitAll) {
+      const start = now();
+      fit();
+      await tick();
+      await tick();
+      const elapsed = now() - start;
+      const layer = world.querySelector(':scope > canvas[aria-hidden]');
+      if (name === '5000' || name === '10000') {
+        check(layer, 'No shared overview layer');
+        const target = items[items.length / 2];
+        const box = board.getBoundingClientRect();
+        const x = box.x + view.x + (target.x + target.width / 2) * view.scale;
+        const y = box.y + view.y + (target.y + target.height / 2) * view.scale;
+        const layerBox = layer.getBoundingClientRect();
+        check(layerBox.left < box.left && layerBox.right > box.right &&
+          layerBox.top < box.top && layerBox.bottom > box.bottom, 'Overview overscan was clipped');
+        const ctx = layer.getContext('2d');
+        const px = (x - layerBox.x) * layer.width / layerBox.width;
+        const py = (y - layerBox.y) * layer.height / layerBox.height;
+        try {
+          await until(() => ctx.getImageData(px, py, 1, 1).data[3] > 0, 'Missing overview image', 45000);
+        } catch (error) {
+          await log('diagnostic', { px, py, x, y, layerBox: layerBox.toJSON(), view, ready: target.media.naturalWidth,
+            mounted: target.node.isConnected, shared: target.overview, loaded: items.filter(i => i.media.naturalWidth).length,
+            pixels: [...ctx.getImageData(px - 2, py - 2, 5, 5).data].filter((_, i) => i % 4 === 3) });
+          throw error;
+        }
+        check(referenceAt(document.elementFromPoint(x, y), { clientX: x, clientY: y }) === target, 'Overview hit target changed');
+        await until(() => items.every(item => item.media.naturalWidth), 'Incomplete overview', 90000);
+        const dimensionsReady = now() - start;
+        await delay(400);
+        // Travel beyond both sides of the overscan threshold, returning to
+        // the same camera so we can check the original hit target again.
+        const scale = view.scale;
+        const pan = await frames(i => { view.x += i < 12 ? 20 : -20; renderView(); });
+        const zoomMs = await frames(i => zoom(scale * (1 + Math.min(i + 1, 23 - i) * .025)));
+        check(referenceAt(document.elementFromPoint(x, y), { clientX: x, clientY: y }) === target,
+          'Overview target drifted after pan and zoom');
+        setSelection([target]);
+        await tick();
+        check(target.node.isConnected && target.imageWindow.isConnected && !target.overview, 'Selected card missing original');
+        setSelection([]);
+        await tick();
+        check(target.overview, 'Deselected card did not return to overview');
+        await log('overview', { pan, zoomMs, dimensionsReady });
+      }
+      await log('fit', { elapsed, scale: view.scale, dom: world.getElementsByTagName('*').length, overview: Boolean(layer) });
+    }
+    const far = items.findLast(item => item.type === 'image');
+    const matches = findCanvasMatches(items, normalizeSearchText(far.name), timeLabel, new Map(), originalReferenceLink, () => null);
+    check(matches[0]?.item === far, 'Offscreen card missing from search');
+    jumpToSearchResult(matches[0]);
+    await until(() => far.node.isConnected && far.media.naturalWidth, 'Jump failed to mount the far image');
+    const rect = far.node.getBoundingClientRect();
+    const viewport = board.getBoundingClientRect();
+    check(selected.has(far) && rect.width > 0 && rect.left >= viewport.left && rect.right <= viewport.right &&
+      rect.top >= viewport.top && rect.bottom <= viewport.bottom, 'Search target outside viewport');
+    await log('jump', { index: far.sourceIndex });
+    setSelection([]);
+    Object.assign(view, { x: 0, y: 0, scale: 1 });
+    renderView();
+    await delay(250);
+
+    const first = items[0];
+    setSelection([first]);
+    const before = historyState();
+    const old = first.x;
+    first.x += 10;
+    renderItem(first);
+    changed(before);
+    const start = now();
+    restoreHistory(undoStack, redoStack);
+    const undo = now() - start;
+    check(items[0].x === old, 'Undo did not restore position');
+    const redoStart = now();
+    restoreHistory(redoStack, undoStack);
+    const redo = now() - redoStart;
+    check(items[0].x === old + 10, 'Redo did not restore position');
+    await run('layer-front');
+    check(items.at(-1).id === first.id, 'Reorder failed');
+    await run('undo');
+    check(items[0].id === first.id && items[0].x === old + 10, 'Reorder undo failed');
+    await log('history', { undo, redo });
+
+    const saveStart = now();
+    await api.saveBoard(dir + '/saved.frame', sceneSnapshot(), false);
+    await log('save', { elapsed: now() - saveStart });
+    if (name === '100') await checkEdits();
+    if (name === '100' || name === 'large') {
+      const original = first.path;
+      for (let i = 0; i < 2; i++) {
+        clearBoard();
+        const reopenStart = now();
+        const reopened = await api.openBoard(dir + '/source.frame');
+        loadBoard(reopened);
+        check(items.length === count && items[0].x === old, 'Reopening source changed content');
+        await until(() => items[0].media.naturalWidth, 'Reopened image unavailable');
+        await log('reopen', { elapsed: now() - reopenStart, reused: items[0].path === original });
+      }
+    }
+  }
+
+  try {
+    await delay(450);
+    check(!document.hidden && !document.querySelector('dialog[open]'), 'Window hidden or modal active');
+    await log('start', { name, width: board.clientWidth, height: board.clientHeight, agent: navigator.userAgent });
+    await openSource();
+    await checkScope();
+    if (soakMinutes) {
+      const start = now();
+      let cycles = 0;
+      do {
+        await videoTest();
+        clearBoard();
+        check(!items.length && !nativeVideoReleases.size && !marqueeVideoQueue.size, 'Video state leaked');
+        await log('cycle', { cycles: ++cycles, elapsed: now() - start });
+        const remaining = soakMinutes * 60000 - (now() - start);
+        if (remaining <= 0) break;
+        await delay(Math.min(remaining, 50000));
+        if (now() - start >= soakMinutes * 60000) break;
+        await openSource();
+      } while (true);
+      await log('soak', { cycles, elapsed: now() - start });
+    } else if (name === '1080p' || name === '4k') await videoTest();
+    else await canvasTest();
+    clearBoard();
+    await delay(300);
+    check(!errors.length, errors.join('\n'));
+    await log('done');
+  } catch (error) {
+    await log('error', { message: String(error), stack: error.stack, errors });
+  } finally {
+    await invoke('bench-exit');
+  }
+})();

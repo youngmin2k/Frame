@@ -222,7 +222,7 @@ function createBoardSearch(dialog, { getItems, getSections, getSource, formatTim
 
   function jump(position) {
     const match = matches[position];
-    if (!match?.item.node.isConnected) return;
+    if (!onBoard(match?.item)) return;
     active = position;
     dialog.close();
     onJump(match);

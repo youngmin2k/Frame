@@ -316,6 +316,80 @@ mod tests {
     use super::*;
 
     #[test]
+    fn failed_media_write_preserves_last_good_draft_and_allows_retry() {
+        let profile = tempfile::tempdir().unwrap();
+        let workspace = tempfile::tempdir().unwrap();
+        let writer = Recovery::new(profile.path()).unwrap();
+        let original = json!({"elements": [{"type":"text", "path":"Before"}]});
+        let clip = workspace.path().join("clip.mp4");
+        fs::write(&clip, b"media").unwrap();
+        let allowed = HashSet::from([clip.clone()]);
+        writer.write(original.clone(), "Draft", &allowed).unwrap();
+        // A file at the expected directory makes the asset copy fail even as admin.
+        let obstacle = writer.current.join("assets");
+        fs::write(&obstacle, b"blocked").unwrap();
+        let edited = json!({"elements":[{"type":"video","path":clip}]});
+        assert!(writer.write(edited.clone(), "Edited", &allowed).is_err());
+        assert_eq!(manifest(&writer.current).unwrap()["scene"], original);
+        fs::remove_file(&obstacle).unwrap();
+        writer.write(edited, "Edited", &allowed).unwrap();
+        let saved = manifest(&writer.current).unwrap();
+        assert_eq!(saved["title"], "Edited");
+        let asset = saved["scene"]["elements"][0]["path"].as_str().unwrap();
+        assert_eq!(fs::read(writer.current.join(asset)).unwrap(), b"media");
+    }
+
+    #[test]
+    fn concurrent_save_and_recovery_keep_media_after_a_board_switch() {
+        use crate::package_cache::{Allowed, PackageCache};
+
+        let profile = tempfile::tempdir().unwrap();
+        let workspace = tempfile::tempdir().unwrap();
+        let root = workspace.path();
+        let writer = Recovery::new(profile.path()).unwrap();
+        let cache = PackageCache::default();
+        let allowed = Allowed::default();
+        let original = root.join("source.frame");
+        let target = root.join("copy.frame");
+        let next = root.join("next.frame");
+        let clip = root.join("local.mp4");
+        let bytes = vec![42; 1024 * 1024];
+        fs::write(&clip, &bytes).unwrap();
+        let scene = json!({"elements": [{"type":"video","path":clip}]});
+        board_bundle::save(&original, scene, &HashSet::from([clip])).unwrap();
+        let (mut data, handle) = cache.open(&original, root, allowed.clone()).unwrap();
+        let (lease, folder) = handle.unwrap();
+        let path = folder.join(data["elements"][0]["path"].as_str().unwrap());
+        data["elements"][0]["path"] = json!(path);
+        allowed.lock().unwrap().insert(path.clone());
+
+        // Hold the same guards as the IPC handlers. Switch boards before either
+        // worker starts I/O to guarantee the old warm entry has been evicted.
+        let saving = cache.borrow_active().unwrap();
+        let backing_up = cache.borrow_active().unwrap();
+        cache.release(lease).unwrap();
+        fs::write(&next, br#"{"elements":[]}"#).unwrap();
+        cache.open(&next, root, allowed.clone()).unwrap();
+        let approved = allowed.lock().unwrap().clone();
+        std::thread::scope(|scope| {
+            let task = scope.spawn(|| {
+                board_bundle::save(&target, data.clone(), &approved).unwrap();
+                drop(saving);
+            });
+            writer.write(data.clone(), "Draft", &approved).unwrap();
+            drop(backing_up);
+            task.join().unwrap();
+        });
+        assert!(!folder.exists());
+        let saved = manifest(&writer.current).unwrap();
+        let asset = saved["scene"]["elements"][0]["path"].as_str().unwrap();
+        assert_eq!(fs::read(writer.current.join(asset)).unwrap(), bytes);
+        let (board, copy) = board_bundle::open(&target, root).unwrap();
+        let media = copy.unwrap().join(board["elements"][0]["path"].as_str().unwrap());
+        assert_eq!(fs::read(media).unwrap(), bytes);
+    }
+
+    #[test]
     fn snapshots_reuse_assets_and_restore_after_the_original_disappears() {
         let profile = tempfile::tempdir().unwrap();
         let workspace = tempfile::tempdir().unwrap();

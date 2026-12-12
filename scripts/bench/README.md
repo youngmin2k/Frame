@@ -1,0 +1,34 @@
+# Windows native benchmark
+
+Run from the repository root on a desktop with WebView2. Use Frame's normal Rust toolchain, Node 24 and Python 3.11+. These probes are opt-in. They build a separate `frame-bench.exe`, never a setup or release.
+
+```powershell
+npm ci
+npm run build:ui
+python -m pip install numpy Pillow imageio-ffmpeg psutil
+python -B scripts/bench/run.py
+```
+
+For an existing workspace, skip `npm ci` if dependencies are current. The smoke run generates 100 distinct JPEG cards. The video and large cases need imageio-ffmpeg. Private memory sampling is optional and needs psutil. Use Node 24 for the JavaScript tests in CI. Leave the app visible and the pointer off the canvas. Avoid other benchmark or build jobs during timings.
+
+```powershell
+python -B scripts/bench/run.py --cases 100 500 1000 5000 10000 --repeat 3
+python -B scripts/bench/run.py --cases 1080p 4k large
+python -B scripts/bench/run.py --full --fit-all --timeout 300
+python -B scripts/bench/run.py --cases 1080p --soak-minutes 60
+```
+
+Each run gets a new folder under `out/bench`. The probe copies native sources and the generated UI, isolates WebView2, temporary files and the application profile, disables startup association and updater paths, and only allows synthetic boards. Cargo reuses the normal dependency cache under `src-tauri/target`. The largest case needs several GB free beyond build dependencies. Successful runs delete generated board files. Remove the run folder after retaining `events.jsonl` and `summary.jsonl` as needed. If source checks fail, rebuild the UI or review changed native startup hooks before retrying.
+
+## Reading results
+
+In `events.jsonl`, take the 95th percentile of all `interaction.pan` or `interaction.zoomMs` samples for a case across the repeats (nearest rank). `summary.jsonl` also reports per-run p95 and medians. Keep Fit All runs separate when comparing peak memory.
+
+The optional soak repeats the group playback, deselect, offscreen, restore and board-close cycle with 50 seconds of idle time between cycles. With psutil, see soak.jsonl for private memory and cumulative process CPU samples every 10 seconds. Keep the test window visible for the entire run.
+
+- Compare equivalent runs on the same machine. Each process reports its own timings in ms. Use medians across repeats. The app must finish all assertions for that trial to appear in the summary. Failures exit nonzero and leave evidence in the run folder.
+- Image fixtures follow audit 85da428 with seeded RGB JPEGs, quality 80, a 25-column grid of 224 × 126 cards, and a 1× starting camera. Opening measures until initially visible images report dimensions plus one animation callback. Pan and zoom report median and p95 callback intervals for 24 steps, not display FPS. Optional Fit All measures two callbacks, not full image decoding. This can put every card on screen simultaneously.
+- Canvas probes check search and jump to a distant image, edit and undo/redo, reorder and undo, save, geometry, ordering, and SHA-256 of every packaged asset. The 100-card and large boards reopen twice to report cache reuse. All cases check native asset scope and refusal to package a synthetic file outside the approved media set.
+- The 100-card run also exercises offscreen export and corner clipping, marquee selection, grouping, section collapse and expand, Library mapping after undo, and Auto Layout. The mixed case checks a two-page PDF, an OBJ, video playback and 125 photos. With `--fit-all`, the 5,000 and 10,000-image cases check overscan, a rendered pixel, the pointer target under it, selection and return to the shared layer. `overview.dimensionsReady` measures time from Fit All until every photo reports dimensions. The probe then measures a 240 px pan and return, followed by zoom to 130% of the fitted scale and back. This does not prove that every thumbnail has been painted.
+- The large case uses 624 full HD images and 16 MP4 copies with notes and loops. Video cases use 16 × 1080p or 4 × 4K silent H.264 test clips, exercising single/group playback, deselection, offscreen release and return. Dropped frames use a 2.5-second interval after activation. Measurements exclude online providers.
+- Peak private MiB samples the process tree about every 120 ms. It does not measure physical RAM or GPU memory. The harness drives internal application actions and does not validate operating-system pointer events or UI appearance.

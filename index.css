@@ -53,8 +53,7 @@ i[data-icon] { display: inline-grid; place-items: center; flex: none; pointer-ev
   position: relative; isolation: isolate; overflow: hidden; touch-action: none; outline: none;
   background-color: var(--ui-bg);
   background-image: radial-gradient(circle, color-mix(in oklab, var(--ui-fg) 17%, transparent) 1px, transparent 1.2px);
-  background-size: var(--grid, 22px) var(--grid, 22px);
-  background-position: var(--grid-x, 0px) var(--grid-y, 0px);
+  background-size: 22px 22px;
 }
 .board[data-tool="hand"], .board.space { cursor: grab; }
 .board.panning { cursor: grabbing; }
@@ -382,6 +381,7 @@ i[data-icon] { display: inline-grid; place-items: center; flex: none; pointer-ev
 #video-note-menu { inset: auto; margin: 0; max-inline-size: min(20rem, calc(100vw - 16px)); }
 #video-note-menu .ui-menu-item { text-align: start; overflow-wrap: anywhere; }
 .reference { position: absolute; pointer-events: auto; cursor: move; touch-action: none; min-width: 1px; min-height: 1px; border-radius: var(--reference-radius); }
+.board[data-tool="select"]:not(.space) .overview-hit { cursor: move; }
 .board[data-tool="select"]:not(.space) .reference[data-locked] { cursor: default; }
 .board[data-tool="hand"] .reference, .board.space .reference { cursor: grab; }
 .board:is([data-tool="pen"], [data-tool="marker"], [data-tool="shape"], [data-tool="section"]), .board:is([data-tool="pen"], [data-tool="marker"], [data-tool="shape"], [data-tool="section"]) .reference { cursor: crosshair; }

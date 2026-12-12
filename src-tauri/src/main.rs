@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod board_bundle;
+mod board_protection;
 mod card_ocr;
 #[cfg(windows)]
 mod clipboard_media;
@@ -14,7 +15,9 @@ mod epub_document;
 #[cfg(windows)]
 mod eyedropper;
 mod file_thumbnail;
+mod media_session;
 mod model_assets;
+mod package_cache;
 mod paged_document;
 mod pinterest;
 mod pur_import;
@@ -56,8 +59,10 @@ struct Runtime {
     dirty: AtomicBool,
     closing: AtomicBool,
     recent: Mutex<Vec<PathBuf>>,
-    allowed: Mutex<HashSet<PathBuf>>,
-    previews: Mutex<HashMap<PathBuf, PathBuf>>,
+    partial_boards: Mutex<board_protection::PartialBoards>,
+    allowed: package_cache::Allowed,
+    packages: Arc<package_cache::PackageCache>,
+    previews: Mutex<HashMap<PathBuf, RasterPreview>>,
     file_thumbnails: file_thumbnail::FileThumbnails,
     video_posters: Arc<video_posters::VideoPosters>,
     player_origin: String,
@@ -92,7 +97,14 @@ fn input<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or_default()
 }
 
-fn authorize(app: &AppHandle, state: &Runtime, media: &Media, result: &mut Value, new_import: bool) {
+fn authorize(
+    app: &AppHandle,
+    state: &Runtime,
+    media: &Media,
+    result: &mut Value,
+    new_import: bool,
+    package: Option<&Path>,
+) {
     if let Some(path) = video_posters::key(media).and_then(|key| state.video_posters.find(&key)) {
         if app.asset_protocol_scope().allow_file(&path).is_ok() {
             result["cachedPosterPath"] = json!(path);
@@ -101,15 +113,23 @@ fn authorize(app: &AppHandle, state: &Runtime, media: &Media, result: &mut Value
     let Some(path) = media.local_path() else {
         return;
     };
-    let Ok(source_metadata) = path.metadata() else {
-        return;
-    };
-    if !source_metadata.is_file() {
-        return;
-    }
-    let _ = app.asset_protocol_scope().allow_file(path);
-    if media.kind == "model" {
-        if let Some(parent) = path.parent() {
+    // open_board grants the extracted directory once, including model dependencies.
+    // Avoid installing thousands of additional per-file patterns in Tauri's scope.
+    let package = package.filter(|root| path.starts_with(root));
+    if package.is_some() {
+        // scene::describe already queried this private file and verified its type.
+        if media.size.is_none() {
+            return;
+        }
+    } else {
+        if !path.is_file() {
+            return;
+        }
+        if path.starts_with(&state.package_cache) {
+            state.packages.pin(path);
+        }
+        let _ = app.asset_protocol_scope().allow_file(path);
+        if media.kind == "model" && let Some(parent) = path.parent() {
             let _ = app.asset_protocol_scope().allow_directory(parent, true);
         }
     }
@@ -121,7 +141,7 @@ fn authorize(app: &AppHandle, state: &Runtime, media: &Media, result: &mut Value
         result["type"] = json!("file");
     }
     if result["type"] != "file" && matches!(ext.as_str(), "psd" | "tif" | "tiff") {
-        match raster_preview(app, state, path, &ext) {
+        match raster_preview(app, state, path, &ext, package) {
             Some(preview) => result["previewPath"] = json!(preview),
             None => result["type"] = json!("file"),
         }
@@ -134,6 +154,7 @@ fn authorize(app: &AppHandle, state: &Runtime, media: &Media, result: &mut Value
     }
     if result["type"] == "file"
         && (matches!(ext.as_str(), "pdf" | "epub" | "mobi" | "azw3") || paged_document::supports(&ext))
+        && let Ok(source_metadata) = path.metadata()
     {
         let modified = source_metadata.modified().ok()
             .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
@@ -142,10 +163,26 @@ fn authorize(app: &AppHandle, state: &Runtime, media: &Media, result: &mut Value
     }
 }
 
-fn raster_preview(app: &AppHandle, state: &Runtime, path: &Path, ext: &str) -> Option<PathBuf> {
+struct RasterPreview {
+    modified: std::time::SystemTime,
+    bytes: u64,
+    file: PathBuf,
+}
+
+fn raster_preview(
+    app: &AppHandle,
+    state: &Runtime,
+    path: &Path,
+    ext: &str,
+    package: Option<&Path>,
+) -> Option<PathBuf> {
     let mut previews = state.previews.lock().ok()?;
-    if let Some(cached) = previews.get(path) {
-        return Some(cached.clone());
+    let metadata = path.metadata().ok()?;
+    let modified = metadata.modified().ok();
+    if let Some(cached) = previews.get(path)
+        && Some(cached.modified) == modified && cached.bytes == metadata.len() && cached.file.is_file()
+    {
+        return Some(cached.file.clone());
     }
     let pixels = if ext == "psd" {
         let data = fs::read(path).ok()?;
@@ -163,7 +200,7 @@ fn raster_preview(app: &AppHandle, state: &Runtime, path: &Path, ext: &str) -> O
             .decode()
             .ok()?
     };
-    let folder = state.profile.join("previews");
+    let folder = package.unwrap_or(&state.package_cache).join("previews");
     fs::create_dir_all(&folder).ok()?;
     let file = folder.join(format!("{}.png", Uuid::new_v4()));
     if pixels.width() > 1800 || pixels.height() > 1800 {
@@ -171,14 +208,25 @@ fn raster_preview(app: &AppHandle, state: &Runtime, path: &Path, ext: &str) -> O
     } else {
         pixels.save(&file).ok()?;
     }
-    app.asset_protocol_scope().allow_file(&file).ok()?;
-    previews.insert(path.to_path_buf(), file.clone());
+    if package.is_none() {
+        app.asset_protocol_scope().allow_file(&file).ok()?;
+    }
+    if let Some(modified) = modified {
+        if previews.len() >= 256 && previews.len().is_multiple_of(256) {
+            previews.retain(|_, entry| entry.file.is_file());
+        }
+        previews.insert(path.to_path_buf(), RasterPreview {
+            file: file.clone(),
+            modified,
+            bytes: metadata.len(),
+        });
+    }
     Some(file)
 }
 
 fn playable(app: &AppHandle, state: &Runtime, media: Media) -> Value {
     let mut result = json!(media);
-    authorize(app, state, &media, &mut result, true);
+    authorize(app, state, &media, &mut result, true, None);
     result
 }
 
@@ -211,11 +259,12 @@ fn board_items(
     data: &Value,
     directory: Option<&Path>,
 ) -> Result<Vec<Value>, String> {
+    let package = directory.filter(|directory| state.packages.owns(directory));
     Ok(scene::items(data, directory)?
         .into_iter()
         .map(|(mut item, media)| {
             if let Some(media) = media {
-                authorize(app, state, &media, &mut item, false);
+                authorize(app, state, &media, &mut item, false, package);
             }
             item
         })
@@ -239,22 +288,21 @@ async fn open_board(app: &AppHandle, state: &Runtime, path: PathBuf) -> Result<V
     }
     let source = path.clone();
     let cache = state.package_cache.clone();
-    let (data, extracted) =
-        tauri::async_runtime::spawn_blocking(move || board_bundle::open(&source, &cache))
+    let packages = state.packages.clone();
+    let allowed = state.allowed.clone();
+    let (data, handle) =
+        tauri::async_runtime::spawn_blocking(move || packages.open(&source, &cache, allowed))
             .await
             .map_err(err)??;
-    if let Some(folder) = &extracted {
-        app.asset_protocol_scope()
-            .allow_directory(folder, true)
-            .map_err(err)?;
-    }
-    let response = board_response(
-        app,
-        state,
-        &data,
-        extracted.as_deref().or_else(|| path.parent()),
-        Some(&path),
-    )?;
+    let response = if let Some((lease, folder)) = handle {
+        let opened = app.asset_protocol_scope().allow_directory(&folder, true).map_err(err)
+            .and_then(|_| board_response(app, state, &data, Some(&folder), Some(&path)));
+        let mut response = opened.inspect_err(|_| { let _ = state.packages.release(lease); })?;
+        response["packageLease"] = json!(lease);
+        response
+    } else {
+        board_response(app, state, &data, path.parent(), Some(&path))?
+    };
     remember(state, &path);
     Ok(response)
 }
@@ -271,6 +319,9 @@ fn board_response(
         .as_array()
         .map_or(0, Vec::len)
         .saturating_sub(elements.len());
+    if let Some(path) = path {
+        state.partial_boards.lock().map_err(err)?.record(path, skipped);
+    }
     let scale = data["currentScale"]
         .as_f64()
         .unwrap_or(1.0)
@@ -293,19 +344,21 @@ async fn save_board(
 ) -> Result<Value, String> {
     let previous = PathBuf::from(input(&value, "path"));
     let mut path = previous.clone();
-    if value["saveAs"].as_bool().unwrap_or(false)
+    let partial = state.partial_boards.lock().map_err(err)?.skipped(&previous) > 0;
+    if partial || value["saveAs"].as_bool().unwrap_or(false)
         || scene::extension(&path.to_string_lossy()) != "frame"
     {
         let mut dialog = AsyncFileDialog::new()
             .set_parent(window)
-            .set_title("Save board")
+            .set_title(if partial { "Save a copy of the loaded cards" } else { "Save board" })
             .add_filter("Frame board", &["frame"])
             .set_file_name(format!(
-                "{}.frame",
+                "{}{}.frame",
                 previous
                     .file_stem()
                     .and_then(|name| name.to_str())
-                    .unwrap_or("Untitled board")
+                    .unwrap_or("Untitled board"),
+                if partial { " copy" } else { "" }
             ));
         if let Some(parent) = previous.parent().filter(|path| path.is_dir()) {
             dialog = dialog.set_directory(parent);
@@ -318,6 +371,8 @@ async fn save_board(
             path.set_extension("frame");
         }
     }
+    // Validate the final path after dialog selection and extension normalization.
+    state.partial_boards.lock().map_err(err)?.check_target(&path)?;
     let target = path.clone();
     let scene = value["scene"].take();
     let allowed = state.allowed.lock().map_err(err)?.clone();
@@ -829,6 +884,13 @@ async fn frame_request(
     }
     let app = window.app_handle();
     let state: &Runtime = &state;
+    let _media_guard = match action.as_str() {
+        "save-board" | "recovery-write" | "board-health" | "document-page"
+        | "document-ebook-chapter" | "file-thumbnail" | "remove-background" => {
+            Some(state.packages.borrow_active()?)
+        }
+        _ => None,
+    };
     match action.as_str() {
         "window-state" => Ok(window_state(&window)),
         "window-bounds" => {
@@ -983,6 +1045,12 @@ async fn frame_request(
             None => Ok(Value::Null),
         },
         "open-board" => open_board(app, state, PathBuf::from(input(&payload, "path"))).await,
+        "release-board-media" => {
+            let lease = Uuid::parse_str(input(&payload, "lease")).map_err(err)?;
+            let packages = state.packages.clone();
+            tauri::async_runtime::spawn_blocking(move || packages.release(lease)).await.map_err(err)??;
+            Ok(Value::Null)
+        }
         "library-folder" => {
             let Some(folder) = AsyncFileDialog::new().set_parent(&window).set_title("Choose a Frame library folder").pick_folder().await else {
                 return Ok(Value::Null);
@@ -1208,8 +1276,18 @@ async fn frame_request(
         "image-export" => transfers::export_image(&window, state, &payload).await,
         "clipboard-image" => transfers::copy_image(state, &payload).await,
         #[cfg(windows)]
-        "drag-original-files" => transfers::drag_files(&window, state, &payload),
+        "drag-original-files" => {
+            for path in payload["paths"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+                state.packages.pin(Path::new(path));
+            }
+            transfers::drag_files(&window, state, &payload)
+        }
         "copy" => {
+            for item in payload["elements"].as_array().into_iter().flatten() {
+                if !board_bundle::external_reference(item) {
+                    state.packages.pin(Path::new(input(item, "path")));
+                }
+            }
             copy_refs(&payload["elements"])?;
             Ok(Value::Null)
         }
@@ -1270,6 +1348,7 @@ async fn frame_request(
         }
         "open-file" => {
             let path = PathBuf::from(input(&payload, "path"));
+            state.packages.pin(&path);
             if !state.allowed.lock().map_err(err)?.contains(&path) {
                 return Err("Choose this file from the board first.".into());
             }
@@ -1377,9 +1456,7 @@ fn main() {
     let restart = Arc::new(Mutex::new(None));
     #[cfg(windows)]
     let pending_restart = restart.clone();
-    let package_cache = tempfile::Builder::new()
-        .prefix("frame-media-")
-        .tempdir()
+    let package_cache = media_session::MediaSession::new()
         .expect("Could not create the Frame media cache");
     let cache_path = package_cache.path().to_path_buf();
     let app = tauri::Builder::default()
@@ -1397,7 +1474,9 @@ fn main() {
                 dirty: false.into(),
                 closing: false.into(),
                 recent: Mutex::new(recent),
-                allowed: Mutex::new(HashSet::new()),
+                partial_boards: Mutex::default(),
+                allowed: Default::default(),
+                packages: Default::default(),
                 previews: Mutex::new(HashMap::new()),
                 file_thumbnails: file_thumbnail::FileThumbnails::default(),
                 video_posters: Arc::new(video_posters::VideoPosters::new(&profile)),

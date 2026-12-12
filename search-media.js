@@ -102,7 +102,7 @@ function createSearchTextIndex(recognize, loadPinterestImage, onProgress) {
     try {
       while (pending.length) {
         const { item, source, key } = pending.pop();
-        if (!item.node.isConnected || cache.get(item)?.key === key) continue;
+        if (!onBoard(item) || cache.get(item)?.key === key) continue;
         let pixels = typeof source === 'string' ? null : recognitionPixels(context, source);
         if (!pixels && typeof key === 'string') {
           if (loadPinterestImage && key.startsWith('https://i.pinimg.com/')) {
@@ -119,7 +119,7 @@ function createSearchTextIndex(recognize, loadPinterestImage, onProgress) {
             if (image) pixels = recognitionPixels(context, image);
           }
         }
-        if (!item.node.isConnected) continue;
+        if (!onBoard(item)) continue;
         const text = pixels && recognize ? await recognize(pixels).catch(() => '') : '';
         if (text === null) {
           unavailable = true;

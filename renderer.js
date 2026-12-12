@@ -83,6 +83,7 @@ const slider = element('loop-slider');
 const isMac = navigator.platform.startsWith('Mac');
 const view = { x: 0, y: 0, scale: 1 };
 const items = [];
+const imageViewport = createImageViewport(board, world, view, items);
 let selected = new Set();
 let selectedSections = new Set();
 let selectedSection = null;
@@ -90,6 +91,8 @@ let sectionFocus;
 let selectionFrameUpdate = 0;
 let lastRepeatableEdit;
 let boardPath = null;
+let packageLease = null;
+const libraryPositions = createLibraryPositions();
 let showCanvasWelcome = true;
 let revision = 0;
 let revisionCounter = 0;
@@ -455,6 +458,7 @@ function setNoteColor(item, field, color) {
 }
 
 function refreshDirty() {
+  imageViewport.invalidate();
   refreshStatus();
   boardSearch.refresh();
   organization.invalidate();
@@ -462,14 +466,17 @@ function refreshDirty() {
   boardRecovery.update();
 }
 
-function historyState() {
+function historyState(indices) {
+  // Also passed directly as an event callback by other modules.
+  if (!Array.isArray(indices)) indices = undefined;
   return {
     revision,
     selected: [...selected].map(item => item.id),
     selectedSections: [...selectedSections],
     sectionFocus,
     ...organization.getData(),
-    items: items.map(itemState),
+    indices,
+    items: indices ? indices.map(index => itemState(items[index])) : items.map(itemState),
   };
 }
 
@@ -480,7 +487,7 @@ function itemState(item) {
 
 function changed(before) {
   cancelPendingAutoLayout();
-  undoStack.push(before);
+  undoStack.push(compactHistory(before, items, organization.getData(), itemState));
   if (undoStack.length > 100) undoStack.shift();
   redoStack.length = 0;
   revision = ++revisionCounter;
@@ -490,17 +497,20 @@ function changed(before) {
 function restoreHistory(from, to) {
   const snapshot = from.pop();
   if (!snapshot) return;
-  to.push(historyState());
-  const current = new Map(items.map(item => [item.id, item]));
+  const { indices } = snapshot;
+  to.push(historyState(indices));
+  const current = indices ? null : new Map(items.map(item => [item.id, item]));
   organization.setData(snapshot);
-  const keep = new Set(snapshot.items.map(item => item.id));
-  for (const item of items) if (!keep.has(item.id)) removeReference(item);
-  items.length = 0;
-  for (const data of snapshot.items) {
-    const item = current.get(data.id);
-    if (!item || item.path !== data.path && item.type !== 'text') {
+  if (!indices) {
+    const keep = new Set(snapshot.items.map(item => item.id));
+    for (const item of items) if (!keep.has(item.id)) removeReference(item);
+    items.length = 0;
+  }
+  for (const [index, data] of snapshot.items.entries()) {
+    const item = indices ? items[indices[index]] : current.get(data.id);
+    if (!item || item.type !== data.type || item.path !== data.path && item.type !== 'text') {
       if (item) removeReference(item);
-      addItem(data, undefined, data.id);
+      addItem({ ...data, sourceIndex: libraryPositions.get(data.id) }, undefined, data.id);
       continue;
     }
     const previousOffline = item.offlinePreview;
@@ -521,11 +531,11 @@ function restoreHistory(from, to) {
       item.videoNotePopover.hidden = true;
       renderVideoNotes(item);
     }
-    items.push(item);
+    if (!indices) items.push(item);
     renderItem(item);
   }
-  items.forEach((item, index) => { item.node.style.zIndex = index; });
-  syncSectionMedia(items.filter(item => item.node.hidden));
+  if (!indices) items.forEach((item, index) => { item.node.style.zIndex = index; });
+  syncSectionMedia((indices ? indices.map(i => items[i]) : items).filter(item => item.node.hidden));
   const selection = new Set(snapshot.selected);
   setSelection(items.filter(item => selection.has(item.id)), snapshot.selectedSections);
   if (sectionFocus && !organization.isCollapsed(sectionFocus.id)) {
@@ -549,6 +559,7 @@ function sameSelection(a, b) {
 }
 
 function setSelection(next, sections = []) {
+  imageViewport.invalidate();
   if (layoutGapDrag) finishLayoutGapDrag(false);
   cancelPendingAutoLayout();
   const sectionIds = new Set((typeof sections === 'string' ? [sections] : [...sections]).filter(organization.hasSection));
@@ -579,6 +590,8 @@ function setSelection(next, sections = []) {
   if (former !== single) {
     former?.node.classList.remove('single', 'search-target');
     single?.node.classList.add('single');
+    if (former?.type === 'image') former.node.querySelectorAll('.resize-handle').forEach(handle => handle.remove());
+    if (single?.type === 'image') appendCornerHandles(single.node);
     if (former?.videoNotePopover) former.videoNotePopover.hidden = true;
     playbackChanges.add(former).add(single);
   }
@@ -763,6 +776,9 @@ function applyAutoLayout() {
     commitAutoLayout(request);
     return;
   }
+  // Offscreen members can be detached. An explicit layout command needs the
+  // original aspect ratios even when the selection is larger than the viewport.
+  for (const item of cards) if (autoLayoutImagePending(item)) item.media.loading = 'eager';
   const { left, top, right, bottom } = boundsOf(cards);
   revealAutoLayout({ x: left, y: top, width: right - left, height: bottom - top });
   toast(autoLayoutWaiting, 0);
@@ -1998,6 +2014,7 @@ function applyAdjustment(key, value) {
 }
 
 function syncAdjustView() {
+  imageViewport.invalidate();
   const active = adjustOpen && !document.body.classList.contains('canvas-only');
   for (const item of items) {
     if (item.type !== 'image') continue;
@@ -2711,6 +2728,7 @@ shelf.addEventListener('keydown', event => {
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 function renderView() {
+  imageViewport.cameraChanged();
   if (sectionFocus && !sameCamera(view, sectionFocus.focused)) sectionFocus = undefined;
   if (adjustCamera && !sameCamera(view, adjustCamera.revealed)) adjustCamera = undefined;
   if (videoNoteMenu.matches(':popover-open')) videoNoteMenu.hidePopover();
@@ -2719,9 +2737,10 @@ function renderView() {
   board.style.setProperty('--scale', view.scale);
   renderLayoutGapHandles();
   const gridSize = 22 * (view.scale < 0.75 ? 1 : Math.min(view.scale, 2));
-  board.style.setProperty('--grid', gridSize + 'px');
-  board.style.setProperty('--grid-x', (view.x % gridSize) + 'px');
-  board.style.setProperty('--grid-y', (view.y % gridSize) + 'px');
+  // Grid position belongs to the board. Inherited variables would invalidate
+  // styles on every reference on every pan step.
+  board.style.backgroundSize = gridSize + 'px ' + gridSize + 'px';
+  board.style.backgroundPosition = (view.x % gridSize) + 'px ' + (view.y % gridSize) + 'px';
   const zoomButton = element('zoom');
   const zoomValue = zoomButton.querySelector('span');
   const percent = Math.round(view.scale * 100) + '%';
@@ -2738,6 +2757,11 @@ function renderView() {
     lastVideoPreviewScale = previewScale;
     if (webVideoItems.size) scheduleWebVideoPreviews();
   }
+}
+
+function referenceAt(target, event) {
+  return target?.overviewCards ? overviewTarget(target.overviewCards, worldPoint(screenPoint(event))) :
+    target?.closest('.reference')?.reference;
 }
 
 function screenPoint(event) {
@@ -3061,6 +3085,7 @@ function jumpToSearchResult({ item, note }) {
 }
 
 function renderItemPosition(item) {
+  if (item.type === 'image') imageViewport.moved(item);
   item.node.style.transform = `translate(${item.x}px, ${item.y}px)`;
   if (item.sectionId) organization.invalidate();
   if (selected.has(item)) {
@@ -3193,7 +3218,8 @@ function isXPostLink(link) {
 
 function showMediaError(item, detail) {
   if (isVideo(item)) {
-    marqueeVideoQueue.delete(item);
+    cancelMarqueeVideo(item);
+    cancelIdlePreview(item);
     item.videoFailed = true;
     item.playing = false;
     item.videoControls?.classList.add('preview-failed');
@@ -3371,7 +3397,7 @@ const idleVideoSlots = new Set();
 const parkedVideoPlayers = new Map();
 const marqueeVideoQueue = new Set();
 const nativeVideoStills = new Map();
-const nativeVideoReleases = new Set();
+const nativeVideoReleases = new Map();
 const webVideoPreviewSizes = [192, 256, 384, 512, 700];
 const videoHoverDelay = 100;
 const parkedVideoLifetime = 4000;
@@ -3406,7 +3432,7 @@ function updateWebVideoPreview(item) {
 }
 
 function scheduleWebVideoPreviews() {
-  if (!api.webVideoCanvas || webVideoPreviewUpdate) return;
+  if (!api.webVideoCanvas || document.hidden || webVideoPreviewUpdate) return;
   webVideoPreviewUpdate = requestAnimationFrame(() => {
     webVideoPreviewUpdate = 0;
     webVideoItems.forEach(updateWebVideoPreview);
@@ -3419,8 +3445,14 @@ function needsIdleWebVideo(item) {
     (!poster || poster.complete && !poster.naturalWidth);
 }
 
+function cancelIdlePreview(item) {
+  if (!idleVideoQueue.delete(item) || idleVideoQueue.size || !previewScheduler) return;
+  cancelAnimationFrame(previewScheduler);
+  previewScheduler = null;
+}
+
 function scheduleIdlePreviews() {
-  if (previewScheduler || marqueeVideoQueue.size || !idleVideoQueue.size || idleVideoSlots.size + closingIdlePreviews >= 2) return;
+  if (document.hidden || previewScheduler || marqueeVideoQueue.size || !idleVideoQueue.size || idleVideoSlots.size + closingIdlePreviews >= 2) return;
   previewScheduler = requestAnimationFrame(() => {
     previewScheduler = null;
     while (!marqueeVideoQueue.size && idleVideoQueue.size && idleVideoSlots.size + closingIdlePreviews < 2) {
@@ -3433,13 +3465,44 @@ function scheduleIdlePreviews() {
   });
 }
 
+function cancelMarqueeVideo(item) {
+  if (!marqueeVideoQueue.delete(item) || marqueeVideoQueue.size) return;
+  clearTimeout(marqueeVideoScheduler);
+  marqueeVideoScheduler = null;
+  scheduleIdlePreviews();
+}
+
+// Pick only the two players that can start this tick. Re-evaluate the current
+// camera and keep insertion order for ties without sorting the rest of the board.
+function nearestMarqueeVideos(queue, center) {
+  let first, second;
+  let nearest = Infinity, next = Infinity;
+  for (const item of queue) {
+    if (!item.node.isConnected || item.node.hidden || !item.videoVisible || item.videoFailed ||
+        !item.marqueePlayback || item.videoPaused) {
+      queue.delete(item);
+      continue;
+    }
+    const distance = (item.x + item.width / 2 - center.x) ** 2 + (item.y + item.height / 2 - center.y) ** 2;
+    if (!first || distance < nearest) {
+      second = first;
+      next = nearest;
+      first = item;
+      nearest = distance;
+    } else if (!second || distance < next) {
+      second = item;
+      next = distance;
+    }
+  }
+  return second ? [first, second] : first ? [first] : [];
+}
+
 function scheduleMarqueeVideos() {
-  if (marqueeVideoScheduler || !marqueeVideoQueue.size) return;
+  if (document.hidden || marqueeVideoScheduler || !marqueeVideoQueue.size) return;
   marqueeVideoScheduler = setTimeout(() => {
     marqueeVideoScheduler = null;
-    const center = worldPoint(boardCenter());
-    const distance = item => (item.x + item.width / 2 - center.x) ** 2 + (item.y + item.height / 2 - center.y) ** 2;
-    const batch = [...marqueeVideoQueue].sort((a, b) => distance(a) - distance(b)).slice(0, 2);
+    if (document.hidden) return;
+    const batch = nearestMarqueeVideos(marqueeVideoQueue, worldPoint(boardCenter()));
     if (batch.length) nextMarqueeVideoBatch = performance.now() + marqueeVideoBatchInterval;
     for (const item of batch) {
       marqueeVideoQueue.delete(item);
@@ -3471,6 +3534,10 @@ function closeVideoPlayer(item) {
     return;
   }
   webVideoItems.delete(id);
+  if (!webVideoItems.size && webVideoPreviewUpdate) {
+    cancelAnimationFrame(webVideoPreviewUpdate);
+    webVideoPreviewUpdate = 0;
+  }
   const idle = idleVideoSlots.delete(item);
   if (idle) closingIdlePreviews++;
   (api.closeVideoCanvas ?? api.closeTikTokCanvas)(id).catch(() => {}).finally(() => {
@@ -3513,10 +3580,12 @@ const mediaObserver = new IntersectionObserver(entries => {
 }, { root: board });
 
 function syncSectionMedia(affected) {
+  imageViewport.invalidate();
   for (const item of affected) {
+    if (item.type === 'image') imageViewport.moved(item);
     if (!item.node.isConnected || !item.node.hidden) continue;
     if (isVideo(item)) {
-      item.videoVisible = item.videoHoverReady = item.marqueePlayback = false;
+      item.videoVisible = item.videoHovered = item.videoHoverReady = item.marqueePlayback = false;
       clearTimeout(item.videoHoverTimer);
       syncVideoPlayback(item);
     } else if (item.type === 'model') {
@@ -3565,7 +3634,7 @@ function setWebVideoVisibility(item, visible, active, playing) {
         applySound(item);
         controlVideoCanvas(item, 'play', item.playing);
       }).catch(error => {
-        if (webVideoItems.get(id) === item) failVideoCanvas(item, error.message || String(error));
+        if (webVideoItems.get(id) === item && item.videoCanvasVisible) failVideoCanvas(item, error.message || String(error));
       });
   } else if (wasVisible) {
     if (idleVideoSlots.has(item) || document.hidden) {
@@ -3615,13 +3684,29 @@ function keepNativeVideoStill(item) {
   if (organization.isCollapsed(item.sectionId)) organization.invalidate();
 }
 
+// Equal 4s grace periods keep deadlines in insertion order. One timer covers
+// the whole queue even when a large section leaves the viewport in a single tick.
+function scheduleNativeVideoRelease(minDelay = 0) {
+  if (nativeVideoReleaseBatch || !nativeVideoReleases.size) return;
+  const deadline = nativeVideoReleases.values().next().value;
+  const delay = Math.max(minDelay, Math.ceil(deadline - performance.now()));
+  nativeVideoReleaseBatch = setTimeout(releaseNativeVideos, delay);
+}
+
+function cancelNativeVideoRelease(item) {
+  if (!nativeVideoReleases.delete(item) || nativeVideoReleases.size) return;
+  clearTimeout(nativeVideoReleaseBatch);
+  nativeVideoReleaseBatch = null;
+}
+
 function releaseNativeVideos() {
   nativeVideoReleaseBatch = null;
   for (let count = 0; count < 3 && nativeVideoReleases.size; count++) {
-    const item = nativeVideoReleases.values().next().value;
+    const [item, deadline] = nativeVideoReleases.entries().next().value;
+    if (deadline > performance.now()) break;
     nativeVideoReleases.delete(item);
     const { media } = item;
-    if (!media.hasAttribute('src')) continue;
+    if (!item.node.isConnected || !media.hasAttribute('src')) continue;
     item.resumeVideoAt ??= item.pausedVideoTime ?? media.currentTime;
     keepNativeVideoStill(item);
     media.pause();
@@ -3629,31 +3714,36 @@ function releaseNativeVideos() {
     media.load();
     syncOfflineVideoPoster(item);
   }
-  if (nativeVideoReleases.size) nativeVideoReleaseBatch = setTimeout(releaseNativeVideos, 32);
+  scheduleNativeVideoRelease(32);
 }
 
 function syncNativeVideoSource(item, visible) {
   const { media } = item;
   if (visible || !document.hidden && loopItem === item) {
-    clearTimeout(item.videoReleaseTimer);
-    item.videoReleaseTimer = null;
-    nativeVideoReleases.delete(item);
+    cancelNativeVideoRelease(item);
     if (!media.hasAttribute('src')) {
       const poster = item.cachedPoster || item.thumbnail;
       if (poster) media.poster = poster;
       media.src = item.src;
     }
-  } else if (item.localVideo && media.hasAttribute('src') && !item.videoReleaseTimer && !nativeVideoReleases.has(item)) {
-    item.videoReleaseTimer = setTimeout(() => {
-      item.videoReleaseTimer = null;
-      nativeVideoReleases.add(item);
-      nativeVideoReleaseBatch ||= setTimeout(releaseNativeVideos, 32);
-    }, 4000);
+  } else if (item.localVideo && media.hasAttribute('src') && !nativeVideoReleases.has(item)) {
+    nativeVideoReleases.set(item, performance.now() + 4000);
+    scheduleNativeVideoRelease();
   }
 }
 
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) parkedVideoPlayers.forEach((_, item) => closeVideoPlayer(item));
+  if (document.hidden) {
+    clearTimeout(marqueeVideoScheduler);
+    marqueeVideoScheduler = null;
+    marqueeVideoQueue.clear();
+    cancelAnimationFrame(previewScheduler);
+    previewScheduler = null;
+    idleVideoQueue.clear();
+    cancelAnimationFrame(webVideoPreviewUpdate);
+    webVideoPreviewUpdate = 0;
+    parkedVideoPlayers.forEach((_, item) => closeVideoPlayer(item));
+  }
   syncModelPlayback();
   items.forEach(syncVideoPlayback);
   scheduleAdjustPreviewDetail();
@@ -3662,6 +3752,7 @@ window.addEventListener('resize', scheduleAdjustPreviewDetail);
 
 function removeReference(item) {
   if (item.type === 'image') {
+    imageViewport.remove(item);
     pendingAdjustLayers.delete(item);
     removeAdjustLayer(item);
   }
@@ -3675,14 +3766,14 @@ function removeReference(item) {
   if (item.type === 'website') websiteCards.remove(item);
   item.disposeMedia?.();
   if (isVideo(item)) {
-    marqueeVideoQueue.delete(item);
+    cancelMarqueeVideo(item);
     clearTimeout(item.videoHoverTimer);
     clearTimeout(item.videoCardSeekTimer);
   }
   if (usesVideoCanvas(item)) {
     clearTimeout(item.videoLoadingTimer);
     clearTimeout(item.videoLoadTimeout);
-    idleVideoQueue.delete(item);
+    cancelIdlePreview(item);
     closeVideoPlayer(item);
   }
   item.node.remove();
@@ -3774,6 +3865,15 @@ function referenceSizeLimits() {
   };
 }
 
+function appendCornerHandles(node) {
+  for (const corner of ['nw', 'ne', 'sw', 'se']) {
+    const handle = document.createElement('span');
+    handle.className = 'resize-handle resize-' + corner;
+    handle.dataset.corner = corner;
+    node.append(handle);
+  }
+}
+
 function addItem(data, position, id = ++nextID, sizeLimits) {
   const sectionId = organization.hasSection(data.sectionId) ? data.sectionId : undefined;
   if (data.maxWidth == null || data.maxHeight == null) sizeLimits ??= referenceSizeLimits();
@@ -3832,12 +3932,7 @@ function addItem(data, position, id = ++nextID, sizeLimits) {
     item.imageWindow.append(media);
     node.append(item.imageWindow);
   } else node.append(media);
-  for (const corner of ['nw', 'ne', 'sw', 'se']) {
-    const handle = document.createElement('span');
-    handle.className = 'resize-handle resize-' + corner;
-    handle.dataset.corner = corner;
-    node.append(handle);
-  }
+  if (item.type !== 'image') appendCornerHandles(node);
   if (item.type === 'text') {
     for (const edge of ['n', 'e', 's', 'w']) {
       const handle = document.createElement('span');
@@ -3848,7 +3943,8 @@ function addItem(data, position, id = ++nextID, sizeLimits) {
   }
   node.style.zIndex = items.length;
   items.push(item);
-  world.append(node);
+  if (item.type === 'image') imageViewport.add(item);
+  else world.append(node);
 
   if (item.type === 'text') {
     media.className = 'note-body';
@@ -3944,9 +4040,14 @@ function addItem(data, position, id = ++nextID, sizeLimits) {
       if (api.webVideoCanvas && !/^https?:/i.test(item.path)) media.crossOrigin = 'anonymous';
       if (!item.autoSize) media.loading = 'lazy';
       media.addEventListener('load', () => {
+        if (!onBoard(item)) return;
         if (item.autoSize) {
           const { width, height } = imageViewGeometry(media.naturalWidth, media.naturalHeight, item.imageView);
           initialMediaSize(item, width, height);
+        } else if (item.overview) {
+          // A thumbnail load does not move a card. Preserve the original's
+          // geometry for zoom-in without rescanning the board on each decode.
+          renderImageView(item);
         } else renderItem(item);
         checkPendingAutoLayout(item);
         adjustMediaReady(item);
@@ -4004,8 +4105,7 @@ function addItem(data, position, id = ++nextID, sizeLimits) {
         };
       }
       item.disposeMedia = () => {
-        clearTimeout(item.videoReleaseTimer);
-        nativeVideoReleases.delete(item);
+        cancelNativeVideoRelease(item);
         discardNativeVideoStill(item);
         if (frameCallback !== undefined) media.cancelVideoFrameCallback(frameCallback);
         media.pause();
@@ -4424,6 +4524,9 @@ function clearBoard() {
   setSelection([]);
   for (const item of items) removeReference(item);
   items.length = 0;
+  libraryPositions.clear();
+  if (packageLease) api.releaseBoardMedia?.(packageLease);
+  packageLease = null;
   Object.assign(view, { x: 0, y: 0, scale: 1 });
   boardPath = null;
   revision = 0;
@@ -4456,12 +4559,14 @@ async function open(path) {
 
 function loadBoard(result) {
   clearBoard();
+  packageLease = result.packageLease || null;
   boardPath = result.filePath;
   const scene = result.scene;
   organization.setData(scene);
   Object.assign(view, { x: scene.translate.translateX, y: scene.translate.translateY, scale: scene.currentScale });
   const sizeLimits = referenceSizeLimits();
   for (const item of scene.elements) addItem(item, undefined, undefined, sizeLimits);
+  libraryPositions.opened(items);
   renderView();
   if (result.importedPureRef) {
     fit(items);
@@ -4473,7 +4578,8 @@ function loadBoard(result) {
     return;
   }
   refreshDirty();
-  if (scene.skipped) toast(scene.skipped + ' unsupported reference(s) could not be loaded.');
+  if (scene.skipped) toast(scene.skipped + ' ' + (scene.skipped === 1 ? 'card' : 'cards') +
+    ' skipped. Save will create a copy.');
 }
 
 async function recoverBoard(id) {
@@ -4483,10 +4589,11 @@ async function recoverBoard(id) {
     const result = await api.openRecovery(id);
     if (!result) return false;
     loadBoard(result);
-    boardRecovery.restored(id);
+    // A partial save cannot replace the original recovery snapshot.
+    if (!result.scene.skipped) boardRecovery.restored(id);
     revision = ++revisionCounter;
     refreshDirty();
-    toast('Recovery copy opened. Save it as a new board.');
+    if (!result.scene.skipped) toast('Recovery copy opened. Save it as a new board.');
     return true;
   } finally {
     busy = false;
@@ -4506,7 +4613,7 @@ async function save(saveAs = false) {
   }
   if (!result) return;
   boardPath = result;
-  savedItems.forEach((item, index) => { item.sourceIndex = index; });
+  libraryPositions.saved(savedItems, items);
   savedRevision = snapshotRevision;
   if (revision === savedRevision) boardRecovery.saved();
   refreshDirty();
@@ -4874,7 +4981,7 @@ board.addEventListener('pointerdown', event => {
   if (editingNote) finishNote();
   board.focus({ preventScroll: true });
   const point = screenPoint(event);
-  const item = event.target.closest('.reference')?.reference;
+  const item = referenceAt(event.target, event);
   const individual = item && selectionUnitKey(item) && !event.shiftKey && (event.ctrlKey || event.metaKey);
   const additive = !individual && (event.shiftKey || event.ctrlKey || event.metaKey);
   const { corner, edge, selectionCorner } = event.target.dataset;
@@ -5369,7 +5476,7 @@ board.addEventListener('pointerup', event => {
     return;
   }
   if (target?.closest('button, [contenteditable], .video-card-controls, .video-note-popover, .model-canvas.orbiting')) return;
-  const item = target?.closest('.reference')?.reference;
+  const item = referenceAt(target, event);
   if (!item || !selected.has(item)) return;
   if (lastClickItem === item && performance.now() - lastClickAt < 340) {
     if (selected.size !== 1) setSelection([item]);
@@ -5436,7 +5543,7 @@ board.addEventListener('contextmenu', event => {
   }
   const target = document.elementFromPoint(event.clientX, event.clientY) || event.target;
   if (target.closest('#loop-panel, [contenteditable], .model-canvas.orbiting, .model-actions, .video-card-controls, .video-note-popover, .tool-shelf, .selection-style')) return;
-  const item = target.closest('.reference')?.reference;
+  const item = referenceAt(target, event);
   const section = target.closest('.section-handle, .section-edge, .section-cover, .section-toggle')?.dataset.section;
   if (section && !selectedSections.has(section)) organization.selectSection(section);
   else if (item && (selectedSection || !selected.has(item))) setSelection(includeGroups([item]));
@@ -6324,13 +6431,13 @@ function syncVideoPlayback(item) {
     marqueeVideoQueue.add(item);
     scheduleMarqueeVideos();
   } else {
-    marqueeVideoQueue.delete(item);
+    cancelMarqueeVideo(item);
   }
   const active = focused || wantsMarquee && item.marqueeBatchReady;
   if (usesVideoCanvas(item)) {
     const wantsIdle = visible && !active &&
       (!wantsMarquee && !item.videoHovered || idleVideoSlots.has(item)) && needsIdleWebVideo(item);
-    if (!wantsIdle) idleVideoQueue.delete(item);
+    if (!wantsIdle) cancelIdlePreview(item);
     if (active) releaseIdleSlot(item);
     const showIdle = wantsIdle && idleVideoSlots.has(item);
     setWebVideoVisibility(item, active || showIdle, active, active && !item.videoPaused);
@@ -6652,7 +6759,7 @@ function showPaletteOptions(item) {
   element('palette-status').hidden = true;
   const refresh = element('palette-refresh');
   element('palette-remove').onclick = () => {
-    if (!item.node.isConnected || !item.palette?.length) return;
+    if (!onBoard(item) || !item.palette?.length) return;
     const before = historyState();
     item.extractingPalette = null;
     item.palette = undefined;
@@ -6698,7 +6805,7 @@ async function extractPalette(item) {
   toast('Extracting image colors…', 0);
   try {
     const colors = paletteColors(await palettePixels(item));
-    if (!item.node.isConnected || item.extractingPalette !== request) return;
+    if (!onBoard(item) || item.extractingPalette !== request) return;
     if (!colors.length) throw new Error('The image has no visible colors.');
     if (colors.join() !== item.palette?.join()) {
       const before = historyState();
@@ -7554,8 +7661,8 @@ async function run(action, value) {
   if (layoutGapDrag) finishLayoutGapDrag(false);
   if (action !== 'auto-layout') cancelPendingAutoLayout();
   if (editingNote && action !== 'note-edit') finishNote();
-  const onBoard = ['new', 'open', 'open-path', 'save', 'save-as', 'media', 'drop', 'paste', 'repeat-action'];
-  if (onBoard.includes(action)) busy = true;
+  const boardActions = ['new', 'open', 'open-path', 'save', 'save-as', 'media', 'drop', 'paste', 'repeat-action'];
+  if (boardActions.includes(action)) busy = true;
   const single = selected.size === 1 ? selected.values().next().value : null;
   try {
     switch (action) {
@@ -7778,7 +7885,7 @@ async function run(action, value) {
   } catch (error) {
     toast(String(error.message || error).replace(/^Error invoking remote method '[^']+': Error: /, ''));
   } finally {
-    if (onBoard.includes(action)) busy = false;
+    if (boardActions.includes(action)) busy = false;
   }
 }
 

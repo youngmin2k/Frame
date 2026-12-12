@@ -291,7 +291,7 @@ function imageAdjustmentSource(item) {
     entry.pending = exportCardSource(item, null, probe).then(source => {
       entry.source = source;
       entry.pending = null;
-      if (item.adjustNetworkSource === entry && item.node.isConnected) {
+      if (item.adjustNetworkSource === entry && onBoard(item)) {
         syncAdjustLayer(item);
         adjustMediaReady(item);
       }
@@ -371,7 +371,10 @@ function syncAdjustLayer(item) {
 
 async function adjustedImageSource(item) {
   if (!item?.adjustments || isAnimatedAdjustmentImage(item)) return null;
-  if (!item.media?.naturalWidth) await item.media?.decode().catch(() => {});
+  if (item.media && !item.media.naturalWidth) {
+    item.media.loading = 'eager';
+    await item.media.decode().catch(() => {});
+  }
   const source = imageAdjustmentSource(item) || await item.adjustNetworkSource?.pending;
   if (!source) return null;
   try {

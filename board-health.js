@@ -81,6 +81,10 @@ function createBoardRecovery(dialog, { api, getRevision, isDirty, snapshot, titl
   let pending = false;
   let epoch = 0;
   let lastRevision = null;
+  const saveDelay = 4500;
+  const retryDelays = [4500, 9000, 18000];
+  let failedRevision = null;
+  let failures = 0;
   let hasDraft = false;
   let origin = null;
   let queue = Promise.resolve();
@@ -97,29 +101,48 @@ function createBoardRecovery(dialog, { api, getRevision, isDirty, snapshot, titl
       if (timer || hasDraft) reset();
       return;
     }
-    if (timer || pending || getRevision() === lastRevision) return;
+    if (failures && getRevision() !== failedRevision) {
+      // New edits get their own attempts without waiting for an old backoff.
+      clearTimeout(timer);
+      timer = 0;
+      failures = 0;
+      failedRevision = null;
+    }
+    if (timer || pending || getRevision() === lastRevision || failures > retryDelays.length) return;
     timer = setTimeout(() => {
       timer = 0;
-      if (!isDirty()) return;
+      if (!isDirty() || getRevision() === lastRevision) return;
       const current = epoch;
       const revision = getRevision();
-      const scene = snapshot();
-      const name = title();
       pending = true;
       hasDraft = true;
-      enqueue(() => current === epoch ? api.writeRecovery(name, scene) : undefined)
-        .catch(error => { if (current === epoch) onError('Recovery could not save: ' + (error.message || error)); })
+      enqueue(async () => {
+        if (current !== epoch || revision !== getRevision()) return;
+        await api.writeRecovery(title(), snapshot());
+        if (current !== epoch) return;
+        lastRevision = revision;
+        failedRevision = null;
+        failures = 0;
+      })
+        .catch(error => {
+          if (current !== epoch || revision !== getRevision()) return;
+          failedRevision = revision;
+          failures++;
+          if (failures === 1) onError('Recovery will retry. ' + (error?.message || error));
+          if (failures > retryDelays.length) onError('Recovery failed. Save your board manually.');
+        })
         .finally(() => {
           pending = false;
-          if (current === epoch) lastRevision = revision;
           update();
         });
-    }, 4500);
+    }, failures ? retryDelays[failures - 1] : saveDelay);
   }
 
   function reset() {
     epoch++;
     lastRevision = null;
+    failedRevision = null;
+    failures = 0;
     clearTimeout(timer);
     timer = 0;
     if (!available || !hasDraft) return;

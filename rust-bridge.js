@@ -69,6 +69,7 @@
     getPlayerOrigin: () => request('origin'),
     selectBoard: () => call('select-board'),
     openBoard: path => call('open-board', { path }),
+    releaseBoardMedia: lease => request('release-board-media', { lease }).catch(() => {}),
     chooseLibraryFolder: () => request('library-folder'),
     scanLibrary: () => request('library-scan'),
     libraryThumbnail: ({ board, index }) => request('library-thumbnail', { board, index }),

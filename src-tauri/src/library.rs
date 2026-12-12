@@ -57,6 +57,17 @@ impl Stamp {
 struct Board {
     stamp: Stamp,
     entries: Vec<Entry>,
+    packaged: bool,
+    preview_paths: HashMap<usize, Box<str>>,
+}
+
+impl Board {
+    fn position(&self, index: usize) -> Option<usize> {
+        // Entries retain the original element index, including gaps from unsupported cards.
+        self.entries
+            .binary_search_by_key(&index, |entry| entry.index)
+            .ok()
+    }
 }
 
 #[derive(Serialize)]
@@ -215,9 +226,7 @@ impl Library {
             .boards
             .get(&path)
             .ok_or("Refresh the library to find this board.")?;
-        if Stamp::read(&path).map_err(err)? != board.stamp
-            || !board.entries.iter().any(|entry| entry.index == index)
-        {
+        if Stamp::read(&path).map_err(err)? != board.stamp || board.position(index).is_none() {
             return Err("This board has changed. Refresh the library and try again.".into());
         }
         Ok(path)
@@ -246,13 +255,11 @@ impl Library {
     ) -> Result<Option<String>, String> {
         let path = self.reference(path, index)?;
         let board = &self.boards[&path];
-        if let Some(text) = board
-            .entries
-            .iter()
-            .find(|entry| entry.index == index)
-            .and_then(|entry| entry.ocr.clone())
-        {
-            return Ok(Some(text));
+        let position = board
+            .position(index)
+            .ok_or("Refresh the library to find this reference.")?;
+        if let Some(text) = &board.entries[position].ocr {
+            return Ok(Some(text.clone()));
         }
         let text = match self.image(&path, index) {
             Some(image) => {
@@ -275,9 +282,7 @@ impl Library {
                 .boards
                 .get_mut(&path)
                 .ok_or("Refresh the library to find this board.")?;
-            if let Some(entry) = board.entries.iter_mut().find(|entry| entry.index == index) {
-                entry.ocr = Some(text.clone());
-            }
+            board.entries[position].ocr = Some(text.clone());
             if fs::create_dir_all(&self.ocr_cache).is_ok() {
                 let _ = fs::write(path_cache, text);
             }
@@ -286,28 +291,20 @@ impl Library {
     }
 
     fn image(&self, board: &Path, index: usize) -> Option<image::DynamicImage> {
-        let (manifest, packaged) = board_bundle::manifest(board).ok()?;
-        let item = manifest["elements"].get(index)?;
-        let bytes = if let Some(data) = scene::offline_preview(&item["offlinePreview"]) {
-            inline_image(data)?
+        let indexed = self.boards.get(board)?;
+        let bytes = if let Some(path) = indexed.preview_paths.get(&index) {
+            self.image_file(board, path, indexed.packaged)?
         } else {
-            let path = item["path"].as_str()?;
-            if path.starts_with("data:image/") {
+            // Keep large inline previews out of the long-lived search index.
+            let (manifest, packaged) = board_bundle::manifest(board).ok()?;
+            let item = manifest["elements"].get(index)?;
+            let path = item["path"].as_str().unwrap_or_default();
+            if let Some(data) = scene::offline_preview(&item["offlinePreview"]) {
+                inline_image(data)?
+            } else if path.starts_with("data:image/") {
                 inline_image(path)?
-            } else if item["type"] == "image" && packaged {
-                board_bundle::read_asset(board, path, MAX_IMAGE_BYTES).ok()?
             } else if item["type"] == "image" && scene::web_url(path).is_none() {
-                let path = board.parent()?.join(path).canonicalize().ok()?;
-                if !path.starts_with(self.root.as_ref()?) {
-                    return None;
-                }
-                let file = File::open(path).ok()?;
-                if file.metadata().ok()?.len() > MAX_IMAGE_BYTES {
-                    return None;
-                }
-                let mut data = Vec::new();
-                file.take(MAX_IMAGE_BYTES).read_to_end(&mut data).ok()?;
-                data
+                self.image_file(board, path, packaged)?
             } else {
                 return None;
             }
@@ -321,6 +318,23 @@ impl Library {
         limits.max_alloc = Some(96 * 1024 * 1024);
         reader.limits(limits);
         reader.decode().ok()
+    }
+
+    fn image_file(&self, board: &Path, path: &str, packaged: bool) -> Option<Vec<u8>> {
+        if packaged {
+            return board_bundle::read_asset(board, path, MAX_IMAGE_BYTES).ok();
+        }
+        let path = board.parent()?.join(path).canonicalize().ok()?;
+        if !path.starts_with(self.root.as_ref()?) {
+            return None;
+        }
+        let file = File::open(path).ok()?;
+        if file.metadata().ok()?.len() > MAX_IMAGE_BYTES {
+            return None;
+        }
+        let mut data = Vec::new();
+        file.take(MAX_IMAGE_BYTES).read_to_end(&mut data).ok()?;
+        Some(data)
     }
 }
 
@@ -350,7 +364,7 @@ fn trimmed(value: &str, length: usize) -> String {
 }
 
 fn read_board(path: &Path, stamp: Stamp, cache: &Path) -> Result<Board, String> {
-    let (data, _) = board_bundle::manifest(path)?;
+    let (data, packaged) = board_bundle::manifest(path)?;
     if data["format"]
         .as_str()
         .is_some_and(|format| format != "frame")
@@ -368,6 +382,7 @@ fn read_board(path: &Path, stamp: Stamp, cache: &Path) -> Result<Board, String> 
             ))
         })
         .collect();
+    let mut preview_paths = HashMap::new();
     let entries = values
         .iter()
         .enumerate()
@@ -426,8 +441,12 @@ fn read_board(path: &Path, stamp: Stamp, cache: &Path) -> Result<Board, String> 
                     180,
                 )
             };
-            let preview = scene::offline_preview(&entry["offlinePreview"]).is_some()
+            let offline = scene::offline_preview(&entry["offlinePreview"]).is_some();
+            let preview = offline
                 || (kind == "image" && (from_clipboard || scene::web_url(source_path).is_none()));
+            if preview && !offline && !from_clipboard && source_path.len() <= 1024 {
+                preview_paths.insert(index, Box::from(source_path));
+            }
             let ocr = preview
                 .then(|| fs::read_to_string(cache_path(cache, path, stamp, index)).ok())
                 .flatten();
@@ -468,5 +487,78 @@ fn read_board(path: &Path, stamp: Stamp, cache: &Path) -> Result<Board, String> 
         })
         .take(MAX_REFERENCES)
         .collect();
-    Ok(Board { stamp, entries })
+    Ok(Board {
+        stamp,
+        entries,
+        packaged,
+        preview_paths,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn thumbnails_follow_sparse_indices_and_reject_changed_boards() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("References.frame");
+        let asset = dir.path().join("asset.png");
+        image::DynamicImage::new_rgb8(12, 12).save(&asset).unwrap();
+        board_bundle::save(
+            &path,
+            json!({"elements":[{"type":"unknown","path":"https://example.org/other"}, {"type":"image","path":asset}]}),
+            &HashSet::from([asset]),
+        )
+        .unwrap();
+        let mut library = Library::new(dir.path());
+        library.set_root(dir.path()).unwrap();
+        let scan = library.scan().unwrap();
+        assert_eq!(scan.entries.len(), 1);
+        let board = &library.boards[&scan.entries[0].board];
+        assert!(board.packaged && board.preview_paths.contains_key(&1));
+        assert!(library.thumbnail(&path, 0).is_err());
+        assert!(library.thumbnail(&path, 1).unwrap().is_some());
+        fs::write(&path, r#"{"elements":[]}"#).unwrap();
+        assert!(library.thumbnail(&path, 1).is_err());
+        assert!(library.scan().unwrap().entries.is_empty());
+    }
+
+    #[test]
+    fn local_paths_stay_in_root_and_inline_previews_win() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("library");
+        fs::create_dir(&root).unwrap();
+        let path = root.join("Photos.frame");
+        let asset = root.join("asset.png");
+        image::DynamicImage::new_rgb8(12, 12).save(&asset).unwrap();
+        fs::copy(&asset, dir.path().join("outside.png")).unwrap();
+        let pasted = format!(
+            "data:image/png;base64,{}",
+            STANDARD.encode(fs::read(asset).unwrap())
+        );
+        let preview = "data:image/webp;base64,UklGRjgAAABXRUJQVlA4ICwAAACwAQCdASoQAAkAAUAmJaACdLoABGaAAP7vdtfxbSOhU6v/npn9bfx/4yAAAA==";
+        fs::write(
+            &path,
+            json!({"elements":[
+                {"type":"image","path":"asset.png"},
+                {"type":"image","path":"../outside.png"},
+                {"type":"image","path":"missing.png","offlinePreview":preview},
+                {"type":"image","path":pasted}
+            ]})
+            .to_string(),
+        )
+        .unwrap();
+        let mut library = Library::new(dir.path());
+        library.set_root(&root).unwrap();
+        let scan = library.scan().unwrap();
+        let board = &library.boards[&scan.entries[0].board];
+        assert_eq!(board.preview_paths.len(), 2);
+        assert!(!board.packaged);
+        assert!(library.thumbnail(&path, 0).unwrap().is_some());
+        assert!(library.thumbnail(&path, 1).unwrap().is_none());
+        assert!(library.thumbnail(&path, 2).unwrap().is_some());
+        assert!(library.thumbnail(&path, 3).unwrap().is_some());
+    }
 }

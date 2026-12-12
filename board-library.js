@@ -1,5 +1,28 @@
 'use strict';
 
+function indexLibraryEntry(entry) {
+  const board = entry.board.split(/[\\/]/).at(-1)?.replace(/\.frame$/i, '') || entry.board;
+  return {
+    entry, board,
+    title: normalizeSearchText(entry.title),
+    metadata: normalizeSearchText([entry.title, board, entry.section, entry.source, entry.notes, ...entry.tags].join(' ')),
+    text: normalizeSearchText(entry.ocr || ''),
+  };
+}
+
+function findLibraryMatches(entries, query, terms) {
+  if (!query) return entries;
+  // Four stable buckets preserve board order without allocating a result object per hit.
+  const exact = [], title = [], metadata = [], recognized = [];
+  for (const row of entries) {
+    if (row.title === query) exact.push(row);
+    else if (terms.every(term => row.title.includes(term))) title.push(row);
+    else if (terms.every(term => row.metadata.includes(term))) metadata.push(row);
+    else if (row.text && terms.every(term => row.metadata.includes(term) || row.text.includes(term))) recognized.push(row);
+  }
+  return exact.concat(title, metadata, recognized);
+}
+
 function createLibraryDialog(dialog, { api, setIcon, goTo, add, notify }) {
   const field = name => dialog.querySelector('#library-' + name);
   const input = field('query');
@@ -10,15 +33,16 @@ function createLibraryDialog(dialog, { api, setIcon, goTo, add, notify }) {
   let directory;
   let entries = [];
   let matches = [];
+  let terms = [];
   let active = 0;
   let loading = false;
   let working = false;
   let recognizing = false;
   let recognizeTimer;
+  let refreshTimer;
   let revision = 0;
   let ocrUnavailable = false;
 
-  const boardLabel = path => path.split(/[\\/]/).at(-1)?.replace(/\.frame$/i, '') || path;
   const entryKey = entry => entry.board + '\0' + entry.index;
 
   function thumbnail(entry) {
@@ -50,7 +74,7 @@ function createLibraryDialog(dialog, { api, setIcon, goTo, add, notify }) {
 
   function render() {
     const start = Math.floor(active / pageSize) * pageSize;
-    const rows = matches.slice(start, start + pageSize).map(({ entry, detail }, offset) => {
+    const rows = matches.slice(start, start + pageSize).map(({ entry, board: label, text }, offset) => {
       const index = start + offset;
       const row = document.createElement('li');
       row.id = 'library-result-' + index;
@@ -68,7 +92,8 @@ function createLibraryDialog(dialog, { api, setIcon, goTo, add, notify }) {
       kind.textContent = searchItemLabels[entry.kind] || 'Reference';
       const board = document.createElement('small');
       board.className = 'search-result-detail';
-      board.textContent = [boardLabel(entry.board), entry.section, detail].filter(Boolean).join(' · ');
+      const detail = terms.some(term => text.includes(term)) ? searchExcerpt(entry.ocr, terms) : '';
+      board.textContent = [label, entry.section, detail].filter(Boolean).join(' · ');
       row.append(thumbnail(entry), name, kind, board);
       return row;
     });
@@ -88,41 +113,41 @@ function createLibraryDialog(dialog, { api, setIcon, goTo, add, notify }) {
   }
 
   function search(preserve = false) {
-    const chosen = preserve && matches[active]?.entry;
+    clearTimeout(refreshTimer);
+    refreshTimer = undefined;
+    const chosen = preserve && matches[active];
     const query = normalizeSearchText(input.value.trim());
-    const terms = query ? query.split(/\s+/u) : [];
-    matches = entries.flatMap(entry => {
-      const name = normalizeSearchText(entry.title);
-      const meta = normalizeSearchText([entry.title, boardLabel(entry.board), entry.section, entry.source, entry.notes, ...entry.tags].join(' '));
-      const text = normalizeSearchText(entry.ocr || '');
-      if (!terms.every(term => meta.includes(term) || text.includes(term))) return [];
-      const rank = !query || name === query ? 0 : terms.every(term => name.includes(term)) ? 1 : terms.every(term => meta.includes(term)) ? 2 : 3;
-      const detail = terms.some(term => text.includes(term)) ? searchExcerpt(entry.ocr, terms) : '';
-      return [{ entry, rank, detail }];
-    }).sort((a, b) => a.rank - b.rank);
-    active = chosen ? Math.max(0, matches.findIndex(result => result.entry === chosen)) : 0;
+    terms = query ? query.split(/\s+/u) : [];
+    matches = findLibraryMatches(entries, query, terms);
+    active = chosen ? Math.max(0, matches.indexOf(chosen)) : 0;
     render();
   }
 
   async function readText() {
-    if (!api.libraryOcr || recognizing || ocrUnavailable || loading || !entries.some(entry => entry.preview && entry.ocr == null)) return;
+    if (!api.libraryOcr || recognizing || ocrUnavailable || loading || !entries.some(({ entry }) => entry.preview && entry.ocr == null)) return;
     const current = revision;
     recognizing = true;
     render();
     try {
-      for (const entry of entries) {
+      for (const row of entries) {
         if (current !== revision || !dialog.open || !input.value.trim()) break;
+        const { entry } = row;
         if (!entry.preview || entry.ocr != null) continue;
         const text = await api.libraryOcr(entry).catch(() => '');
+        if (current !== revision || !dialog.open) break;
         if (text === null) { ocrUnavailable = true; break; }
         entry.ocr = text;
-        if (text && current === revision && dialog.open) search(true);
+        row.text = normalizeSearchText(text);
+        if (!refreshTimer && terms.some(term => row.text.includes(term))) {
+          refreshTimer = setTimeout(() => search(true), 120);
+        }
         await new Promise(resolve => setTimeout(resolve, 24));
       }
     } finally {
       recognizing = false;
       if (dialog.open) {
-        render();
+        if (refreshTimer) search(true);
+        else render();
         if (current !== revision && input.value.trim()) scheduleText();
       }
     }
@@ -138,12 +163,14 @@ function createLibraryDialog(dialog, { api, setIcon, goTo, add, notify }) {
     loading = true;
     revision++;
     clearTimeout(recognizeTimer);
+    clearTimeout(refreshTimer);
+    refreshTimer = undefined;
     render();
     try {
       const result = await (pick ? api.chooseLibraryFolder() : api.scanLibrary());
       if (!result) return;
       directory = result.root;
-      entries = result.entries;
+      entries = result.entries.map(indexLibraryEntry);
       thumbs.clear();
       const folder = field('folder');
       folder.hidden = field('refresh').hidden = !directory;
@@ -202,7 +229,12 @@ function createLibraryDialog(dialog, { api, setIcon, goTo, add, notify }) {
   field('next').addEventListener('click', () => move(1));
   field('open').addEventListener('click', () => void use(goTo));
   field('add').addEventListener('click', () => void use(add));
-  dialog.addEventListener('close', () => { revision++; clearTimeout(recognizeTimer); });
+  dialog.addEventListener('close', () => {
+    revision++;
+    clearTimeout(recognizeTimer);
+    clearTimeout(refreshTimer);
+    refreshTimer = undefined;
+  });
 
   return { open() {
     if (!api.scanLibrary || dialog.open) return;

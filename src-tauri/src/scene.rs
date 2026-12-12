@@ -378,12 +378,13 @@ pub fn platform_video_page(url: &Url) -> Option<(&'static str, Url)> {
 }
 
 pub fn describe(value: &str, hint: Option<&str>, directory: Option<&Path>) -> Option<Media> {
+    // An existing note can keep its size and fill after the last character is deleted.
+    if hint == Some("text") {
+        return Some(Media::new("text", value, "Note"));
+    }
     let input = value.trim();
     if input.is_empty() {
         return None;
-    }
-    if hint == Some("text") {
-        return Some(Media::new("text", value, "Note"));
     }
     if input.starts_with("data:image/") {
         let mut media = Media::new("image", input, "Pasted image");
@@ -464,10 +465,16 @@ pub fn items(
     if value.get("version").and_then(Value::as_u64).unwrap_or(1) > 1 {
         return Err("This board requires a newer version of Frame.".into());
     }
-    Ok(entries
-        .iter()
-        .enumerate()
-        .filter_map(|(index, entry)| {
+    // Local file metadata and per-card parsing are independent. Partition
+    // large boards by source position and merge in order, including omissions.
+    let workers = if entries.len() >= 1024 {
+        std::thread::available_parallelism().map_or(1, usize::from).min(4)
+    } else {
+        1
+    };
+    let read = |offset: usize, batch: &[Value]| {
+        batch.iter().enumerate().filter_map(|(slot, entry)| {
+            let index = offset + slot;
             let kind = entry.get("type").and_then(Value::as_str);
             let provider = entry["path"].as_str().and_then(|path| {
                 crate::pinterest::saved_pin(entry, path)
@@ -678,14 +685,76 @@ pub fn items(
                 }
             }
             Some((result, media))
-        })
-        .collect())
+        }).collect::<Vec<_>>()
+    };
+    if workers == 1 {
+        return Ok(read(0, entries));
+    }
+    std::thread::scope(|scope| {
+        let size = entries.len().div_ceil(workers);
+        let mut tasks = Vec::new();
+        for (i, batch) in entries.chunks(size).enumerate() {
+            let start = i * size;
+            let task = std::thread::Builder::new().spawn_scoped(scope, move || read(start, batch));
+            tasks.push((task, start, batch));
+        }
+        let mut output = Vec::with_capacity(entries.len());
+        for (task, start, batch) in tasks {
+            output.extend(match task {
+                Ok(handle) => handle.join().map_err(|_| "Board parsing was interrupted.")?,
+                Err(_) => read(start, batch),
+            });
+        }
+        Ok(output)
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn large_boards_preserve_source_order_and_indices_across_skipped_cards() {
+        let entries: Vec<_> = (0..4099)
+            .map(|i| if i % 17 == 0 { json!({}) } else { json!({"type":"text","path":i.to_string()}) })
+            .collect();
+        let board = json!({"elements":entries});
+        let loaded = items(&board, None).unwrap();
+        let expected: Vec<_> = (0..4099).filter(|i| i % 17 != 0).collect();
+        assert_eq!(loaded.len(), expected.len());
+        for ((item, _), index) in loaded.iter().zip(expected) {
+            assert_eq!(item["sourceIndex"], index);
+            assert_eq!(item["path"], index.to_string());
+        }
+    }
+
+    #[test]
+    fn empty_notes_round_trip_with_their_style_but_empty_media_are_skipped() {
+        let board = json!({"elements":[
+            {"type":"text","path":"","noteFill":"#aabbcc","textColor":"#112233","width":120,"height":60},
+            {"type":"image","path":" "},
+            {"type":"text","path":"  ","textSize":25,"textBold":true}
+        ]});
+        let loaded = items(&board, None).unwrap();
+        assert_eq!(loaded.len(), 2);
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("notes.frame");
+        let notes: Vec<_> = loaded.into_iter().map(|(note, _)| note).collect();
+        crate::board_bundle::save(&file, json!({"elements":notes}), &Default::default()).unwrap();
+        let (saved, _) = crate::board_bundle::open(&file, folder.path()).unwrap();
+        let restored = items(&saved, None).unwrap();
+        assert_eq!(restored.len(), 2);
+        let first = &restored[0].0;
+        assert_eq!(first["path"], "");
+        assert_eq!(first["noteFill"], "#aabbcc");
+        assert_eq!(first["textColor"], "#112233");
+        assert_eq!(first["width"], 120.0);
+        assert_eq!(first["height"], 60.0);
+        assert_eq!(restored[1].0["path"], "  ");
+        assert_eq!(restored[1].0["textSize"], 25.0);
+        assert_eq!(restored[1].0["textBold"], true);
+    }
 
     #[test]
     fn detects_image_signatures_and_audio_ogg_without_losing_generic_files() {
