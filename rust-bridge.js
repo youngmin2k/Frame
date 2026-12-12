@@ -63,7 +63,7 @@
     webVideoCanvas: true,
     overviewImages: paths => core.invoke('overview_images', { paths }),
     getWindowState: () => request('window-state'),
-    setOverlay: navigator.platform.startsWith('Win') ? (opacity, pass) => request('window-overlay', { opacity, pass }) : null,
+    setOverlay: (opacity, pass) => request('window-overlay', { opacity, pass }),
     onOverlayReset: callback => event.listen('frame-overlay-reset', callback),
     getWindowBounds: () => request('window-bounds'),
     moveWindow: (x, y) => request('window-move', { x, y }),
@@ -137,7 +137,7 @@
         for (;;) {
           const { done, value } = await reader.read();
           if (done) break;
-          if (position + value.byteLength > limit) throw new Error('The original exceeds the 512 MB download limit.');
+          if (position + value.byteLength > limit) throw new Error('Above 512 MiB. Download in your browser and add the local file.');
           for (let offset = 0; offset < value.byteLength; offset += 1024 * 1024) {
             const data = value.slice(offset, offset + 1024 * 1024);
             await writeMediaChunk(id, position, data.buffer);
@@ -232,4 +232,16 @@
     onVideoCanvasStatus: callback => event.listen('frame-web-video-status', ({ payload }) => callback(payload.id, payload.status)),
     openVideoPanel: link => request('web-video-panel', { link }),
   };
+
+  // Mirror the native cfg(windows) adapters. Feature detection here is for
+  // discoverability only. Rust enforces permissions and validates every file.
+  if (!navigator.platform.startsWith('Win')) {
+    for (const name of [
+      'setOverlay', 'onOverlayReset', 'recognizeCardText', 'libraryOcr',
+      'captureWebsite', 'openWebsiteSession', 'controlWebsiteSession', 'websiteSessionFrame',
+      'pickScreenColor', 'dragOriginalFiles', 'captureVideoCanvas', 'captureRemoteVideoFrame',
+      'backgroundModelStatus', 'downloadBackgroundModel', 'removeBackground', 'onBackgroundProgress',
+      'associateBoards', 'installedRelease', 'checkUpdate', 'installUpdate',
+    ]) delete window.frame[name];
+  }
 })();

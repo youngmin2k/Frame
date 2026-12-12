@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 import time
 
-from fixtures import CASES, generate, jpeg, verify_copy
+from fixtures import CASES, generate, jpeg, verify_copy, legacy_boards
 
 try:
     import psutil
@@ -41,10 +41,12 @@ GUARD = '''    match action.as_str() {
             let root = std::env::current_dir().map_err(err)?;
             let path = Path::new(input(&payload, "path"));
             let valid = if action == "open-board" {
-                path == root.join("source.frame") || path == root.join("saved.frame")
+                path == root.join("source.frame") || path == root.join("saved.frame") ||
+                    path == root.join("legacy.purgif") || path == root.join("legacy.frame") ||
+                    path == root.join("converted.frame")
             } else {
                 payload["saveAs"] == false &&
-                    (path == root.join("saved.frame") || path == root.join("rejected.frame"))
+                    (path == root.join("saved.frame") || path == root.join("rejected.frame") || path == root.join("converted.frame"))
             };
             if !valid { return Err("Only synthetic benchmark boards are available.".into()); }
         }
@@ -262,7 +264,16 @@ def main():
         print("Generating", name, flush=True)
         generate(home, name)
         for _ in range(args.repeat):
+            if name == "100":
+                legacy_boards(home)
+                originals = {p: p.read_bytes() for p in home.glob("legacy.*")}
             execute(home, name, args)
+            if name == "100":
+                for path, expected in originals.items():
+                    if path.read_bytes() != expected:
+                        raise RuntimeError("Legacy input changed")
+                    path.unlink()
+                (home / "converted.frame").unlink()
         (home / "source.frame").unlink()
 
 

@@ -38,6 +38,32 @@ def video(directory, resolution):
     return data
 
 
+def legacy_boards(directory):
+    group = "399018de-9332-4b7f-8ffe-4cc98b364611"
+    layout = "34df35be-6cd7-4b62-9b27-91749f1b96ae"
+    section = "23ca3422-a8fe-45df-89ac-5c10d8d365e6"
+    def card(kind, path, x, **options):
+        return dict(type=kind, path=path, x=x, y=40, width=180, height=100, **options)
+    import base64
+    image = "data:image/jpeg;base64," + base64.b64encode(jpeg(313)).decode()
+    old = dict(elements=[card("dataURL", image, 0), card("text", "Đèn vàng", 240)])
+    (directory / "legacy.purgif").write_text(json.dumps(old), encoding="utf8")
+    scene = dict(format="frame", version=1, currentScale=0.75,
+                 translate=dict(translateX=25,translateY=12),
+                 sections=[dict(id=section, name="Study", collapsed=True, color="#8b5cf6",
+                                box=dict(x=0,y=0,width=480,height=260))],
+                 savedViews=[dict(id=group, name="Camera", x=415, y=42, scale=1.25)],
+                 elements=[
+        card("text", "Đèn vàng", 20, noteFill="#ffe813", textSize=19, sectionId=section, groupId=group),
+        card("drawing", "", 230, points=[[0,0],[1,1]], shape="rectangle", cornerRadius=13,
+             lineWidth=3, stroke="#112233", fill="#8b5cf6", sectionId=section, groupId=group),
+        card("image", image, 520, layoutId=layout, layoutGap=14, tags=["Light"],
+             imageView=dict(crop=dict(x=0.1,y=0.1,w=0.7,h=0.6),flipX=True,rotation=90),
+             adjustments=dict(exposure=0.75),blendMode="multiply"),
+        card("image", image, 714, layoutId=layout, layoutGap=14)])
+    (directory / "legacy.frame").write_text(json.dumps(scene), encoding="utf8")
+
+
 def generate(directory, name):
     count = CASES[name]
     mixed = name == "large"

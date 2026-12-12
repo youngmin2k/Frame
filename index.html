@@ -38,6 +38,7 @@
   <script src="image-overview.js" defer></script>
   <script src="image-viewport.js" defer></script>
   <script src="image-adjust.js" defer></script>
+  <script src="resource-limits.js" defer></script>
   <script src="selection-export.js" defer></script>
   <script src="renderer.js" defer></script>
 </head>
@@ -557,6 +558,7 @@
         <select class="ui-input ui-input--sm" data-filter="section" aria-label="Section"><option value="">All sections</option></select>
         <select class="ui-input ui-input--sm" data-filter="source" aria-label="Source"><option value="">All sources</option></select>
         <select class="ui-input ui-input--sm" data-filter="tag" aria-label="Tag"><option value="">All tags</option></select>
+        <label id="scan-detail" class="ui-check ui-small" hidden><input class="ui-checkbox" type="checkbox" id="scan-small-text">Scan small text in large images</label>
       </div>
       <div id="reference-filter-tags" role="group" aria-label="Active filters" hidden></div>
     </div>
@@ -694,6 +696,7 @@
         </select>
         <span class="ui-small ui-muted" id="remove-background-hint"></span>
       </label>
+      <label class="ui-check" id="cutout-limit" hidden><input class="ui-checkbox" type="checkbox" id="cutout-fit"><span id="cutout-fit-label"></span></label>
       <p class="ui-small ui-muted" id="remove-background-status" role="status"></p>
       <progress class="ui-progress" id="remove-background-progress" aria-label="Background model download" max="100" hidden></progress>
       <div class="editor-actions">
@@ -812,6 +815,7 @@
         <label class="ui-field"><span class="ui-label">Background</span><select class="ui-input" id="selection-export-background"><option value="transparent">Transparent</option><option value="white">White</option><option value="board">Board</option></select></label>
         <label class="ui-field"><span class="ui-label">Format</span><select class="ui-input" id="selection-export-format"><option value="png">PNG</option><option value="jpg">JPG</option></select></label>
       </div>
+      <label class="ui-check" id="selection-export-limit" hidden><input class="ui-checkbox" type="checkbox" id="selection-export-fit"><span id="selection-export-fit-label"></span></label>
       <p class="ui-small" id="selection-export-error" role="alert" hidden></p>
       <div class="editor-actions">
         <button class="ui-btn ui-btn--sm ui-btn--outline" type="button" data-action="dialog-close">Cancel</button>

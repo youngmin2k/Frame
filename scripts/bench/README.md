@@ -1,5 +1,9 @@
 # Windows native benchmark
 
+The 100 case also creates two synthetic legacy scenes. It checks original bytes, detached saves, history preview and Library queries. The mixed case switches between five board tabs. These extra probes run after the initial navigation measurements.
+
+For video durability, use `python -B scripts/bench/run.py --cases 1080p --soak-minutes 60` and then `python -B scripts/bench/soak_report.py out/bench/run-...` with the exact printed directory. Run again with 480 minutes for the overnight test. Each cycle starts players, checks release, closes the scene and waits before reopening. This exercises repeated setup and teardown rather than continuous playback. The report aggregates all cycles. System GPU and VRAM include other processes. CPU seconds are sampled cumulative totals of live processes. Keep the desktop awake, visible and unlocked for valid timings.
+
 Run from the repository root on a desktop with WebView2. Use Frame's normal Rust toolchain, Node 24 and Python 3.11+. These probes are opt-in. They build a separate `frame-bench.exe`, never a setup or release.
 
 ```powershell

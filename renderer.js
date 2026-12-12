@@ -4590,11 +4590,14 @@ function addGroup(media, point = boardCenter()) {
   setTool('select');
   setSelection(added);
   changed(before);
+  if (added.some(item => item.documentLinkOnly)) {
+    toast('Document kept as a link. Direct downloads support up to 256 MiB. Try adding the local file.', 7000);
+  }
 }
 
 async function importPinterestSection(link, point = boardCenter(), canInsert = () => true) {
   if (!api.importPinterestBoard || !couldBePinterestBoard(link)) return false;
-  const loading = 'Reading Pinterest board…';
+  const loading = 'Reading up to 500 Pinterest pins…';
   toast(loading, 0);
   let result;
   try {
@@ -4607,7 +4610,12 @@ async function importPinterestSection(link, point = boardCenter(), canInsert = (
 
   const padding = sectionCardPadding;
   const title = Array.from(result.name?.trim() || 'Pinterest board').slice(0, 80).join('');
-  const prepared = result.pins.map((pin, index) => {
+  const { added: fresh, duplicates } = pinterestSelection(result.pins, items, result.limit);
+  if (!fresh.length) {
+    toast(duplicates ? 'All returned pins are already on this board.' : 'Pinterest returned no readable pins.');
+    return true;
+  }
+  const prepared = fresh.map((pin, index) => {
     const scale = Math.min(176 / pin.width, 150 / pin.height);
     return { ...pin, width: pin.width * scale, height: pin.height * scale, x: index, y: 0 };
   });
@@ -4625,8 +4633,11 @@ async function importPinterestSection(link, point = boardCenter(), canInsert = (
   organization.createSection(box, { name: title, before, members: added });
   fit([box]);
   const count = added.length;
-  toast(result.total > count && count < result.limit ? `Imported ${count} of ${result.total.toLocaleString('en-US')} pins · Pinterest provided a partial feed` :
-    `Imported ${count} ${count === 1 ? 'pin' : 'pins'}`);
+  const covered = added.length + duplicates;
+  toast(['Imported ' + count + (count === 1 ? ' pin' : ' pins'),
+    duplicates && duplicates + ' already on board',
+    covered >= result.limit && '500 pin limit',
+    result.total > covered && (result.total - covered) + ' outside this feed'].filter(Boolean).join(' · '), 5500);
   return true;
 }
 
@@ -4814,7 +4825,7 @@ async function recoverBoard(id) {
   }
 }
 
-async function openVersionCopy(path, id) {
+async function openVersionCopy(path, id, readOnly = false) {
   if (busy || path !== boardPath) return false;
   busy = true;
   try {
@@ -4825,9 +4836,10 @@ async function openVersionCopy(path, id) {
     }
     boardTabs.open(result);
     restoredVersion = true;
-    revision = ++revisionCounter;
+    if (readOnly) setCanvasLock(true);
+    else revision = ++revisionCounter;
     refreshDirty();
-    toast('Previous version opened. Save it as a new board.');
+    toast(readOnly ? 'Version preview · Unlock to edit a separate copy.' : 'Previous version opened. Save it as a new board.');
     return true;
   } finally { busy = false; }
 }
@@ -7141,10 +7153,26 @@ let backgroundJob;
 let backgroundSetup;
 let backgroundCheck;
 
+const cutoutFit = element('cutout-fit');
+function cutoutTarget(item) {
+  const { naturalWidth, naturalHeight } = item.media;
+  if (!naturalWidth || !naturalHeight) return null;
+  const { width, height } = imageViewGeometry(naturalWidth, naturalHeight, item.imageView);
+  return fitRaster(width, height, 32_000_000);
+}
+function updateCutoutLimit(item) {
+  const target = cutoutTarget(item);
+  element('cutout-limit').hidden = !target || target.scale === 1;
+  if (target?.scale < 1) element('cutout-fit-label').textContent =
+    'Over 32 MP or 16,384 px. Process a ' + target.width + ' × ' + target.height + ' px copy. Keep the original.';
+  return target;
+}
 function showBackgroundRemoval(item) {
   if (!api.removeBackground || item?.type !== 'image') return;
   if (backgroundJob) return toast(backgroundJob.message || 'A background removal job is in progress.', 0);
   backgroundItem = item;
+  cutoutFit.checked = false;
+  updateCutoutLimit(item);
   backgroundDialog.showModal();
   inspectBackgroundModel();
 }
@@ -7253,6 +7281,12 @@ element('remove-background-form').addEventListener('submit', async event => {
     await downloadBackgroundSetup();
     return;
   }
+  const target = updateCutoutLimit(item);
+  if (target?.scale < 1 && !cutoutFit.checked) {
+    backgroundStatus.textContent = 'Choose a smaller processing copy or crop the image first.';
+    cutoutFit.focus();
+    return;
+  }
   const mode = backgroundMode.value;
   const job = { id: crypto.randomUUID(), item };
   backgroundJob = job;
@@ -7263,15 +7297,17 @@ element('remove-background-form').addEventListener('submit', async event => {
   try {
     let source = item.path;
     const localPng = !imageView && /^(?:[a-z]:[\\/]|\\\\).*\.png$/i.test(source) && !item.previewPath;
-    if (!localPng) {
+    if (!localPng || target?.scale !== 1) {
       const probe = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
       const image = await exportCardSource(item, selectionVideoFrame, probe);
       if (!image) throw new Error('Frame could not read this image. Try adding the image file to the board.');
       const { width, height } = imageViewGeometry(image.naturalWidth, image.naturalHeight, imageView);
-      if (width * height > 32_000_000 || Math.max(width, height) > 16384) {
-        throw new Error('Background removal supports up to 32 megapixels and 16,384 pixels per side.');
+      const actual = fitRaster(width, height, 32_000_000);
+      if (!actual || actual.scale < 1 && (!cutoutFit.checked || actual.width !== target?.width || actual.height !== target?.height)) {
+        throw new Error('Image size changed. Open Remove Background again to confirm the processing size.');
       }
-      source = await encodeReferenceImage(image, imageView, 'png');
+      source = actual.scale === 1 ? await encodeReferenceImage(image, imageView, 'png') :
+        await encodeImage(image, actual.width, actual.height, 'png', imageView || {});
     }
     if (!stillCurrent()) return;
     const name = imageFilename(item.name, ' - Cutout', 'png');
@@ -8441,11 +8477,15 @@ async function saveOriginalReference(item) {
     video: { mp4: 'mp4', webm: 'webm', quicktime: 'mov', ogg: 'ogv', 'x-m4v': 'm4v' },
   }[item.type];
   downloadingOriginal = true;
-  const loading = 'Downloading original media…';
+  const loading = 'Downloading original media · Up to 512 MiB…';
   toast(loading, 0);
   try {
     const response = await fetch(source, { credentials: 'omit', signal: AbortSignal.timeout(120000) }).catch(() => null);
     if (!response?.ok || !response.body) throw new Error('This source does not allow Frame to download the original file.');
+    if (response.status === 206 || response.headers.has('content-range')) {
+      await response.body.cancel();
+      throw new Error('Incomplete source. Download in your browser and add the local file.');
+    }
     const mime = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
     const pathname = new URL(response.url || source).pathname;
     const extension = mime?.startsWith(item.type + '/') && formats[mime.slice(item.type.length + 1)] ||
@@ -8456,7 +8496,7 @@ async function saveOriginalReference(item) {
     }
     if (Number(response.headers.get('content-length')) > limit) {
       await response.body.cancel();
-      throw new Error('The original exceeds the 512 MB download limit.');
+      throw new Error('Above 512 MiB. Download in your browser and add the local file.');
     }
     const name = imageFilename(item.name, '', extension);
     const media = await api.importMediaStream(response.body, name, limit);

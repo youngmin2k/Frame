@@ -1,5 +1,13 @@
 # Frame · Kiểm chứng thay đổi
 
+## F29–F30 · Nền tảng và giới hạn
+
+- [Đối chiếu Windows, nền tảng thử nghiệm và Electron](platform-study.md). Kiểm tra bridge giả lập Win32, MacIntel và Linux x86_64. Chưa biên dịch trên Linux hoặc macOS. Chưa có số liệu để cam kết hỗ trợ hoặc thời gian đóng gói.
+- Kiểm tra JS dưới, đúng và trên ngưỡng 500 Pin, 16.384 px, 64 MP, 32 MP và 3,2 MP. Kiểm tra số lượng Library 2.000 board và 50.000 thẻ bằng file tổng hợp. Kiểm tra phép so kích thước Rust 256, 384 và 512 MiB, không tải thật hàng trăm MiB tại mỗi ngưỡng. Kiểm tra HTTP cục bộ khi sai loại, phản hồi một phần, hủy hoặc tải trùng. Pinterest dùng dữ liệu giả lập.
+- Probe Tauri kiểm tra yêu cầu xác nhận thu nhỏ khi xuất, pixel đầu ra giữ nguyên lề, gợi ý thu nhỏ cutout và không làm board dirty. Ảnh 3.400 × 1.200 nhận diện được chữ FRAME qua Windows OCR với một lần toàn ảnh và ba vùng nhỏ. Chưa đo độ chính xác chữ viết tay. Không thay đổi pipeline viền tách nền, chưa xác minh thực tế cutout 32 MP qua model tải ngoài. Đã xem ảnh UI ở 520 × 440 và 375 × 650, sửa checkbox bị kéo dài và dòng Preview trong Versions.
+- Mốc bổ sung F01, F05 và F06. Probe 100 tạo .purgif JSON với dataURL và .frame JSON v1 gồm note, shape, nhóm, Section thu gọn, Auto Layout, góc nhìn, crop, blend và chỉnh sáng. So sánh các trường sau mở và sau lưu bản sao, đối chiếu byte file nguồn. Preview phiên bản lưu trước mở ở tab khóa, đóng vẫn giữ thay đổi trên board cũ. Đã kiểm tra ghi đè tệp chỉ đọc và tệp mở độc quyền trên NTFS trong thư mục tạm. Chưa ngắt ổ vật lý hay thử lưu đồng thời từ hai máy.
+- Tất cả tùy chọn thu nhỏ mặc định tắt. Bỏ chọn hoặc hủy thao tác để giữ nguyên tệp. Các thay đổi không tự nâng phiên bản .frame. Muốn quay lại phần mềm trước, lưu bản sao trước khi đóng các tab rồi mở bản phát hành cũ với bản sao. Lịch sử và tùy chọn cá nhân chỉ có trên máy hiện tại.
+
 ## F23–F28 · Library và tìm ảnh
 
 - Windows native, hai lượt với 2 board × 100 ảnh, Favorites theo nội dung, SHA-256, so sánh, Similar image, lưu bộ lọc và Find theo hướng. Test Rust khởi động lại, đổi tên, sao chép, ngắt thư mục giả lập, ngoài thư mục cho phép và tạo lại chỉ mục. Ảnh cũ trong tệp, thẻ đã đổi nguồn và ảnh offline có kết quả khác nhau. Chỉ mục metadata tối đa 64 MiB trên đĩa, có thể dựng lại. Phải quét tên file và so revision khi mở Library. Các đặc trưng ảnh nằm trong RAM trong phiên.
@@ -19,6 +27,8 @@
 - Thử riêng `--cases 100 --overlay` trên Windows. Kiểm tra alpha 191 tại 75%, cờ xuyên chuột và đăng ký thật hai lần. Kiểm tra thoát bằng gửi thông điệp Windows cho phím tắt và biểu tượng tray trực tiếp đến cửa sổ thử. Chưa dùng bàn phím vật lý từ phần mềm đồ họa khác hoặc thử đa DPI. Opacity và click-through không lưu sau khởi động lại.
 
 ## F12–F15 · Hiệu năng canvas và video
+
+- F15 trên e1275ae, Windows, RTX 4070 SUPER. Chạy 60 phút qua 62 chu kỳ mở, phát nhóm 16 video 1080p, dừng, kiểm tra hàng đợi, dọn board và đợi khoảng 50 giây. Thời gian khởi động nhóm trung vị 736,6 ms, p95 1.520,1 ms, cao nhất 1.532,5 ms. Rơi 69/74.875 khung trong các đoạn lấy mẫu (0,0922%). Bộ nhớ private toàn cây tiến trình trung vị 817,2 MiB, đỉnh 1.170,9 MiB. GPU hệ thống trung vị 5%, VRAM hệ thống trung vị 1.760 MiB. Có chạy build và QA khác cùng lúc. Các con số GPU gồm mọi tiến trình. Dùng `scripts/bench/soak_report.py` để cộng tất cả chu kỳ. Chưa có máy GPU tích hợp hoặc môi trường ứng dụng đồ họa phù hợp để đối chứng.
 
 Cùng máy, chạy `--cases 100 mixed 1000 5000 10000 1080p 4k --fit-all --repeat 3`. Mọi lượt kiểm tra xong cả số thẻ, SHA-256 của tài nguyên đã lưu hoặc tiến độ phát từng video.
 

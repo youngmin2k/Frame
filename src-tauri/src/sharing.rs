@@ -16,6 +16,10 @@ use tempfile::{NamedTempFile, TempDir};
 use uuid::Uuid;
 
 const MAX_BYTES: u64 = 512 * 1024 * 1024;
+fn fits(bytes: u64) -> bool {
+    bytes <= MAX_BYTES
+}
+const TOO_LARGE: &str = "Over 512 MiB. Add a local copy or share the link.";
 
 pub struct Batch {
     dir: TempDir,
@@ -166,8 +170,8 @@ async fn receive(
     let ext =
         extension(kind, &remote_document::mime(&response)).ok_or("Original file unavailable")?;
     let expected = response.content_length();
-    if expected.is_some_and(|n| n > MAX_BYTES) {
-        return Err("Above 512 MiB limit".into());
+    if expected.is_some_and(|n| !fits(n)) {
+        return Err(TOO_LARGE.into());
     }
     let root = batch.dir.path();
     board_save::check_space(expected.unwrap_or_default(), board_save::free_space(root))?;
@@ -179,9 +183,9 @@ async fn receive(
         if batch.closed.load(Ordering::Acquire) {
             return Err("Sharing closed".into());
         }
-        size += data.len() as u64;
-        if size > MAX_BYTES {
-            return Err("Above 512 MiB limit".into());
+        size = size.checked_add(data.len() as u64).ok_or(TOO_LARGE)?;
+        if !fits(size) {
+            return Err(TOO_LARGE.into());
         }
         prefix.extend_from_slice(&data[..data.len().min(64 - prefix.len())]);
         sha2::Digest::update(&mut hasher, &data);
@@ -272,6 +276,13 @@ mod tests {
         assert_eq!(allowed.lock().unwrap().len(), 1);
         thread.join().unwrap();
     }
+    #[test]
+    fn file_limit_includes_the_last_allowed_byte() {
+        assert!(fits(MAX_BYTES - 1));
+        assert!(fits(MAX_BYTES));
+        assert!(!fits(MAX_BYTES + 1));
+    }
+
     #[test]
     fn separates_restricted_missing_temporary_and_wrong_media() {
         assert_eq!(status(206), "Reachable");

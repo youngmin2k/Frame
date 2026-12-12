@@ -42,14 +42,18 @@ pub(crate) struct EpubChapter {
 
 type Archive = ZipArchive<File>;
 
+fn archive_fits(size: u64) -> bool {
+    size <= MAX_ARCHIVE_BYTES
+}
+
 pub(crate) fn read(path: &Path, index: u32) -> Result<EpubChapter, String> {
     let file = File::open(path).map_err(|_| INVALID_PACKAGE)?;
-    if file.metadata().map_err(|_| INVALID_PACKAGE)?.len() > MAX_ARCHIVE_BYTES {
-        return Err("The EPUB is too large to preview.".into());
+    if !archive_fits(file.metadata().map_err(|_| INVALID_PACKAGE)?.len()) {
+        return Err("This EPUB exceeds 384 MiB. Open it in your reader.".into());
     }
     let mut archive = ZipArchive::new(file).map_err(|_| INVALID_PACKAGE)?;
     if archive.len() > MAX_ARCHIVE_ENTRIES {
-        return Err("The EPUB contains too many files to preview.".into());
+        return Err("This EPUB exceeds 24,000 entries. Open it in your reader.".into());
     }
     let container =
         entry(&mut archive, "META-INF/container.xml", MAX_MARKUP_BYTES).ok_or(INVALID_PACKAGE)?;
@@ -1024,6 +1028,13 @@ mod tests {
     use std::io::Write;
     use tempfile::tempdir;
     use zip::{ZipWriter, write::SimpleFileOptions};
+
+    #[test]
+    fn archive_limit_accepts_exact_size() {
+        assert!(archive_fits(MAX_ARCHIVE_BYTES - 1));
+        assert!(archive_fits(MAX_ARCHIVE_BYTES));
+        assert!(!archive_fits(MAX_ARCHIVE_BYTES + 1));
+    }
 
     fn fixture(path: &Path, fixed: bool) {
         let mut book = ZipWriter::new(File::create(path).unwrap());

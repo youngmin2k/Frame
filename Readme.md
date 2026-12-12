@@ -4,6 +4,13 @@ Frame là bảng tham chiếu đa phương tiện cho Windows, chạy trên Rust
 
 Bộ ảnh trên canvas trống được tạo bằng [Supply UI Patterns](https://supply.family/ui/components/pattern.md).
 
+## File cũ và nội dung lớn
+
+- Trong **Versions & storage**, chọn **Preview** để xem bản trước ở tab khóa, hoặc **Open copy** để sửa và lưu riêng. Bản gốc đang chỉnh vẫn ở tab cũ.
+- Export selection cho chọn thu nhỏ phần hình khi vượt 64 triệu pixel hoặc 16.384 px mỗi cạnh. Padding giữ đơn vị pixel đầu ra. Remove Background hỏi trước khi xử lý bản sao nhỏ hơn 32 triệu pixel hoặc tối đa 16.384 px mỗi cạnh.
+- Trong bộ lọc Find, bật **Scan small text in large images** để đọc thêm các vùng chồng mép của ảnh lớn bằng Windows OCR. Đóng Find để dừng. Không sửa ảnh và không dịch chữ.
+- Nhập lại Pinterest board bỏ qua ID Pin đã có trên canvas. Tối đa 500 Pin mỗi lượt, tùy dữ liệu Pinterest trả về. Tài liệu qua link tối đa 256 MiB, tải ảnh hoặc video gốc tối đa 512 MiB. Với file lớn hơn, tải bằng trình duyệt rồi kéo file vào Frame. EPUB trên 384 MiB cần mở bằng ứng dụng đọc bên ngoài.
+
 ## Tìm hình và quản lý thư viện
 
 - Trong Find hoặc Library, bấm biểu tượng bộ lọc để chọn hướng, tỷ lệ, độ dài cạnh lớn và màu gần đúng. Kích thước lấy từ ảnh nguồn. Màu gần đúng dựa trên tối đa sáu màu nổi bật. Frame chỉ phân tích khi dùng bộ lọc, không tự tạo palette trên thẻ.

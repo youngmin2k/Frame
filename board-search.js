@@ -87,6 +87,9 @@ function createBoardSearch(dialog, { getItems, getSections, getSource, formatTim
   const advancedFilters = dialog.querySelector('#reference-search-filters');
   const filterTags = dialog.querySelector('#reference-filter-tags');
   const visual = FrameVisual.canvas(dialog, advancedFilters, (...args) => { refreshFilterTags(); refresh(...args); });
+  const small = dialog.querySelector('#scan-small-text');
+  dialog.querySelector('#scan-detail').hidden = !recognizeText;
+  small.addEventListener('change', () => refresh(true));
   const pageSize = 6;
   let matches = [];
   let terms = [];
@@ -212,7 +215,7 @@ function createBoardSearch(dialog, { getItems, getSections, getSource, formatTim
     const filtered = terms.length || type || section || source || tag || useImage ? getItems().filter(item =>
       (!useImage || acceptImage(visual.data(item))) && (!type || typeOf(item) === type) && (!section || (item.sectionId || 'unsectioned') === section) &&
       (!source || sourceOf(item) === source) && (!tag || item.tags?.some(value => value.toLowerCase() === tag))) : [];
-    if (scanText) textIndex.update(terms.length ? filtered : []);
+    if (scanText || useImage) textIndex.update(terms.length ? filtered : [], small.checked);
     matches = findCanvasMatches(filtered, query, formatTime, sectionNames, getSource, textIndex.get);
     active = current ? Math.max(0, matches.findIndex(result => result.item === current.item && result.note === current.note)) : 0;
     render();

@@ -98,7 +98,18 @@
     media.src = version.scene.elements[0].src;
     await media.decode();
     check(media.naturalWidth && items[0].media.naturalWidth, 'Clearing idle cache removed active media');
-    await log('versions', { restored: true, pinned: true, activeMedia: true });
+    const dirty = revision, x = items[0].x;
+    await run('versions');
+    const preview = [...element('version-list').querySelectorAll('button')].find(b => b.textContent === 'Preview');
+    check(preview, 'No version preview command');
+    preview.click();
+    await until(() => canvasLocked && !element('versions').open, 'Version preview not locked');
+    check(!boardPath && restoredVersion && revision === savedRevision && boardTabs.count === 2, 'Preview was not detached');
+    await run('delete');
+    check(items.length === count, 'Edited a locked preview');
+    await run('close-tab');
+    check(boardTabs.count === 1 && !canvasLocked && revision === dirty && items[0].x === x, 'Preview lost edits in current tab');
+    await log('versions', { restored: true, pinned: true, activeMedia: true, preview: true });
     await api.releaseBoardMedia(version.packageLease);
   }
 
@@ -215,15 +226,16 @@
   async function checkLibrary() {
     await invoke('bench-library');
     const scan = await api.scanLibrary(true);
-    check(scan.boards === 2 && scan.entries.length === 2 * count, 'Library missing boards');
+    check(scan.boards === 3 && scan.entries.length === 2 * count + 4, 'Library missing boards');
     const next = await api.scanLibrary();
     check(!next.updated && next.entries.length === scan.entries.length, 'Library reindexed stable files');
-    const entry = scan.entries[0];
+    const entry = scan.entries.find(item => item.title === 'ref0.jpg');
     const info = await api.libraryAnalyze(entry);
     check(info.width > 0 && info.digest && info.sample, 'Missing source descriptor');
     const field = name => element('library-' + name);
     const choose = (name, value) => { field(name).value = value; field(name).dispatchEvent(new Event('change')); };
     boardLibrary.open();
+    field('query').value = 'ref0.jpg';
     await until(() => field('results').children.length && !field('open').disabled, 'Missing results');
     field('star').click();
     await until(() => field('star').getAttribute('aria-pressed') === 'true', 'Favorite missing');
@@ -283,6 +295,83 @@
       await log('query' + size, { index: indexed - start, median: timings.sort((a,b)=>a-b)[4], rows: now()-renderStart });
     }
     await log('library', { boards: scan.boards, favorites: true, exact: true, related: true, filters: true });
+  }
+
+  async function checkLegacy() {
+    let disk;
+    for (const name of ['legacy.purgif','legacy.frame']) {
+      const source = await api.openBoard(dir + '/' + name);
+      check(!source.scene.skipped, 'Skipped legacy content ' + name);
+      loadBoard(source);
+      const inspect = () => {
+        const scene = sceneSnapshot();
+        const [a,b,c,d] = scene.elements;
+        if (name.endsWith('.purgif')) {
+          check(a.type === 'image' && b.path === 'Đèn vàng', 'AnimRef image or Unicode text missing');
+        } else {
+          check(a.path === 'Đèn vàng' && a.noteFill?.toLowerCase() === '#ffe813', 'Note fill lost');
+          check(b.cornerRadius === 13 && b.shape === 'rectangle' && b.groupId && a.groupId === b.groupId, 'Shape or group lost');
+          check(scene.sections[0]?.collapsed && scene.sections[0]?.id === a.sectionId && items[0].node.hidden, 'Collapsed section lost');
+          check(scene.savedViews[0]?.scale === 1.25 && scene.currentScale === .75, 'Camera lost');
+          check(c.layoutId && d.layoutId === c.layoutId && c.layoutGap === 14, 'Layout lost');
+          check(c.imageView?.rotation === 90 && c.imageView?.crop?.w === .7 && c.adjustments?.exposure === .75 && c.blendMode === 'multiply', 'Image edits lost');
+        }
+        return scene;
+      };
+      const scene = inspect();
+      const copy = await api.saveBoard(dir+'/converted.frame',scene,false,disk);
+      check(copy?.diskRevision, 'Legacy save failed');
+      disk = copy.diskRevision;
+      loadBoard(await api.openBoard(copy.filePath));
+      inspect();
+    }
+    await log('legacy', {purgif:true,frame:true});
+  }
+
+  async function checkLimits() {
+    const before = revision;
+    selectionExporter.open([items[0]], {left:0,top:0,right:20000,bottom:5000}, 1, '#111');
+    const checkbox = element('selection-export-fit');
+    const pad = element('selection-export-padding');
+    check(!element('selection-export-limit').hidden && !checkbox.checked && element('selection-export-submit').disabled, 'Oversized export enabled');
+    pad.value = 42;
+    pad.dispatchEvent(new Event('input', {bubbles:true}));
+    checkbox.click();
+    check(!element('selection-export-submit').disabled && pad.value === '42', 'Scaled export disabled');
+    element('selection-export-dialog').close();
+    const selectedItem = items[0];
+    const sample = await drawSelection({ bounds: {left:0,top:0}, scale:1,
+      cards:[{item:selectedItem,x:0,y:0,width:320,height:180}] },
+      {width:180,height:110,padding:10,renderScale:.5}, null, () => false);
+    const pixel = (x,y) => sample.canvas.getContext('2d').getImageData(x,y,1,1).data[3];
+    check(pixel(20,20) && !pixel(9,50) && !pixel(170,50) && !pixel(60,100), 'Wrong scaled margins');
+    const target = updateCutoutLimit({media:{naturalWidth:9000,naturalHeight:6000}});
+    check(target.scale < 1 && target.width*target.height <= 32000000 && !element('cutout-limit').hidden, 'Cutout preflight failed');
+    const canvas = document.createElement('canvas');
+    canvas.width = 3400;
+    canvas.height = 1200;
+    const context = canvas.getContext('2d');
+    context.fillStyle = 'white';
+    context.fillRect(0,0,3400,1200);
+    context.fillStyle = 'black';
+    context.font = '60px Arial';
+    context.fillText('FRAME STUDIES', 2300, 580);
+    const image = new Image();
+    image.src = canvas.toDataURL();
+    await image.decode();
+    let calls = 0;
+    const scan = createSearchTextIndex(async pixels => {
+      calls++;
+      return api.recognizeCardText(pixels);
+    }, null, () => {});
+    const item = {type:'image', media:image, parked:true};
+    scan.update([item],true);
+    await until(() => !scan.active, 'Tiled OCR hung');
+    const ocr = scan.unavailable ? 'language unavailable' : /frame/i.test(scan.get(item)?.text || '') ? 'recognized' : 'unrecognized';
+    if (!scan.unavailable) check(calls === 4, 'Tiling omitted a region');
+    scan.reset();
+    check(revision === before, 'Limit check dirtied the board');
+    await log('limits', {padding:true,cutout:true,ocr,calls});
   }
 
   async function checkEdits() {
@@ -525,7 +614,7 @@
         await log('overwrite', { elapsed, bytes: report.archiveBytes, history: history.used });
       }
     }
-    if (name === '100') { await checkViewing(); await checkLibrary(); await checkEdits(); }
+    if (name === '100') { await checkViewing(); await checkLibrary(); await checkLimits(); await checkEdits(); }
     if (name === '100' || name === 'large') {
       const original = first.path;
       for (let i = 0; i < 2; i++) {
@@ -564,7 +653,7 @@
     } else if (name === '1080p' || name === '4k') await videoTest();
     else {
       await canvasTest();
-      if (name === '100') { await checkSharing(); await checkConflict(); }
+      if (name === '100') { await checkSharing(); await checkConflict(); await checkLegacy(); }
     }
     clearBoard();
     await delay(300);

@@ -8,6 +8,8 @@ function createFrameSelectionExporter(dialog, { captureVideo, encodeCanvas, save
   const dimensions = dialog.querySelector('#selection-export-size');
   const errorLabel = dialog.querySelector('#selection-export-error');
   const submit = dialog.querySelector('#selection-export-submit');
+  const fit = dialog.querySelector('#selection-export-fit');
+  const limit = dialog.querySelector('#selection-export-limit');
   let selection;
   let exporting = false;
   let boardBackground = '#161616';
@@ -15,7 +17,11 @@ function createFrameSelectionExporter(dialog, { captureVideo, encodeCanvas, save
   function options() {
     const padding = paddingField.valueAsNumber;
     const { left, top, right, bottom } = selection.bounds;
-    return { padding, width: Math.ceil(right - left) + 2 * padding, height: Math.ceil(bottom - top) + 2 * padding,
+    const target = fitRaster(right-left, bottom-top, 64_000_000, padding);
+    const scaled = target && target.scale < 1 && fit.checked;
+    return { padding, target, renderScale: scaled ? target.scale : 1,
+      width: scaled ? target.width : Math.ceil(right - left) + 2 * padding,
+      height: scaled ? target.height : Math.ceil(bottom - top) + 2 * padding,
       format: format.value,
       white: background.value === 'white',
       board: background.value === 'board' };
@@ -25,12 +31,15 @@ function createFrameSelectionExporter(dialog, { captureVideo, encodeCanvas, save
     if (!selection) return;
     background.options[0].disabled = format.value === 'jpg';
     if (format.value === 'jpg' && background.value === 'transparent') background.value = 'white';
-    const { width, height } = options();
+    const { width, height, target } = options();
     const validPadding = paddingField.validity.valid;
-    const fits = width <= 16384 && height <= 16384 && width * height <= 64000000;
+    const fits = target && (target.scale === 1 || fit.checked);
+    limit.hidden = !validPadding || !target || target.scale === 1;
+    if (!limit.hidden) dialog.querySelector('#selection-export-fit-label').textContent =
+      'Fit artwork to ' + target.width + ' × ' + target.height + ' px with the same padding';
     dimensions.textContent = validPadding ? `${width} × ${height} px` : 'Enter a padding from 0 to 4096 px.';
     errorLabel.hidden = !validPadding || fits;
-    errorLabel.textContent = 'The selection is too large. Reduce the padding or resize the selection.';
+    errorLabel.textContent = target ? 'Export supports 64 MP and up to 16,384 px per side.' : 'Reduce padding to leave space for the artwork.';
     submit.disabled = exporting || !validPadding || !fits;
   }
 
@@ -75,6 +84,7 @@ function createFrameSelectionExporter(dialog, { captureVideo, encodeCanvas, save
   return {
     open(items, bounds, scale, background) {
       if (exporting || !items.length) return;
+      fit.checked = false;
       boardBackground = background || '#161616';
       selection = { bounds, scale, cards: items.map(item => ({ item, x: item.x, y: item.y, width: item.width, height: item.height })) };
       update();
@@ -116,6 +126,11 @@ async function drawSelection(selection, options, captureVideo, cancelled) {
       (item.parked || item.overview ? parkedRadius : parseFloat(getComputedStyle(item.node).borderTopLeftRadius) || 0) * radiusScale;
     context.save();
     try {
+      if (options.renderScale && options.renderScale !== 1) {
+        context.translate(options.padding, options.padding);
+        context.scale(options.renderScale, options.renderScale);
+        context.translate(-options.padding, -options.padding);
+      }
       context.translate(x, y);
       context.beginPath();
       context.roundRect(0, 0, width, height, Math.min(radius, width / 2, height / 2));

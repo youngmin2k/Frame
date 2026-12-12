@@ -15,13 +15,13 @@ function createBoardTabs(bar) {
 
   const dirty = tab => tab === active ? revision !== savedRevision : tab.state.revision !== tab.state.savedRevision;
   const pathOf = tab => tab === active ? boardPath : tab.state.boardPath;
-  const label = tab => pathOf(tab)?.split(/[\\/]/).pop().replace(/\.(frame|purgif)$/i, '') || 'Untitled board';
+  const label = tab => (tab === active ? restoredVersion : tab.state.restoredVersion) ? 'Previous version' : pathOf(tab)?.split(/[\\/]/).pop().replace(/\.(frame|purgif)$/i, '') || 'Untitled board';
   const anyOtherDirty = () => tabs.some(tab => tab !== active && dirty(tab));
 
   function render() {
     if (switching) return;
     const paths = tabs.map(pathOf);
-    const id = JSON.stringify([tabs.indexOf(active), paths, tabs.map(dirty)]);
+    const id = JSON.stringify([tabs.indexOf(active), paths, tabs.map(dirty), tabs.map(label)]);
     if (id === last) return;
     last = id;
     const named = paths.filter(Boolean);

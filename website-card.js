@@ -31,7 +31,7 @@ function createWebsiteCards({ api, setIcon, canInteract, isPinterestLink, isXPos
       const status = document.createElement('span');
       status.className = 'website-document-status';
       status.textContent = 'Link only';
-      status.title = item.name;
+      status.title = item.name + ' · Direct downloads support up to 256 MiB. Open in a browser and add the local file.';
       preview.append(status);
     }
     if (item.thumbnail) {

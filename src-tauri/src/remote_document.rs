@@ -14,6 +14,9 @@ use tempfile::NamedTempFile;
 use zip::ZipArchive;
 
 const MAX_DOCUMENT_BYTES: u64 = 256 * 1024 * 1024;
+fn document_size_ok(bytes: u64) -> bool {
+    bytes <= MAX_DOCUMENT_BYTES
+}
 const PROBE_BYTES: usize = 1024;
 
 pub(crate) enum Import {
@@ -422,6 +425,11 @@ pub(crate) async fn import(
     {
         return Import::NotDocument;
     }
+    if let Some(format) = expected
+        && expected_size.is_some_and(|n| !document_size_ok(n))
+    {
+        return Import::LinkOnly(safe_file_name(name, format));
+    }
     while probe.len() < PROBE_BYTES {
         match response.chunk().await {
             Ok(Some(chunk)) => probe.extend_from_slice(&chunk),
@@ -438,7 +446,7 @@ pub(crate) async fn import(
     };
     let name = safe_file_name(name, format);
     if response.headers().contains_key(header::CONTENT_RANGE)
-        || expected_size.is_some_and(|length| length > MAX_DOCUMENT_BYTES)
+        || expected_size.is_some_and(|length| !document_size_ok(length))
     {
         return Import::LinkOnly(name);
     }
@@ -461,14 +469,14 @@ async fn persist_document(
     let mut temp = NamedTempFile::new_in(cache).ok()?;
     let mut hash = Sha256::new();
     let mut size = first_bytes.len() as u64;
-    if size > MAX_DOCUMENT_BYTES {
+    if !document_size_ok(size) {
         return None;
     }
     hash.update(first_bytes);
     temp.write_all(first_bytes).ok()?;
     while let Some(chunk) = response.chunk().await.ok()? {
-        size += chunk.len() as u64;
-        if size > MAX_DOCUMENT_BYTES {
+        size = size.checked_add(chunk.len() as u64)?;
+        if !document_size_ok(size) {
             return None;
         }
         hash.update(&chunk);
@@ -504,6 +512,17 @@ async fn persist_document(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn document_bytes_accept_the_boundary_only() {
+        for (size, valid) in [
+            (MAX_DOCUMENT_BYTES - 1, true),
+            (MAX_DOCUMENT_BYTES, true),
+            (MAX_DOCUMENT_BYTES + 1, false),
+        ] {
+            assert_eq!(document_size_ok(size), valid);
+        }
+    }
 
     #[test]
     fn identifies_real_document_bytes_without_trusting_extensions() {

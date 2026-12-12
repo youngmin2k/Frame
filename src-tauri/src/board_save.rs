@@ -177,6 +177,48 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
+    fn read_only_and_exclusively_open_boards_keep_their_last_good_bytes() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("board.frame");
+        board_bundle::save(&path, board("protected"), &Default::default()).unwrap();
+        let original = fs::read(&path).unwrap();
+        let writable = path.metadata().unwrap().permissions();
+        let mut locked = writable.clone();
+        locked.set_readonly(true);
+        fs::set_permissions(&path, locked).unwrap();
+        let attempt = save(
+            root.path(),
+            &path,
+            revision(&path).unwrap().as_deref(),
+            board("update"),
+            &Default::default(),
+        );
+        fs::set_permissions(&path, writable).unwrap();
+        assert!(attempt.is_err());
+        assert_eq!(fs::read(&path).unwrap(), original);
+        let id = revision(&path).unwrap();
+        let handle = File::options()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .unwrap();
+        assert!(
+            save(
+                root.path(),
+                &path,
+                id.as_deref(),
+                board("locked"),
+                &Default::default()
+            )
+            .is_err()
+        );
+        drop(handle);
+        assert_eq!(fs::read(&path).unwrap(), original);
+    }
+
+    #[test]
     fn simultaneous_saves_from_one_revision_have_exactly_one_winner() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("board.frame");

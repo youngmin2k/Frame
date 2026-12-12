@@ -47,8 +47,8 @@ function searchThumbnail(item, setIcon, source = searchPreview(item), maxWidth =
   return thumb;
 }
 
-function recognitionPixels(context, source) {
-  const [width, height] = exportSourceSize(source);
+function recognitionPixels(context, source, region) {
+  const [width, height] = region ? region.slice(2) : exportSourceSize(source);
   if (!width || !height || source instanceof HTMLVideoElement && source.readyState < 2) return null;
   const scale = Math.min(1, 2304 / Math.max(width, height), Math.sqrt(3_200_000 / (width * height)));
   const w = context.canvas.width = Math.max(1, Math.floor(width * scale));
@@ -56,7 +56,8 @@ function recognitionPixels(context, source) {
   context.fillStyle = '#fff';
   context.fillRect(0, 0, w, h);
   try {
-    context.drawImage(source, 0, 0, w, h);
+    if (region) context.drawImage(source, ...region, 0, 0, w, h);
+    else context.drawImage(source, 0, 0, w, h);
     const { data } = context.getImageData(0, 0, w, h);
     const output = new Uint8Array(8 + w * h);
     const header = new DataView(output.buffer);
@@ -93,6 +94,7 @@ function createSearchTextIndex(recognize, loadPinterestImage, onProgress) {
   let pending = [];
   let running = false;
   let unavailable = false;
+  let detail = false, epoch = 0;
   let timer;
   let context;
 
@@ -103,6 +105,9 @@ function createSearchTextIndex(recognize, loadPinterestImage, onProgress) {
       while (pending.length) {
         const { item, source, key } = pending.pop();
         if (!onBoard(item) || cache.get(item)?.key === key) continue;
+        const job = epoch;
+        const current = () => job === epoch && onBoard(item) && searchPreview(item) === source &&
+          (!(source instanceof HTMLImageElement) || (source.currentSrc || source.getAttribute('src')) === key);
         let pixels = typeof source === 'string' ? null : recognitionPixels(context, source);
         if (!pixels && typeof key === 'string') {
           if (loadPinterestImage && key.startsWith('https://i.pinimg.com/')) {
@@ -119,12 +124,24 @@ function createSearchTextIndex(recognize, loadPinterestImage, onProgress) {
             if (image) pixels = recognitionPixels(context, image);
           }
         }
-        if (!onBoard(item)) continue;
-        const owner = cache;
-        const text = pixels && recognize ? await frameJobs.run(() =>
-          owner === cache && onBoard(item) ? recognize(pixels) : undefined, 2).catch(() => '') : '';
-        if (owner !== cache || text === undefined || !onBoard(item) || searchPreview(item) !== source) continue;
-        if (source instanceof HTMLImageElement && (source.currentSrc || source.getAttribute('src')) !== key) continue;
+        if (!current()) continue;
+        const read = buffer => frameJobs.run(() => current() ? recognize(buffer) : undefined, 2).catch(() => '');
+        let text = pixels && recognize ? await read(pixels) : '';
+        if (!current() || text === undefined) continue;
+        if (text !== null && detail && item.type === 'image' && source instanceof HTMLImageElement) {
+          const parts = [text];
+          for (const tile of recognitionTiles(...exportSourceSize(source))) {
+            if (!current()) break;
+            const region = recognitionPixels(context, source, tile);
+            if (!region) break;
+            const line = await read(region);
+            if (line == null) break;
+            parts.push(line);
+            await new Promise(resolve => setTimeout(resolve, 12));
+          }
+          if (!current()) continue;
+          text = mergeRecognition(parts);
+        }
         if (text === null) {
           unavailable = true;
           pending.length = 0;
@@ -143,7 +160,13 @@ function createSearchTextIndex(recognize, loadPinterestImage, onProgress) {
   }
 
   return {
-    update(items) {
+    update(items, smallText = detail) {
+      if (detail !== smallText) {
+        detail = smallText;
+        cache = new WeakMap();
+        epoch++;
+      }
+      if (!items.length) epoch++;
       clearTimeout(timer);
       if (!recognize || unavailable) return;
       pending = [];
@@ -161,6 +184,6 @@ function createSearchTextIndex(recognize, loadPinterestImage, onProgress) {
     get(item) { return cache.get(item); },
     get active() { return running || pending.length > 0; },
     get unavailable() { return unavailable; },
-    reset() { clearTimeout(timer); pending = []; cache = new WeakMap(); },
+    reset() { epoch++; clearTimeout(timer); pending = []; cache = new WeakMap(); },
   };
 }

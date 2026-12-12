@@ -42,6 +42,7 @@ pub fn usage(profile: &Path, cache: &Path) -> Value {
     }
     json!({"recovery":bytes(&profile.join("recovery")),
         "posters":bytes(&profile.join("video-posters")),
+        "library":bytes(&profile.join("library-index-v1.json")).saturating_add(bytes(&profile.join("library-text"))),
         "models":bytes(&profile.join("background-removal")),
         "session":bytes(cache), "free":board_save::free_space(profile)})
 }

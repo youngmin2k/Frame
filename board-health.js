@@ -285,20 +285,27 @@ function createVersionsPanel(dialog, { api, getPath, openCopy }) {
     const label = text('div', 'version-date ui-small', date.format(version.time));
     label.append(text('div', 'ui-tiny ui-muted', version.count + (version.count === 1 ? ' card' : ' cards') +
       ' · ' + bytes(version.bytes)));
-    const pin = text('button', 'ui-btn ui-btn--sm ui-btn--ghost', version.pinned ? 'Unpin' : 'Pin');
+    const pin = text('button', 'ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost', '');
+    const icon = document.createElement('i');
+    setIcon(icon, 'pin');
+    pin.append(icon);
+    pin.setAttribute('aria-label', 'Keep version from ' + date.format(version.time));
     pin.setAttribute('aria-pressed', String(version.pinned));
     pin.title = version.pinned ? 'Unpin this version' : 'Keep this version';
     pin.addEventListener('click', () => refresh('version-pin', { id: version.id, pinned: !version.pinned }));
+    const preview = text('button', 'ui-btn ui-btn--sm ui-btn--ghost', 'Preview');
     const restore = text('button', 'ui-btn ui-btn--sm ui-btn--default', 'Open copy');
-    restore.addEventListener('click', async () => {
-      restore.disabled = true;
+    const open = async readOnly => {
+      preview.disabled = restore.disabled = true;
       try {
-        if (await openCopy(getPath(), version.id)) dialog.close();
+        if (await openCopy(getPath(), version.id, readOnly)) dialog.close();
       } catch (error) {
         message.textContent = error.message || String(error);
-      } finally { restore.disabled = false; }
-    });
-    row.append(label, pin, restore);
+      } finally { preview.disabled = restore.disabled = false; }
+    };
+    preview.addEventListener('click', () => open(true));
+    restore.addEventListener('click', () => open(false));
+    row.append(label, pin, preview, restore);
     return row;
   }
 
@@ -321,7 +328,7 @@ function createVersionsPanel(dialog, { api, getPath, openCopy }) {
         !versions.length ? 'The next time you save this board, its previous version will appear here' :
         'Open an earlier save as a separate board. Pinned versions stay on this computer.';
       const rows = [['Version history', used], ['Recovery copies', storage.recovery], ['Active session', storage.session],
-        ['Video posters', storage.posters], ['Background removal', storage.models], ['Free space on profile drive', storage.free]];
+        ['Video posters', storage.posters], ['Library index and OCR', storage.library], ['Background removal', storage.models], ['Free space on profile drive', storage.free]];
       usage.replaceChildren(...rows.filter(([, size]) => size != null).flatMap(([name, size]) =>
         [text('dt', '', name), text('dd', '', bytes(size))]));
     } catch (error) {
