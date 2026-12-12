@@ -346,8 +346,8 @@ i[data-icon] { display: inline-grid; place-items: center; flex: none; pointer-ev
   border-top: 1px solid color-mix(in oklab, var(--ui-border) 65%, transparent);
   font-size: var(--ui-text-xs); font-variant-numeric: tabular-nums;
 }
-#board-status { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ui-fg-muted); }
-.statusbar:has(#selection-actions:not([hidden])) #board-status { color: var(--ui-fg); }
+#board-status { gap: 0.5em; overflow: hidden; font-weight: var(--ui-weight-medium); }
+#board-status svg { flex: none; }
 #selection-actions { grid-column: 2; }
 .status-right { display: flex; align-items: center; grid-column: 3; justify-self: end; gap: var(--ui-space-1); }
 #selection-actions { flex-wrap: nowrap; gap: var(--ui-space-1); }

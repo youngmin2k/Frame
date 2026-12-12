@@ -254,19 +254,27 @@ function refreshStatus() {
   boardName.textContent = name;
   document.title = name + ' · Frame';
   element('dirty').hidden = revision === savedRevision;
-  const drawingHint = { pen: 'Draw on the canvas', marker: 'Highlight on the canvas', eraser: 'Drag over drawings to erase',
-    shape: 'Drag to draw a ' + shape, note: 'Click the canvas to add a note', section: 'Drag to draw a section' }[tool];
+  const drawingHint = {
+    pen: 'Draw on the canvas', marker: 'Highlight on the canvas',
+    eraser: 'Erase drawings', note: 'Add a note', section: 'Draw a section',
+    shape: 'Draw ' + (shape === 'ellipse' || shape === 'arrow' ? 'an ' : 'a ') + shape,
+  }[tool];
+  const toolAction = tool === 'hand' ? 'Pan the canvas' : drawingHint;
   const movable = [...selected].filter(item => !isPositionLocked(item));
   const lockedCount = selected.size - movable.length;
   const layout = selectedAutoLayout();
   const looseCount = selectedSections.size ? [...selected].filter(item => !selectedSections.has(item.sectionId)).length : 0;
   const sectionSummary = selectedSections.size + (selectedSections.size === 1 ? ' section' : ' sections') +
     (looseCount ? ' · ' + looseCount + (looseCount === 1 ? ' reference' : ' references') : '');
-  element('board-status').textContent = drawingHint || (selectedSection ? organization.sectionLocked(selectedSection) ? 'Section locked' : 'Section selected' :
+  const status = element('board-status-label');
+  const label = toolAction || (selectedSection ? organization.sectionLocked(selectedSection) ? 'Section locked' : 'Section selected' :
     selectedSections.size ? sectionSummary :
     layout ? 'Auto layout · ' + selected.size + (selected.size === 1 ? ' reference' : ' references') :
     selected.size ? selected.size + ' selected' + (lockedCount ? ` · ${lockedCount} locked` : '') :
-    items.length ? items.length + (items.length === 1 ? ' reference' : ' references') : '');
+    'Select and move');
+  if (status.textContent !== label) status.textContent = label;
+  status.title = items.length && !toolAction && !selected.size && !selectedSections.size
+    ? items.length + (items.length === 1 ? ' reference' : ' references') : label;
   const hasSelection = selected.size > 0;
   const single = !selectedSections.size && selected.size === 1 ? selected.values().next().value : null;
   const image = single?.type === 'image';

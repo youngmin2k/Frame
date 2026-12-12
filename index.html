@@ -232,7 +232,16 @@
     <span class="adjust-resize-handle" id="adjust-resize-handle" aria-hidden="true"></span>
   </aside>
   <footer class="statusbar">
-    <div id="board-status" role="status"></div>
+    <div id="board-status" class="ui-row ui-row--nowrap ui-small ui-subtle">
+      <svg viewBox="0 0 44 44" width="1em" height="1em" fill="currentColor" aria-hidden="true">
+        <path id="status-corner" d="M0 10A10 10 0 0 1 10 0H18A2 2 0 0 1 19.4 3.4L3.4 19.4A2 2 0 0 1 0 18Z"/>
+        <use href="#status-corner" transform="rotate(90 22 22)"/>
+        <use href="#status-corner" transform="rotate(180 22 22)"/>
+        <use href="#status-corner" transform="rotate(270 22 22)"/>
+        <path d="M20 10.5A2.5 2.5 0 0 1 24.3 8.7L35.8 20.2A2.5 2.5 0 0 1 35.8 23.8L24.3 35.3A2.5 2.5 0 0 1 20 33.5Z"/>
+      </svg>
+      <span id="board-status-label" class="ui-truncate" role="status"></span>
+    </div>
     <div class="ui-toolbar" id="selection-actions" role="group" aria-label="Selection actions" hidden>
       <button class="ui-btn ui-btn--sm ui-btn--ghost" id="open-loop" data-action="trim" title="Edit video loop" hidden><i data-icon="repeat"></i>Loop</button>
       <button class="ui-btn ui-btn--sm ui-btn--ghost" id="review-motion" data-action="motion-review" hidden><i data-icon="motion-review"></i>Motion Review</button>
