@@ -1,5 +1,13 @@
 # Frame · Kiểm chứng thay đổi
 
+## F23–F28 · Library và tìm ảnh
+
+- Windows native, hai lượt với 2 board × 100 ảnh, Favorites theo nội dung, SHA-256, so sánh, Similar image, lưu bộ lọc và Find theo hướng. Test Rust khởi động lại, đổi tên, sao chép, ngắt thư mục giả lập, ngoài thư mục cho phép và tạo lại chỉ mục. Ảnh cũ trong tệp, thẻ đã đổi nguồn và ảnh offline có kết quả khác nhau. Chỉ mục metadata tối đa 64 MiB trên đĩa, có thể dựng lại. Phải quét tên file và so revision khi mở Library. Các đặc trưng ảnh nằm trong RAM trong phiên.
+- Hai lượt truy vấn hai từ trên metadata tổng hợp trong WebView2, mỗi lượt lấy trung vị 9 lần. 10.000 mục mất 7,7–7,8 ms dựng chỉ mục JS và 0,5 ms truy vấn. 50.000 mục mất 35,2–56 ms và 2,1–2,3 ms tương ứng. Hiện 7 hàng tính cả mở hộp thoại và hai nhịp vẽ mất 18,8–39,6 ms. Không tính quét ổ, OCR, giải mã hoặc hash vào thời gian tìm. Đã kiểm tra ảnh chụp renderer ở 800 × 675, 520 × 440 và 375 × 650. Bộ lọc thay thế danh sách ở cửa sổ nhỏ.
+- Chạy `python scripts/bench/similarity.py` trên 132 hình học tổng hợp 12 nhãn có bản sao, đổi màu, crop và thay bố cục. Tỷ lệ đúng trong 10 kết quả đầu 31,97% với thuật toán hiện tại, 92,88% với vector trước lớp phân loại của [MobileNetV2-12](https://github.com/onnx/models/tree/main/validated/vision/classification/mobilenet) (Apache 2.0, 13.964.571 byte, SHA-256 cố định trong script). Khoảng 0,08 ms tạo đặc trưng JS từ mẫu đã thu nhỏ, 4,07 ms tiền xử lý và suy luận CPU hai luồng trên ONNX Runtime 1.23.2. Hai khoảng thời gian có phạm vi khác nhau.
+- Kết quả tổng hợp chỉ dùng để sàng lọc. Chưa có bộ ảnh do artist gán nhãn hay số đo sử dụng RAM dài hạn của model nên model chỉ chạy trong QA, không đi vào app hoặc bộ cài. Đánh giá lại bằng `--manifest labels.json --model mobilenetv2-12.onnx` với Python 3.11, NumPy, Pillow, ONNX 1.19.1, ONNX Runtime 1.23.2 và Node. Manifest là mảng đối tượng `file` và `label` cục bộ.
+- Chỉ mục cá nhân, Favorites và bộ lọc không ghi vào .frame. Thay đổi không cần chuyển đổi file cũ. Gỡ bộ lọc bằng Clear, chuyển về bản trước bằng cách mở lại board đã lưu. Thiếu thử nghiệm ổ rời vật lý và dữ liệu thật nhiều thư mục. Thay đổi tên tệp nguồn trên ổ ngoài có thể cần Refresh.
+
 ## F21–F22 · Phiên và tab
 
 - Chạy probe native Windows với mixed và 100. Năm tab cùng có thay đổi, hủy đóng cửa sổ, kiểm tra camera, selection, tách Undo và Redo, đóng từng tab đã Undo, mở lại cùng đường dẫn. Xác nhận video nền bị tháo khỏi DOM, dừng và phát lại từ vị trí cũ. Đối chiếu SHA-256 sau khi lưu lại. Test riêng bản nháp chụp đúng nội dung khi chuyển tab.

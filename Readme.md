@@ -4,6 +4,13 @@ Frame là bảng tham chiếu đa phương tiện cho Windows, chạy trên Rust
 
 Bộ ảnh trên canvas trống được tạo bằng [Supply UI Patterns](https://supply.family/ui/components/pattern.md).
 
+## Tìm hình và quản lý thư viện
+
+- Trong Find hoặc Library, bấm biểu tượng bộ lọc để chọn hướng, tỷ lệ, độ dài cạnh lớn và màu gần đúng. Kích thước lấy từ ảnh nguồn. Màu gần đúng dựa trên tối đa sáu màu nổi bật. Frame chỉ phân tích khi dùng bộ lọc, không tự tạo palette trên thẻ.
+- Chọn thư mục trong **Library**, chọn kết quả rồi bấm sao. **Favorites** lưu dấu nhận diện nội dung trên máy này. Các bản sao giống hệt cùng được đánh dấu. Đặt tên và bấm **Save filters** để lưu truy vấn động. **Forget** bỏ bộ lọc đã lưu. **Rebuild index** tạo lại chỉ mục khi cần.
+- **Find related** tìm file giống hệt bằng SHA-256, cùng URL hoặc ảnh tương tự theo màu, độ tương phản và tỷ lệ. Chọn một kết quả và **Compare** để xem hai thẻ cạnh nhau. Tìm kiếm không thay đổi thẻ. Đóng Library để dừng hàng đợi sau tệp đang đọc.
+- Lần kiểm tra Favorites hoặc Identical file đầu có thể đọc toàn bộ media cục bộ. Library phân tích màu của nguồn ảnh mà bộ giải mã đọc được trong giới hạn 24 MiB mỗi tệp và 96 MiB bộ nhớ giải mã. Nguồn web cần tải về trước khi so sánh byte trong Library. Preview của video không đại diện cho tệp gốc.
+
 ## Xem nhanh và điều hướng
 
 - **Ctrl+N** mở board mới. Tab hiện từ board thứ hai. Dùng **Ctrl+Tab** hoặc **Ctrl+Shift+Tab** để chuyển, **Ctrl+W** để đóng tab hiện tại hoặc cửa sổ cuối. Mỗi tab giữ riêng lịch sử Undo, camera, lựa chọn và bản nháp. Các tab nền dừng phát media.

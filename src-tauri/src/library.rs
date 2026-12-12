@@ -3,7 +3,7 @@ use base64::{
     Engine,
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
@@ -18,7 +18,7 @@ const MAX_BOARDS: usize = 2_000;
 const MAX_REFERENCES: usize = 50_000;
 const MAX_IMAGE_BYTES: u64 = 24 * 1024 * 1024;
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Entry {
     board: PathBuf,
@@ -30,10 +30,14 @@ struct Entry {
     tags: Vec<String>,
     notes: String,
     preview: bool,
+    edits: Vec<String>,
+    media: bool,
+    packed: bool,
+    key: String,
     ocr: Option<String>,
 }
 
-#[derive(Clone, Copy, Eq, PartialEq)]
+#[derive(Clone, Copy, Eq, PartialEq, Serialize, Deserialize)]
 struct Stamp {
     size: u64,
     modified: u128,
@@ -54,8 +58,12 @@ impl Stamp {
     }
 }
 
+#[derive(Serialize, Deserialize)]
 struct Board {
     stamp: Stamp,
+    revision: String,
+    truncated: bool,
+    assets: HashMap<usize, Box<str>>,
     entries: Vec<Entry>,
     packaged: bool,
     preview_paths: HashMap<usize, Box<str>>,
@@ -76,6 +84,7 @@ pub(crate) struct Index {
     boards: usize,
     skipped: usize,
     truncated: bool,
+    updated: usize,
     entries: Vec<Entry>,
 }
 
@@ -84,6 +93,8 @@ pub(crate) struct Library {
     ocr_cache: PathBuf,
     root: Option<PathBuf>,
     boards: HashMap<PathBuf, Board>,
+    index: PathBuf,
+    loaded: bool,
 }
 
 impl Library {
@@ -97,6 +108,8 @@ impl Library {
             root,
             ocr_cache: profile.join("library-text"),
             boards: HashMap::new(),
+            index: profile.join("library-index-v1.json"),
+            loaded: false,
         }
     }
 
@@ -115,24 +128,67 @@ impl Library {
         file.persist(&self.configuration).map_err(err)?;
         self.root = Some(root);
         self.boards.clear();
+        self.loaded = false;
         Ok(())
     }
 
+    pub(crate) fn rebuild(&mut self) {
+        self.boards.clear();
+        self.loaded = true;
+    }
+
+    fn persist(&self) -> Result<(), String> {
+        let parent = self.index.parent().ok_or("No Library cache")?;
+        let mut file = tempfile::NamedTempFile::new_in(parent).map_err(err)?;
+        let mut output = std::io::BufWriter::new(file.as_file_mut());
+        serde_json::to_writer(&mut output, &(&self.root, &self.boards)).map_err(err)?;
+        std::io::Write::flush(&mut output).map_err(err)?;
+        drop(output);
+        if file.as_file().metadata().map_err(err)?.len() <= 64 * 1024 * 1024 {
+            file.persist(&self.index).map_err(err)?;
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
     pub(crate) fn scan(&mut self) -> Result<Index, String> {
+        self.scan_with_progress(|_, _| {})
+    }
+
+    pub(crate) fn scan_with_progress(
+        &mut self,
+        report: impl Fn(usize, usize),
+    ) -> Result<Index, String> {
         let mut result = Index {
             root: self.root.clone(),
             boards: 0,
             skipped: 0,
             truncated: false,
+            updated: 0,
             entries: Vec::new(),
         };
         let Some(root) = self.root.clone() else {
             return Ok(result);
         };
+        let mut changed = false;
+        if !self.loaded {
+            self.loaded = true;
+            if let Ok(file) = File::open(&self.index)
+                && let Ok((cached, boards)) =
+                    serde_json::from_reader::<_, (PathBuf, HashMap<PathBuf, Board>)>(
+                        std::io::BufReader::new(file.take(64 * 1024 * 1024)),
+                    )
+                && cached == root
+            {
+                self.boards = boards;
+            }
+        }
         let mut pending = vec![root.clone()];
         let mut seen_dirs = HashSet::new();
         let mut seen_boards = HashSet::new();
+        let mut last_report = std::time::Instant::now();
         let mut inspected = 0;
+        let mut reachable = HashSet::new();
         while let Some(folder) = pending.pop() {
             if !seen_dirs.insert(folder.clone()) {
                 continue;
@@ -183,12 +239,18 @@ impl Library {
                 if !seen_boards.insert(path.clone()) {
                     continue;
                 }
+                let Ok(Some(revision)) = crate::board_save::revision(&path) else {
+                    result.skipped += 1;
+                    continue;
+                };
                 if self
                     .boards
                     .get(&path)
-                    .is_none_or(|board| board.stamp != stamp)
+                    .is_none_or(|board| board.stamp != stamp || board.revision != revision)
                 {
-                    match read_board(&path, stamp, &self.ocr_cache) {
+                    changed = true;
+                    result.updated += 1;
+                    match read_board(&path, stamp, &self.ocr_cache, revision) {
                         Ok(board) => {
                             self.boards.insert(path.clone(), board);
                         }
@@ -200,19 +262,27 @@ impl Library {
                     }
                 }
                 let board = &self.boards[&path];
+                reachable.insert(path);
                 let remaining = MAX_REFERENCES - result.entries.len();
+                result.truncated |= board.truncated;
                 result.truncated |= board.entries.len() > remaining;
                 result
                     .entries
                     .extend(board.entries.iter().take(remaining).cloned());
                 result.boards += 1;
+                if last_report.elapsed().as_millis() >= 120 {
+                    report(result.boards, result.entries.len());
+                    last_report = std::time::Instant::now();
+                }
             }
             if result.truncated {
                 break;
             }
         }
-        if !result.truncated {
-            self.boards.retain(|path, _| seen_boards.contains(path));
+        changed |= self.boards.len() != reachable.len();
+        self.boards.retain(|path, _| reachable.contains(path));
+        if changed {
+            let _ = self.persist();
         }
         result
             .entries
@@ -226,10 +296,120 @@ impl Library {
             .boards
             .get(&path)
             .ok_or("Refresh the library to find this board.")?;
-        if Stamp::read(&path).map_err(err)? != board.stamp || board.position(index).is_none() {
+        if !self
+            .root
+            .as_ref()
+            .is_some_and(|root| path.starts_with(root))
+            || crate::board_save::revision(&path)?.as_ref() != Some(&board.revision)
+            || board.position(index).is_none()
+        {
             return Err("This board has changed. Refresh the library and try again.".into());
         }
         Ok(path)
+    }
+
+    pub(crate) fn locate(&self, board: &Path, index: usize) -> Result<&str, String> {
+        let path = self.reference(board, index)?;
+        Ok(&self.boards[&path].revision)
+    }
+
+    // Hash source bytes, never the offline poster. Limit decoding independently.
+    pub(crate) fn analyze(&self, board: &Path, index: usize) -> Result<Value, String> {
+        let path = self.reference(board, index)?;
+        let board = &self.boards[&path];
+        let entry = &board.entries[board.position(index).ok_or("Unknown reference")?];
+        let mut result = serde_json::json!({});
+        if !entry.media {
+            let identity = if entry.source.is_empty() {
+                let (data, _) = board_bundle::manifest(&path)?;
+                let item = &data["elements"][index];
+                format!("{}:{}:{}", entry.kind, item["path"], item["shapeLabel"])
+            } else {
+                entry.source.clone()
+            };
+            result["identity"] = Value::String(format!(
+                "source:{}",
+                URL_SAFE_NO_PAD.encode(Sha256::digest(identity))
+            ));
+            return Ok(result);
+        }
+        let image = matches!(
+            entry.kind.as_str(),
+            "image" | "img" | "dataURL" | "filePath"
+        );
+        let mut hash = Sha256::new();
+        let mut sample = Vec::new();
+        let mut consume = |input: &mut dyn Read, size: u64| -> Result<(), String> {
+            let mut bytes = [0_u8; 64 * 1024];
+            let mut total = 0u64;
+            loop {
+                let n = input.read(&mut bytes).map_err(err)?;
+                if n == 0 {
+                    break;
+                }
+                total += n as u64;
+                if total > size {
+                    return Err("Source changed while reading.".into());
+                }
+                hash.update(&bytes[..n]);
+                if image && size <= MAX_IMAGE_BYTES {
+                    sample.extend_from_slice(&bytes[..n]);
+                }
+            }
+            if total != size {
+                return Err("Source changed while reading.".into());
+            }
+            result["bytes"] = Value::from(size);
+            Ok(())
+        };
+        if let Some(name) = board.assets.get(&index) {
+            if board.packaged {
+                board_bundle::asset_name(name)?;
+                let mut zip =
+                    zip::ZipArchive::new(std::io::BufReader::new(File::open(&path).map_err(err)?))
+                        .map_err(err)?;
+                let mut source = zip.by_name(name).map_err(err)?;
+                if !source.is_file()
+                    || source.is_symlink()
+                    || source.compression() != zip::CompressionMethod::Stored
+                {
+                    return Err("Cannot read packed source".into());
+                }
+                let size = source.size();
+                consume(&mut source, size)?;
+            } else {
+                let local = path
+                    .parent()
+                    .ok_or("Missing parent")?
+                    .join(name.as_ref())
+                    .canonicalize()
+                    .map_err(err)?;
+                if !local.starts_with(self.root.as_ref().ok_or("Missing folder")?)
+                    || !local.is_file()
+                {
+                    return Err("Outside Library folder".into());
+                }
+                let mut source = File::open(local).map_err(err)?;
+                let size = source.metadata().map_err(err)?.len();
+                consume(&mut source, size)?;
+            }
+        } else {
+            let (data, _) = board_bundle::manifest(&path)?;
+            let data = inline_image(data["elements"][index]["path"].as_str().unwrap_or_default())
+                .ok_or("No local image")?;
+            consume(&mut data.as_slice(), data.len() as u64)?;
+        }
+        result["digest"] = Value::String(URL_SAFE_NO_PAD.encode(hash.finalize()));
+        if !sample.is_empty()
+            && let Some(image) = Self::decode(sample)
+        {
+            result["width"] = Value::from(image.width());
+            result["height"] = Value::from(image.height());
+            result["sample"] =
+                Value::String(STANDARD.encode(image.thumbnail_exact(32, 32).to_rgba8().as_raw()));
+        }
+        self.reference(&path, index)?;
+        Ok(result)
     }
 
     pub(crate) fn thumbnail(&self, path: &Path, index: usize) -> Result<Option<String>, String> {
@@ -260,6 +440,11 @@ impl Library {
             .ok_or("Refresh the library to find this reference.")?;
         if let Some(text) = &board.entries[position].ocr {
             return Ok(Some(text.clone()));
+        }
+        // Index snapshots can predate OCR work performed after the last scan.
+        if let Ok(text) = fs::read_to_string(cache_path(&self.ocr_cache, &path, board.stamp, index))
+        {
+            return Ok(Some(text));
         }
         let text = match self.image(&path, index) {
             Some(image) => {
@@ -309,6 +494,11 @@ impl Library {
                 return None;
             }
         };
+        Self::decode(bytes)
+    }
+
+    fn decode(bytes: Vec<u8>) -> Option<image::DynamicImage> {
+        use image::ImageDecoder;
         let mut reader = image::ImageReader::new(Cursor::new(bytes))
             .with_guessed_format()
             .ok()?;
@@ -317,7 +507,11 @@ impl Library {
         limits.max_image_height = Some(16_384);
         limits.max_alloc = Some(96 * 1024 * 1024);
         reader.limits(limits);
-        reader.decode().ok()
+        let mut decoder = reader.into_decoder().ok()?;
+        let orientation = decoder.orientation().ok()?;
+        let mut image = image::DynamicImage::from_decoder(decoder).ok()?;
+        image.apply_orientation(orientation);
+        Some(image)
     }
 
     fn image_file(&self, board: &Path, path: &str, packaged: bool) -> Option<Vec<u8>> {
@@ -363,7 +557,7 @@ fn trimmed(value: &str, length: usize) -> String {
     value.trim().chars().take(length).collect()
 }
 
-fn read_board(path: &Path, stamp: Stamp, cache: &Path) -> Result<Board, String> {
+fn read_board(path: &Path, stamp: Stamp, cache: &Path, revision: String) -> Result<Board, String> {
     let (data, packaged) = board_bundle::manifest(path)?;
     if data["format"]
         .as_str()
@@ -383,7 +577,8 @@ fn read_board(path: &Path, stamp: Stamp, cache: &Path) -> Result<Board, String> 
         })
         .collect();
     let mut preview_paths = HashMap::new();
-    let entries = values
+    let mut assets = HashMap::new();
+    let mut entries: Vec<_> = values
         .iter()
         .enumerate()
         .filter_map(|(index, entry)| {
@@ -472,7 +667,29 @@ fn read_board(path: &Path, stamp: Stamp, cache: &Path) -> Result<Board, String> 
                 .and_then(|id| sections.get(id))
                 .cloned()
                 .unwrap_or_default();
+            let media = !matches!(kind.as_str(), "text" | "drawing")
+                && !source_path.is_empty()
+                && scene::web_url(source_path).is_none();
+            if media && !from_clipboard && source_path.len() <= 4096 {
+                assets.insert(index, Box::from(source_path));
+            }
+            let edits = [
+                ("imageView", "Crop / transform"),
+                ("adjustments", "Adjustments"),
+                ("blendMode", "Blend"),
+                ("loopPairs", "Video loop"),
+                ("videoNotes", "Timed notes"),
+            ]
+            .into_iter()
+            .filter(|(key, _)| !entry[*key].is_null())
+            .map(|(_, title)| title.to_owned())
+            .collect();
+            let key = URL_SAFE_NO_PAD.encode(Sha256::digest(format!("{revision}:{index}")));
             Some(Entry {
+                key,
+                media,
+                packed: packaged,
+                edits,
                 board: path.to_path_buf(),
                 index,
                 title,
@@ -485,10 +702,15 @@ fn read_board(path: &Path, stamp: Stamp, cache: &Path) -> Result<Board, String> 
                 ocr,
             })
         })
-        .take(MAX_REFERENCES)
+        .take(MAX_REFERENCES + 1)
         .collect();
+    let truncated = entries.len() > MAX_REFERENCES;
+    entries.truncate(MAX_REFERENCES);
     Ok(Board {
         stamp,
+        revision,
+        assets,
+        truncated,
         entries,
         packaged,
         preview_paths,
@@ -526,6 +748,80 @@ mod tests {
     }
 
     #[test]
+    fn library_caps_report_truncation_only_for_an_extra_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("boards");
+        fs::create_dir(&root).unwrap();
+        let mut library = Library::new(dir.path());
+        library.set_root(&root).unwrap();
+        let source = root.join("scene.frame");
+        for count in [MAX_REFERENCES - 1, MAX_REFERENCES, MAX_REFERENCES + 1] {
+            let card = r#"{"type":"text","path":"hi"}"#;
+            fs::write(
+                &source,
+                format!(r#"{{"elements":[{}]}}"#, vec![card; count].join(",")),
+            )
+            .unwrap();
+            let scan = library.scan().unwrap();
+            assert_eq!(scan.truncated, count > MAX_REFERENCES);
+            assert_eq!(scan.entries.len(), count.min(MAX_REFERENCES));
+        }
+        fs::remove_file(&source).unwrap();
+        let mut added = 0;
+        for count in [MAX_BOARDS - 1, MAX_BOARDS, MAX_BOARDS + 1] {
+            while added < count {
+                fs::write(root.join(format!("{added}.frame")), r#"{"elements":[]}"#).unwrap();
+                added += 1;
+            }
+            let scan = library.scan().unwrap();
+            assert_eq!(scan.boards, count.min(MAX_BOARDS));
+            assert_eq!(scan.truncated, count > MAX_BOARDS);
+        }
+    }
+
+    #[test]
+    fn persisted_scan_handles_restart_rename_copy_unplug_and_rebuild() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("references");
+        fs::create_dir(&root).unwrap();
+        let path = root.join("original.frame");
+        let asset = dir.path().join("photo.png");
+        image::DynamicImage::new_rgb8(17, 23).save(&asset).unwrap();
+        board_bundle::save(
+            &path,
+            json!({"elements":[{"type":"image","path":asset,"width":123}]}),
+            &HashSet::from([asset.clone()]),
+        )
+        .unwrap();
+        let mut library = Library::new(dir.path());
+        library.set_root(&root).unwrap();
+        assert_eq!(library.scan().unwrap().updated, 1);
+        let mut library = Library::new(dir.path());
+        assert_eq!(library.scan().unwrap().updated, 0);
+        let info = library.analyze(&path, 0).unwrap();
+        assert_eq!(info["width"], 17);
+        assert_eq!(info["height"], 23);
+        assert_eq!(
+            info["digest"],
+            URL_SAFE_NO_PAD.encode(Sha256::digest(fs::read(asset).unwrap()))
+        );
+        let moved = root.join("moved.frame");
+        fs::rename(&path, &moved).unwrap();
+        fs::copy(&moved, root.join("copy.frame")).unwrap();
+        assert!(library.locate(&path, 0).is_err());
+        assert_eq!(library.scan().unwrap().boards, 2);
+        assert_eq!(library.analyze(&moved, 0).unwrap(), info);
+        library.rebuild();
+        assert_eq!(library.scan().unwrap().updated, 2);
+        let gone = dir.path().join("missing");
+        fs::rename(&root, &gone).unwrap();
+        assert!(library.scan().is_err());
+        assert!(library.locate(&moved, 0).is_err());
+        fs::rename(gone, &root).unwrap();
+        assert_eq!(library.scan().unwrap().entries.len(), 2);
+    }
+
+    #[test]
     fn local_paths_stay_in_root_and_inline_previews_win() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("library");
@@ -560,5 +856,11 @@ mod tests {
         assert!(library.thumbnail(&path, 1).unwrap().is_none());
         assert!(library.thumbnail(&path, 2).unwrap().is_some());
         assert!(library.thumbnail(&path, 3).unwrap().is_some());
+        assert_eq!(
+            library.analyze(&path, 0).unwrap(),
+            library.analyze(&path, 3).unwrap()
+        );
+        assert!(library.analyze(&path, 1).is_err());
+        assert!(library.analyze(&path, 2).is_err());
     }
 }

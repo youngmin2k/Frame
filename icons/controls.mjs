@@ -5,7 +5,7 @@ import {
   createElement, AlignCenter, AlignLeft, AlignRight, ArrowUpRight, Bold, Bug, Camera, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Circle, CircleHelp, Clapperboard, ClipboardPaste, Copy, Diamond, Download, Eclipse, Ellipsis, Eraser, FileText, Focus, FolderOpen,
   BringToFront, Globe, Grid2X2, GripVertical, Group, Highlighter, Image, ImagePlus, Link2, ListTree, LockKeyhole, LockKeyholeOpen, Maximize, MessageSquarePlus, Minimize, Minus, Minimize2, Paintbrush, Palette, PanelTopClose, PanelTopOpen, Pause, Pencil, Pin, Pipette, Play, Plus, SendToBack, Tag,
   RectangleHorizontal, Repeat2, Replace, RotateCw, Save, Search, Shapes, ShieldCheck, SkipBack, SlidersHorizontal, Trash2, Type, Volume2, VolumeX, X,
-  Crop, FlipHorizontal2, FlipVertical2, Library, Scissors, SquareLetterS, StepBack, StepForward, Triangle, Ungroup, ZoomIn, ZoomOut,
+  Crop, FlipHorizontal2, FlipVertical2, Library, Star, Scissors, SquareLetterS, StepBack, StepForward, Triangle, Ungroup, ZoomIn, ZoomOut,
 } from 'lucide';
 
 const timelineMarker = [['path', {
@@ -20,7 +20,7 @@ const controls = {
   'drag-file': GripVertical,
   'pdf-cover': FileText,
   'table-of-contents': ListTree,
-  'flip-x': FlipHorizontal2, 'flip-y': FlipVertical2, library: Library,
+  'flip-x': FlipHorizontal2, 'flip-y': FlipVertical2, library: Library, favorite: Star,
   palette: Palette, adjust: SlidersHorizontal, eclipse: Eclipse, eyedropper: Pipette, compress: Minimize2, website: Globe, 'open-link': ArrowUpRight, 'replace-link': Replace,
   'video-note': MessageSquarePlus, 'timeline-note': timelineMarker, snapshot: Camera, download: Download,
   rectangle: RectangleHorizontal, ellipse: Circle, diamond: Diamond, triangle: Triangle, line: Minus, arrow: ArrowUpRight, folder: FolderOpen,

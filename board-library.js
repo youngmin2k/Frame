@@ -42,7 +42,12 @@ function createLibraryDialog(dialog, { api, setIcon, goTo, add, notify }) {
   let refreshTimer;
   let revision = 0;
   let ocrUnavailable = false;
+  const tools = api.libraryAnalyze ? createLibraryTools({api, dialog, field, thumbnail, search, scan, notify,
+    selected: () => matches[active]?.entry, all: () => entries }) : null;
 
+  api.onLibraryProgress?.((boards, entries) => {
+    if (dialog.open && loading) status.textContent = 'Reading ' + boards + ' boards · ' + entries + ' references';
+  });
   const entryKey = entry => entry.board + '\0' + entry.index;
 
   function thumbnail(entry) {
@@ -98,6 +103,7 @@ function createLibraryDialog(dialog, { api, setIcon, goTo, add, notify }) {
       return row;
     });
     list.replaceChildren(...rows);
+    if (rows.length && dialog.open) rows[active - start].scrollIntoView?.({block:'nearest'});
     input.setAttribute('aria-expanded', String(Boolean(rows.length)));
     if (rows.length) input.setAttribute('aria-activedescendant', rows[active - start].id);
     else input.removeAttribute('aria-activedescendant');
@@ -108,7 +114,8 @@ function createLibraryDialog(dialog, { api, setIcon, goTo, add, notify }) {
       (active + 1) + ' of ' + matches.length + ' references' : entries.length ? 'No matching references' : 'No references found';
     const detail = recognizing && input.value.trim() ? 'Reading image text…' :
       ocrUnavailable && input.value.trim() ? 'Windows OCR language unavailable' : '';
-    const summary = [message, detail].filter(Boolean).join(' · ');
+    tools?.render();
+    const summary = [message, tools?.progress || detail].filter(Boolean).join(' · ');
     if (status.textContent !== summary) status.textContent = summary;
   }
 
@@ -119,6 +126,7 @@ function createLibraryDialog(dialog, { api, setIcon, goTo, add, notify }) {
     const query = normalizeSearchText(input.value.trim());
     terms = query ? query.split(/\s+/u) : [];
     matches = findLibraryMatches(entries, query, terms);
+    if (tools) matches = tools.apply(matches);
     active = chosen ? Math.max(0, matches.indexOf(chosen)) : 0;
     render();
   }
@@ -160,8 +168,9 @@ function createLibraryDialog(dialog, { api, setIcon, goTo, add, notify }) {
     if (input.value.trim()) recognizeTimer = setTimeout(() => void readText(), 180);
   }
 
-  async function scan(pick = false) {
+  async function scan(pick = false, rebuild = false) {
     if (loading || working) return;
+    tools?.reset();
     loading = true;
     revision++;
     clearTimeout(recognizeTimer);
@@ -169,16 +178,17 @@ function createLibraryDialog(dialog, { api, setIcon, goTo, add, notify }) {
     refreshTimer = undefined;
     render();
     try {
-      const result = await (pick ? api.chooseLibraryFolder() : api.scanLibrary());
-      if (!result) return;
+      const result = await (pick ? api.chooseLibraryFolder() : api.scanLibrary(rebuild));
+      if (!result || !dialog.open) return;
       directory = result.root;
       entries = result.entries.map(indexLibraryEntry);
       thumbs.clear();
+      tools?.updateOptions();
       const folder = field('folder');
       folder.hidden = field('refresh').hidden = !directory;
       folder.textContent = directory?.split(/[\\/]/).at(-1) || directory || '';
       folder.title = directory || '';
-      if (result.truncated || result.skipped) notify(result.truncated ? 'The library reached its indexing limit.' : `${result.skipped} library entries could not be read.`);
+      if (result.truncated || result.skipped) notify(result.truncated ? 'Library limit reached (2,000 boards, 50,000 references or 100,000 paths). Choose a smaller folder.' : `${result.skipped} library entries could not be read.`);
     } catch (error) {
       notify(String(error.message || error));
     } finally {
@@ -232,6 +242,7 @@ function createLibraryDialog(dialog, { api, setIcon, goTo, add, notify }) {
   field('open').addEventListener('click', () => void use(goTo));
   field('add').addEventListener('click', () => void use(add));
   dialog.addEventListener('close', () => {
+    tools?.reset();
     revision++;
     clearTimeout(recognizeTimer);
     clearTimeout(refreshTimer);

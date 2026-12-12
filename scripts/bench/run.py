@@ -53,12 +53,17 @@ GUARD = '''    match action.as_str() {
         | "window-state" | "startup-board" | "installed-release" | "origin" | "dirty"
         | "version-list" | "version-restore" | "version-pin" | "version-limit" | "storage-clear"
         | "document-page" | "release-board-media" | "recovery-write" | "recovery-list" | "recovery-clear"
+        | "bench-library" | "library-scan" | "library-locate" | "library-thumbnail" | "library-analyze"
         | "bench-options" | "bench-scope" | "bench-log" | "bench-exit" => {}
         _ => return Err("Disabled in benchmark".into()),
     }
 '''
 
-ACTIONS = '''        "bench-options" => {
+ACTIONS = '''        "bench-library" => {
+            state.library.lock().map_err(err)?.set_root(&std::env::current_dir().map_err(err)?)?;
+            Ok(Value::Null)
+        }
+        "bench-options" => {
             let mut settings: Value = serde_json::from_str(&std::env::var("FRAME_BENCH_SETTINGS").map_err(err)?).map_err(err)?;
             settings["dir"] = json!(std::env::current_dir().map_err(err)?);
             Ok(settings)

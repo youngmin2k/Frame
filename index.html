@@ -18,6 +18,8 @@
   <script src="background-work.js" defer></script>
   <script src="board-history.js" defer></script>
   <script src="board-tabs.js" defer></script>
+  <script src="visual-search.js" defer></script>
+  <script src="library-tools.js" defer></script>
   <script src="board-search.js" defer></script>
   <script src="board-library.js" defer></script>
   <script src="search-media.js" defer></script>
@@ -568,6 +570,10 @@
       </div>
     </footer>
   </dialog>
+  <dialog class="ui-dialog board-tools" id="library-pair" aria-label="Compare references" closedby="any">
+    <header class="ui-dialog-header"><h2 class="ui-dialog-title">Compare references</h2><button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" type="button" data-action="dialog-close" aria-label="Close comparison"><i data-icon="close"></i></button></header>
+    <div class="library-comparison"></div>
+  </dialog>
   <dialog class="ui-dialog board-tools" id="board-library" aria-labelledby="library-title">
     <header class="ui-dialog-header"><h2 class="ui-dialog-title" id="library-title">Library</h2><button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" type="button" data-action="dialog-close" aria-label="Close library"><i data-icon="close"></i></button></header>
     <div class="library-folder">
@@ -575,7 +581,33 @@
       <button class="ui-btn ui-btn--sm ui-btn--outline" id="library-choose" type="button"><i data-icon="folder"></i>Choose folder</button>
       <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="library-refresh" type="button" aria-label="Refresh library" hidden><i data-icon="reload"></i></button>
     </div>
-    <div class="ui-input-group"><i data-icon="search" aria-hidden="true"></i><input id="library-query" type="search" role="combobox" aria-label="Find references across boards" aria-controls="library-results" aria-autocomplete="list" aria-expanded="false" autocomplete="off" placeholder="Find across boards…" autofocus></div>
+    <div class="library-search">
+      <div class="library-row">
+        <div class="ui-input-group"><i data-icon="search" aria-hidden="true"></i><input id="library-query" type="search" role="combobox" aria-label="Find references across boards" aria-controls="library-results" aria-autocomplete="list" aria-expanded="false" autocomplete="off" placeholder="Find across boards…" autofocus></div>
+        <select class="ui-input ui-input--sm" id="library-collection" aria-label="Personal collections"></select>
+        <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" type="button" id="library-filter" aria-label="Library filters" title="Filters and collections" aria-controls="library-options" aria-expanded="false"><i data-icon="adjust"></i></button>
+      </div>
+      <div id="library-options" hidden>
+        <div id="library-rules">
+          <select class="ui-input ui-input--sm" id="library-kind" aria-label="Media type"></select>
+          <select class="ui-input ui-input--sm" id="library-tag" aria-label="Tag"></select>
+          <select class="ui-input ui-input--sm" id="library-source" aria-label="Source"></select>
+        </div>
+        <div class="library-row">
+          <input class="ui-input ui-input--sm" type="text" id="library-name" placeholder="Collection name" maxlength="60" aria-label="Collection name">
+          <button class="ui-btn ui-btn--sm ui-btn--outline" type="button" id="library-save">Save filters</button>
+          <button class="ui-btn ui-btn--sm ui-btn--ghost" type="button" id="library-forget" hidden>Forget</button>
+          <button class="ui-btn ui-btn--sm ui-btn--ghost" type="button" id="library-reset">Clear</button>
+          <button class="ui-btn ui-btn--sm ui-btn--ghost" type="button" id="library-rebuild">Rebuild index</button>
+          <button class="ui-btn ui-btn--sm ui-btn--primary" type="button" id="library-apply">Show results</button>
+        </div>
+      </div>
+      <div id="library-anchor" class="library-row" hidden>
+        <span class="ui-small ui-muted" id="library-origin"></span>
+        <button class="ui-btn ui-btn--sm ui-btn--outline" type="button" id="library-compare">Compare</button>
+        <button class="ui-btn ui-btn--sm ui-btn--ghost" type="button" id="library-back">Back</button>
+      </div>
+    </div>
     <ul id="library-results" role="listbox" aria-label="Library references"></ul>
     <footer class="library-footer">
       <span class="ui-small ui-muted" id="library-status" role="status"></span>
@@ -584,6 +616,11 @@
         <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="library-next" type="button" aria-label="Next result"><i data-icon="chevron"></i></button>
       </div>
       <div class="editor-actions" id="library-actions" hidden>
+        <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="library-star" aria-label="Favorite" title="Favorite" type="button" aria-pressed="false"><i data-icon="favorite"></i></button>
+        <select class="ui-input ui-input--sm" id="library-match" aria-label="Find related references">
+          <option value="">Find related</option><option value="exact">Identical file</option>
+          <option value="url">Same URL</option><option value="near">Similar image</option>
+        </select>
         <button class="ui-btn ui-btn--sm ui-btn--outline" id="library-add" type="button">Add to board</button>
         <button class="ui-btn ui-btn--sm ui-btn--primary" id="library-open" type="button">Go to reference</button>
       </div>

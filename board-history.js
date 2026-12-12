@@ -26,17 +26,22 @@ function compactHistory(before, items, organization, read) {
 // Library offsets belong to the last on-disk revision, even after deleting, saving and undoing.
 function createLibraryPositions() {
   const offsets = new Map();
+  const value = (item, index) => ({ index, path: item.path, type: item.type, source: item.sourceUrl });
   return {
     opened(items) {
       offsets.clear();
-      for (const item of items) if (item.sourceIndex != null) offsets.set(item.id, item.sourceIndex);
+      for (const item of items) if (item.sourceIndex != null) offsets.set(item.id, value(item, item.sourceIndex));
     },
     saved(snapshot, current) {
       offsets.clear();
-      snapshot.forEach((item, index) => offsets.set(item.id, index));
-      for (const item of current) item.sourceIndex = offsets.get(item.id);
+      snapshot.forEach((item, index) => offsets.set(item.id, value(item, index)));
+      for (const item of current) item.sourceIndex = offsets.get(item.id)?.index;
     },
-    get(id) { return offsets.get(id); },
+    get(id) { return offsets.get(id)?.index; },
+    matches(item, index) {
+      const saved = offsets.get(item.id);
+      return saved?.index === index && saved.path === item.path && saved.type === item.type && saved.source === item.sourceUrl;
+    },
     clear() { offsets.clear(); },
   };
 }

@@ -45,6 +45,9 @@ test('Library positions survive undo, but never give a deleted card its old inde
   assert.equal(cards[0].sourceIndex, undefined);
   assert.equal(positions.get(17), undefined);
   assert.equal(positions.get(23), 0);
+  assert.equal(positions.matches(cards[1], 0), true);
+  assert.equal(positions.matches({ ...cards[1], path: 'replacement.png' }, 0), false);
+  assert.equal(positions.matches({ ...cards[1], sourceUrl: 'https://example.test' }, 0), false);
   positions.clear();
   assert.equal(positions.get(23), undefined);
 });

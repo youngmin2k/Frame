@@ -1149,23 +1149,32 @@ async fn frame_request(
             tauri::async_runtime::spawn_blocking(move || {
                 let mut library = library.lock().map_err(err)?;
                 library.set_root(&folder)?;
-                Ok(json!(library.scan()?))
+                Ok(json!(library.scan_with_progress(|boards, entries| {
+                    let _ = window.emit("frame-library-progress", (boards, entries));
+                })?))
             }).await.map_err(err)?
         }
         "library-scan" => {
             let library = state.library.clone();
             tauri::async_runtime::spawn_blocking(move || {
-                Ok(json!(library.lock().map_err(err)?.scan()?))
+                let mut library = library.lock().map_err(err)?;
+                if payload["rebuild"] == true { library.rebuild(); }
+                Ok(json!(library.scan_with_progress(|boards, entries| {
+                    let _ = window.emit("frame-library-progress", (boards, entries));
+                })?))
             }).await.map_err(err)?
         }
-        "library-thumbnail" | "library-ocr" | "library-reference" | "library-locate" => {
+        "library-thumbnail" | "library-ocr" | "library-reference" | "library-locate" | "library-analyze" => {
             let path = PathBuf::from(input(&payload, "board"));
             let index = payload["index"].as_u64().and_then(|value| usize::try_from(value).ok()).ok_or("Invalid reference index.")?;
             let library = state.library.clone();
             if action == "library-locate" {
                 tauri::async_runtime::spawn_blocking(move || {
-                    library.lock().map_err(err)?.reference(&path, index)?;
-                    Ok(Value::Null)
+                    Ok(json!(library.lock().map_err(err)?.locate(&path, index)?))
+                }).await.map_err(err)?
+            } else if action == "library-analyze" {
+                tauri::async_runtime::spawn_blocking(move || {
+                    library.lock().map_err(err)?.analyze(&path, index)
                 }).await.map_err(err)?
             } else if action == "library-reference" {
                 let cache = state.package_cache.clone();

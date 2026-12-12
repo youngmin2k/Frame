@@ -212,6 +212,79 @@
     await log('viewing', { lock: true, peek: true, present: true, views: true, commands: true });
   }
 
+  async function checkLibrary() {
+    await invoke('bench-library');
+    const scan = await api.scanLibrary(true);
+    check(scan.boards === 2 && scan.entries.length === 2 * count, 'Library missing boards');
+    const next = await api.scanLibrary();
+    check(!next.updated && next.entries.length === scan.entries.length, 'Library reindexed stable files');
+    const entry = scan.entries[0];
+    const info = await api.libraryAnalyze(entry);
+    check(info.width > 0 && info.digest && info.sample, 'Missing source descriptor');
+    const field = name => element('library-' + name);
+    const choose = (name, value) => { field(name).value = value; field(name).dispatchEvent(new Event('change')); };
+    boardLibrary.open();
+    await until(() => field('results').children.length && !field('open').disabled, 'Missing results');
+    field('star').click();
+    await until(() => field('star').getAttribute('aria-pressed') === 'true', 'Favorite missing');
+    choose('collection','favorites');
+    await until(() => field('status').textContent.includes('of 2 references') && !field('status').textContent.includes('Checking'), 'Expected two favorite copies');
+    choose('match','exact');
+    await until(() => field('status').textContent.includes('of 1 references'), 'Exact match failed');
+    field('compare').click();
+    check(field('pair').open && field('pair').querySelectorAll('article').length === 2, 'Missing comparison');
+    field('pair').close();
+    field('back').click();
+    choose('match','near');
+    check(field('results').children.length, 'No similar images found');
+    field('back').click();
+    choose('collection','');
+    field('filter').click();
+    choose('kind','image');
+    field('name').value = 'Art';
+    field('save').click();
+    check(field('collection').value === '0', 'Missing collection');
+    libraryDialog.close();
+    await tick();
+    boardSearch.open();
+    element('reference-filter-toggle').click();
+    const orientation = element('reference-search-filters').querySelector('[aria-label="orientation"]');
+    orientation.value = info.width > info.height ? 'landscape' : info.width < info.height ? 'portrait' : 'square';
+    orientation.dispatchEvent(new Event('change'));
+    await until(() => element('board-search-results').children.length, 'Image filters returned no results');
+    boardSearch.reset();
+    localStorage.removeItem('frame.library.personal.v1');
+    for (const size of [10000, 50000]) {
+      const start = now();
+      const rows = Array.from({ length: size }, (_, index) => indexLibraryEntry({
+        ...entry, index, title: 'Asset ' + index, tags: [index % 3 ? 'sky' : 'ocean'], preview: false,
+      }));
+      const indexed = now();
+      const timings = [];
+      let found;
+      for (let i = 0; i < 9; i++) {
+        const from = now();
+        found = findLibraryMatches(rows, 'asset ocean', ['asset','ocean']);
+        timings.push(now() - from);
+      }
+      check(found.length === Math.ceil(size / 3), 'Library query lost results');
+      // Measure seven visible rows independently, including layout and frame scheduling.
+      const test = libraryDialog.cloneNode(true);
+      test.removeAttribute('id');
+      document.body.append(test);
+      const copy = createLibraryDialog(test, { api: {scanLibrary: async () => ({root:dir, entries:found.slice(0,7).map(r=>r.entry)})}, setIcon, notify: msg => {throw Error(msg);} });
+      const renderStart = now();
+      copy.open();
+      await tick();
+      await tick();
+      check(test.querySelector('#library-results').children.length === 7 && !libraryDialog.open, 'Result slice failed');
+      test.close();
+      test.remove();
+      await log('query' + size, { index: indexed - start, median: timings.sort((a,b)=>a-b)[4], rows: now()-renderStart });
+    }
+    await log('library', { boards: scan.boards, favorites: true, exact: true, related: true, filters: true });
+  }
+
   async function checkEdits() {
     const pair = items.slice(-2);
     check(pair.every(item => item.parked), 'Expected two offscreen image cards');
@@ -452,7 +525,7 @@
         await log('overwrite', { elapsed, bytes: report.archiveBytes, history: history.used });
       }
     }
-    if (name === '100') { await checkViewing(); await checkEdits(); }
+    if (name === '100') { await checkViewing(); await checkLibrary(); await checkEdits(); }
     if (name === '100' || name === 'large') {
       const original = first.path;
       for (let i = 0; i < 2; i++) {

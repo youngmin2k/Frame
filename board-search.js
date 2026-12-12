@@ -86,6 +86,7 @@ function createBoardSearch(dialog, { getItems, getSections, getSource, formatTim
   const filterToggle = dialog.querySelector('#reference-filter-toggle');
   const advancedFilters = dialog.querySelector('#reference-search-filters');
   const filterTags = dialog.querySelector('#reference-filter-tags');
+  const visual = FrameVisual.canvas(dialog, advancedFilters, (...args) => { refreshFilterTags(); refresh(...args); });
   const pageSize = 6;
   let matches = [];
   let terms = [];
@@ -113,6 +114,7 @@ function createBoardSearch(dialog, { getItems, getSections, getSource, formatTim
 
   function refreshFilterTags() {
     const activeFilters = Object.entries(filters).filter(([, field]) => field.value);
+    if (visual.fields.active()) activeFilters.push(['visual', { selectedOptions: [{ label: 'Image filters' }], getAttribute: () => 'image' }]);
     filterTags.hidden = !activeFilters.length;
     filterToggle.toggleAttribute('data-filtered', activeFilters.length > 0);
     const chips = activeFilters.map(([key, field]) => {
@@ -158,10 +160,10 @@ function createBoardSearch(dialog, { getItems, getSections, getSource, formatTim
     input.setAttribute('aria-expanded', String(Boolean(matches.length)));
     const summary = matches.length ? paged ? (active + 1) + ' of ' + matches.length :
       matches.length + (matches.length === 1 ? ' result' : ' results') : terms.length && textIndex.active ? '' :
-      terms.length || Object.values(filters).some(field => field.value) ? 'No matching references' : 'Search names, notes, or text in images';
+      terms.length || visual.fields.active() || Object.values(filters).some(field => field.value) ? 'No matching references' : 'Search names, notes, or text in images';
     const indexing = terms.length && textIndex.active ? 'Reading card text…' :
       terms.length && textIndex.unavailable ? 'Text recognition needs a Windows OCR language.' : '';
-    const message = [summary, indexing].filter(Boolean).join(' · ');
+    const message = [summary, visual.progress || indexing].filter(Boolean).join(' · ');
     if (status.textContent !== message) status.textContent = message;
     const start = Math.floor(active / pageSize) * pageSize;
     const rows = matches.slice(start, start + pageSize).map(({ item, title, label, detail }, index) => {
@@ -204,8 +206,11 @@ function createBoardSearch(dialog, { getItems, getSections, getSource, formatTim
     const query = normalizeSearchText(input.value.trim());
     terms = query ? query.split(/\s+/) : [];
     const { type, section, source, tag } = Object.fromEntries(Object.entries(filters).map(([key, field]) => [key, field.value]));
-    const filtered = terms.length || type || section || source || tag ? getItems().filter(item =>
-      (!type || typeOf(item) === type) && (!section || (item.sectionId || 'unsectioned') === section) &&
+    const useImage = visual.fields.active();
+    const acceptImage = visual.fields.predicate();
+    if (scanText) void visual.index(getItems());
+    const filtered = terms.length || type || section || source || tag || useImage ? getItems().filter(item =>
+      (!useImage || acceptImage(visual.data(item))) && (!type || typeOf(item) === type) && (!section || (item.sectionId || 'unsectioned') === section) &&
       (!source || sourceOf(item) === source) && (!tag || item.tags?.some(value => value.toLowerCase() === tag))) : [];
     if (scanText) textIndex.update(terms.length ? filtered : []);
     matches = findCanvasMatches(filtered, query, formatTime, sectionNames, getSource, textIndex.get);
@@ -238,7 +243,8 @@ function createBoardSearch(dialog, { getItems, getSections, getSource, formatTim
   filterTags.addEventListener('click', event => {
     const chip = event.target.closest('[data-clear-filter]');
     if (!chip) return;
-    filters[chip.dataset.clearFilter].value = '';
+    if (chip.dataset.clearFilter === 'visual') visual.fields.set({});
+    else filters[chip.dataset.clearFilter].value = '';
     refreshFilterTags();
     filterToggle.focus();
     refresh();
@@ -264,6 +270,7 @@ function createBoardSearch(dialog, { getItems, getSections, getSource, formatTim
   dialog.addEventListener('close', () => {
     if (dialog.open) return;
     showAdvancedFilters(false);
+    visual.stop();
     textIndex.update([]);
   });
 
@@ -280,6 +287,7 @@ function createBoardSearch(dialog, { getItems, getSections, getSource, formatTim
     },
     reset() {
       if (dialog.open) dialog.close();
+      visual.fields.set({});
       textIndex.reset();
       input.value = '';
       for (const field of Object.values(filters)) field.value = '';
