@@ -1074,6 +1074,17 @@ dd { margin: 0; text-align: end; }
 #library-actions { margin-inline-start: auto; padding: 0; }
 .library-footer [role="status"] { min-width: 6rem; flex: 1; }
 .board-tools { --width: 44rem; gap: var(--ui-space-3); }
+#versions { --width: 33rem; }
+#version-list { margin: 0; padding: 0; max-height: min(42vh, 22rem); overflow-y: auto; }
+#version-list > li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ui-space-2); }
+#version-list .ui-btn[aria-pressed="true"] { background: var(--ui-ink); color: var(--ui-on-ink); }
+#version-list .version-date { flex: 1; min-width: 9rem; }
+#version-options summary { cursor: pointer; }
+#version-options .ui-stack { margin-top: var(--ui-space-3); }
+#version-limit, #cache-limit { width: auto; }
+#storage-usage { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--ui-space-1); }
+#storage-usage dt { color: var(--ui-fg-muted); }
+#storage-usage dd { text-align: end; font-variant-numeric: tabular-nums; margin: 0; }
 .board-tools h3 { margin: 0; font-size: var(--ui-text-sm); font-weight: var(--ui-weight-heading); --ui-icon-weight: var(--ui-icon-medium); }
 .board-tools section { display: grid; gap: var(--ui-space-2); }
 .board-tool-hint { color: var(--ui-fg-muted); font-size: var(--ui-text-xs); }

@@ -92,6 +92,7 @@ let selectionFrameUpdate = 0;
 let lastRepeatableEdit;
 let boardPath = null;
 let diskRevision = null;
+let restoredVersion = false;
 let packageLease = null;
 const libraryPositions = createLibraryPositions();
 let showCanvasWelcome = true;
@@ -168,6 +169,10 @@ const organization = createBoardOrganization({
 });
 const motionReview = createMotionReview(element('motion-review'), timeLabel);
 const healthDialog = element('board-health');
+const versionsPanel = createVersionsPanel(element('versions'), {
+  api, getPath: () => boardPath, openCopy: openVersionCopy,
+});
+element('version-open').hidden = !api.versions;
 const boardHealth = createBoardHealth(healthDialog, {
   inspect: api.inspectBoard, getPath: () => boardPath, snapshot: sceneSnapshot, formatSize: fileSize,
   goTo: focusMissingReference, relink: api.relinkBoard && relinkMissingReferences,
@@ -4572,6 +4577,7 @@ function clearBoard() {
   Object.assign(view, { x: 0, y: 0, scale: 1 });
   boardPath = null;
   diskRevision = null;
+  restoredVersion = false;
   revision = 0;
   savedRevision = 0;
   undoStack.length = 0;
@@ -4644,6 +4650,21 @@ async function recoverBoard(id) {
   }
 }
 
+async function openVersionCopy(path, id) {
+  if (busy || path !== boardPath || !await canReplace('Open a previous version')) return false;
+  busy = true;
+  try {
+    const result = await api.restoreVersion(path, id);
+    if (result.scene.skipped) throw Error('Some cards could not be read. The current board is unchanged.');
+    loadBoard(result);
+    restoredVersion = true;
+    revision = ++revisionCounter;
+    refreshDirty();
+    toast('Previous version opened. Save it as a new board.');
+    return true;
+  } finally { busy = false; }
+}
+
 async function resolveSaveConflict(target) {
   const modal = element('save-conflict');
   element('conflict-reload').hidden = target !== boardPath || installingUpdate;
@@ -4663,7 +4684,7 @@ async function save(saveAs = false, copyOnly = false) {
   toast(message, 0);
   let result;
   try {
-    result = await api.saveBoard(boardPath, sceneSnapshot(), saveAs, diskRevision, copyOnly);
+    result = await api.saveBoard(boardPath, sceneSnapshot(), saveAs, diskRevision, copyOnly || restoredVersion);
   } finally {
     if (element('toast').textContent === message) element('toast').hidden = true;
   }
@@ -4672,11 +4693,13 @@ async function save(saveAs = false, copyOnly = false) {
   // The legacy Electron bridge returns just the path.
   boardPath = result.filePath || result;
   diskRevision = result.diskRevision || null;
+  restoredVersion = false;
   libraryPositions.saved(savedItems, items);
   savedRevision = snapshotRevision;
   if (revision === savedRevision) boardRecovery.saved();
   refreshDirty();
-  toast('Board saved');
+  if (result.historyWarning) toast('Board saved. Previous version unavailable. ' + result.historyWarning, 7500);
+  else toast('Board saved');
 }
 
 function libraryBoardKey(path) {
@@ -7887,6 +7910,10 @@ async function run(action, value) {
         break;
       }
       case 'organize': organization.open(); break;
+      case 'versions':
+        if (healthDialog.open) healthDialog.close();
+        await versionsPanel.open();
+        break;
       case 'board-health': await boardHealth.open(); break;
       case 'report-bug': await api.reportBug(); break;
       case 'check-updates': await openUpdates(); break;

@@ -233,3 +233,100 @@ function createBoardRecovery(dialog, { api, getRevision, isDirty, snapshot, titl
     },
   };
 }
+
+function createVersionsPanel(dialog, { api, getPath, openCopy }) {
+  const list = dialog.querySelector('#version-list');
+  const message = dialog.querySelector('#version-message');
+  const limit = dialog.querySelector('#version-limit');
+  const cache = dialog.querySelector('#cache-limit');
+  cache.replaceChildren(...Array.from(limit.options, option => option.cloneNode(true)));
+  const usage = dialog.querySelector('#storage-usage');
+  const clear = dialog.querySelector('#clear-idle-cache');
+  const options = dialog.querySelector('#version-options');
+  const sizes = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
+  const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
+  function bytes(size) {
+    if (!size) return '0 B';
+    const unit = Math.min(4, Math.floor(Math.log2(size) / 10));
+    return sizes.format(size / 1024 ** unit) + ' ' + ['B', 'KiB', 'MiB', 'GiB', 'TiB'][unit];
+  }
+  let request = 0;
+
+  function text(tag, className, value) {
+    const node = document.createElement(tag);
+    node.className = className;
+    node.textContent = value;
+    return node;
+  }
+
+  function renderVersion(version) {
+    const row = document.createElement('li');
+    row.className = 'ui-list-item';
+    const label = text('div', 'version-date ui-small', date.format(version.time));
+    label.append(text('div', 'ui-tiny ui-muted', version.count + (version.count === 1 ? ' card' : ' cards') +
+      ' · ' + bytes(version.bytes)));
+    const pin = text('button', 'ui-btn ui-btn--sm ui-btn--ghost', version.pinned ? 'Unpin' : 'Pin');
+    pin.setAttribute('aria-pressed', String(version.pinned));
+    pin.title = version.pinned ? 'Unpin this version' : 'Keep this version';
+    pin.addEventListener('click', () => refresh('version-pin', { id: version.id, pinned: !version.pinned }));
+    const restore = text('button', 'ui-btn ui-btn--sm ui-btn--default', 'Open copy');
+    restore.addEventListener('click', async () => {
+      restore.disabled = true;
+      try {
+        if (await openCopy(getPath(), version.id)) dialog.close();
+      } catch (error) {
+        message.textContent = error.message || String(error);
+      } finally { restore.disabled = false; }
+    });
+    row.append(label, pin, restore);
+    return row;
+  }
+
+  async function refresh(action = 'version-list', args = {}) {
+    const id = ++request;
+    const path = getPath();
+    limit.disabled = cache.disabled = clear.disabled = true;
+    list.inert = true;
+    try {
+      const result = await api.versions(action, path, args);
+      if (id !== request || path !== getPath() || !dialog.open) return;
+      const { versions, used, storage } = result;
+      limit.value = String(result.limit);
+      cache.value = String(result.warmLimit);
+      list.replaceChildren(...versions.map(renderVersion));
+      list.hidden = !versions.length;
+      message.textContent = action === 'storage-clear' ? 'Idle board cache cleared' :
+        !path ? 'Save a board to start keeping local versions' :
+        !result.limit ? 'Automatic history is off. Existing versions are still available.' :
+        !versions.length ? 'The next time you save this board, its previous version will appear here' :
+        'Open an earlier save as a separate board. Pinned versions stay on this computer.';
+      const rows = [['Version history', used], ['Recovery copies', storage.recovery], ['Active session', storage.session],
+        ['Video posters', storage.posters], ['Background removal', storage.models], ['Free space on profile drive', storage.free]];
+      usage.replaceChildren(...rows.filter(([, size]) => size != null).flatMap(([name, size]) =>
+        [text('dt', '', name), text('dd', '', bytes(size))]));
+    } catch (error) {
+      if (id === request) message.textContent = error.message || String(error);
+    } finally {
+      if (id === request) {
+        limit.disabled = cache.disabled = clear.disabled = false;
+        list.inert = false;
+      }
+    }
+  }
+
+  limit.addEventListener('change', () => refresh('version-limit', { limit: Number(limit.value) }));
+  cache.addEventListener('change', () => refresh('cache-limit', { limit: Number(cache.value) }));
+  clear.addEventListener('click', () => refresh('storage-clear'));
+  return {
+    async open() {
+      if (!api.versions) return;
+      list.hidden = true;
+      list.replaceChildren();
+      usage.replaceChildren();
+      message.textContent = 'Checking local versions…';
+      options.open = !getPath();
+      if (!dialog.open) dialog.showModal();
+      await refresh();
+    },
+  };
+}

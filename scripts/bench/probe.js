@@ -86,6 +86,19 @@
       current.scene.elements[0].x === items[0].x - 20, 'Conflicting writer replaced the board');
     await api.releaseBoardMedia(current.packageLease);
     await log('conflict', { preserved: true, keptEdits: true });
+    const history = await api.versions('version-list', target);
+    check(history.versions.length >= 2 && history.used > 0, 'Missing versions after overwrite');
+    const { id } = history.versions[0];
+    const pinned = await api.versions('version-pin', target, { id, pinned: true });
+    check(pinned.versions[0].pinned, 'Pin was not saved');
+    const version = await api.restoreVersion(target, id);
+    check(!version.filePath && !version.scene.skipped && version.scene.elements.length === count, 'Version did not open as a copy');
+    await api.versions('storage-clear', target);
+    const media = new Image();
+    media.src = version.scene.elements[0].src;
+    await media.decode();
+    check(media.naturalWidth && items[0].media.naturalWidth, 'Clearing idle cache removed active media');
+    await log('versions', { restored: true, pinned: true, activeMedia: true });
   }
 
   async function videoTest() {

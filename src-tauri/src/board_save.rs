@@ -106,7 +106,7 @@ pub fn free_space(_: &Path) -> Option<u64> {
 }
 
 pub enum Outcome {
-    Saved(String),
+    Saved(String, Option<String>),
     Conflict,
 }
 
@@ -144,6 +144,7 @@ fn commit(
     if revision(target)?.as_deref() != expected {
         return Ok(Outcome::Conflict);
     }
+    let mut warning = None;
     if expected.is_none() {
         if let Err(e) = staged.persist_noclobber(target) {
             if e.error.kind() == io::ErrorKind::AlreadyExists {
@@ -152,10 +153,18 @@ fn commit(
             return Err(err(e.error));
         }
     } else {
+        // Windows may deny replacement while the old file has an open handle.
+        // Close the history reader and recheck for external changes before commit.
+        warning = crate::versions::Versions::open(profile)
+            .and_then(|mut history| history.capture(target, File::open(target).map_err(err)?))
+            .err();
+        if revision(target)?.as_deref() != expected {
+            return Ok(Outcome::Conflict);
+        }
         staged.persist(target).map_err(|e| err(e.error))?;
     }
     let current = revision(target)?.ok_or("Could not verify the saved board. Save a copy.")?;
-    Ok(Outcome::Saved(current))
+    Ok(Outcome::Saved(current, warning))
 }
 
 #[cfg(test)]
@@ -183,8 +192,8 @@ mod tests {
             threads.map(|t| t.join().unwrap())
         });
         let winner = match outcomes {
-            [Outcome::Saved(token), Outcome::Conflict] => ("left", token),
-            [Outcome::Conflict, Outcome::Saved(token)] => ("right", token),
+            [Outcome::Saved(token, None), Outcome::Conflict] => ("left", token),
+            [Outcome::Conflict, Outcome::Saved(token, None)] => ("right", token),
             _ => panic!("exactly one save should succeed"),
         };
         assert_eq!(
@@ -201,7 +210,7 @@ mod tests {
                 &Default::default()
             )
             .unwrap(),
-            Outcome::Saved(_)
+            Outcome::Saved(_, None)
         ));
     }
 

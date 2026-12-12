@@ -49,6 +49,7 @@ GUARD = '''    match action.as_str() {
             if !valid { return Err("Only synthetic benchmark boards are available.".into()); }
         }
         "window-state" | "startup-board" | "installed-release" | "origin" | "dirty"
+        | "version-list" | "version-restore" | "version-pin" | "version-limit" | "storage-clear"
         | "document-page" | "release-board-media" | "recovery-write" | "recovery-list" | "recovery-clear"
         | "bench-options" | "bench-scope" | "bench-log" | "bench-exit" => {}
         _ => return Err("Disabled in benchmark".into()),

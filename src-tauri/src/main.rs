@@ -32,6 +32,7 @@ mod translation;
 #[cfg(windows)]
 mod updater;
 mod video_posters;
+mod versions;
 mod web_video;
 #[cfg(windows)]
 mod website_preview;
@@ -406,11 +407,11 @@ async fn save_board(
     })
         .await
         .map_err(err)??;
-    let board_save::Outcome::Saved(revision) = outcome else {
+    let board_save::Outcome::Saved(revision, warning) = outcome else {
         return Ok(json!({"conflict":true,"filePath":path}));
     };
     remember(state, &path);
-    Ok(json!({"filePath":path,"diskRevision":revision}))
+    Ok(json!({"filePath":path,"diskRevision":revision,"historyWarning":warning}))
 }
 
 async fn resolve_link(
@@ -784,6 +785,7 @@ fn popup(window: &WebviewWindow, state: &Runtime, value: &Value) -> Result<(), S
             .separator()
             .text("save", "Save board")
             .text("save-as", "Save board as…")
+            .text("versions", "Versions && storage…")
             .separator()
             .text("media", "Add media…")
             .text("link", "Add link…")
@@ -1187,6 +1189,34 @@ async fn frame_request(
             }).collect();
             Ok(json!({"matches": matches, "ambiguous": ambiguous, "unmatched": unmatched}))
         }
+        "version-list" | "version-pin" | "version-limit" | "storage-clear" | "cache-limit" => {
+            let profile = state.profile.clone();
+            let cache = state.package_cache.clone();
+            let packages = state.packages.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                if action == "storage-clear" {
+                    packages.clear_warm()?;
+                    media_session::clean_idle(&cache);
+                }
+                let path = Path::new(input(&payload, "path"));
+                let mut info = versions::Versions::open(&profile)?.info(path, &action, &payload)?;
+                let limit = versions::Versions::warm_limit(&profile);
+                packages.set_warm_limit(limit << 30)?;
+                info["warmLimit"] = json!(limit);
+                info["storage"] = versions::usage(&profile, &cache);
+                Ok(info)
+            }).await.map_err(err)?
+        }
+        "version-restore" => {
+            let profile = state.profile.clone();
+            let cache = state.package_cache.clone();
+            let (scene, folder) = tauri::async_runtime::spawn_blocking(move || {
+                versions::Versions::open(&profile)?.restore(
+                    Path::new(input(&payload, "path")), input(&payload, "id"), &cache)
+            }).await.map_err(err)??;
+            app.asset_protocol_scope().allow_directory(&folder, true).map_err(err)?;
+            board_response(app, state, &scene, Some(&folder), None)
+        }
         "recovery-write" | "recovery-clear" | "recovery-list" | "recovery-open"
         | "recovery-discard" => {
             let store = state
@@ -1524,13 +1554,15 @@ fn main() {
                 .ok()
                 .and_then(|data| serde_json::from_slice(&data).ok())
                 .unwrap_or_default();
+            let packages = Arc::new(package_cache::PackageCache::default());
+            let _ = packages.set_warm_limit(versions::Versions::warm_limit(&profile) << 30);
             app.manage(Runtime {
                 dirty: false.into(),
                 closing: false.into(),
                 recent: Mutex::new(recent),
                 partial_boards: Mutex::default(),
                 allowed: Default::default(),
-                packages: Default::default(),
+                packages,
                 previews: Mutex::new(HashMap::new()),
                 file_thumbnails: file_thumbnail::FileThumbnails::default(),
                 video_posters: Arc::new(video_posters::VideoPosters::new(&profile)),

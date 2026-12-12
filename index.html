@@ -405,7 +405,37 @@
       <details data-health="offline"><summary data-title="Saved offline previews"></summary><ul></ul></details>
       <details data-health="local"><summary data-title="Media included on save"></summary><ul></ul></details>
     </section>
-    <footer><button class="ui-btn ui-btn--sm ui-btn--outline" type="button" data-action="show-recovery">Recovery copies</button></footer>
+    <footer class="ui-row ui-gap-2">
+      <button class="ui-btn ui-btn--sm ui-btn--outline" type="button" data-action="show-recovery">Recovery copies</button>
+      <button class="ui-btn ui-btn--sm ui-btn--outline" id="version-open" type="button" data-action="versions" hidden>Versions &amp; storage</button>
+    </footer>
+  </dialog>
+  <dialog class="ui-dialog board-tools" id="versions" aria-labelledby="versions-title" closedby="any">
+    <header><h2 id="versions-title">Versions &amp; storage</h2><button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" type="button" data-action="dialog-close" aria-label="Close versions"><i data-icon="close"></i></button></header>
+    <p class="ui-small ui-muted" id="version-message" role="status"></p>
+    <ul class="ui-list" id="version-list" hidden></ul>
+    <details id="version-options">
+      <summary class="ui-small">Storage on this computer</summary>
+      <div class="ui-stack ui-gap-2">
+        <div class="ui-row ui-row--between">
+          <label class="ui-small" for="version-limit">History limit across boards</label>
+          <select class="ui-input ui-input--sm" id="version-limit">
+            <option value="0">Off</option><option value="1">1 GiB</option><option value="2">2 GiB</option><option value="5">5 GiB</option><option value="10">10 GiB</option>
+          </select>
+        </div>
+        <p class="ui-tiny ui-muted">Keep up to 10 previous saves per board. Older unpinned versions may expire on the next save. Turning history off keeps existing copies.</p>
+        <div class="ui-row ui-row--between">
+          <label class="ui-small" for="cache-limit">Reopen cache limit</label>
+          <select class="ui-input ui-input--sm" id="cache-limit"></select>
+        </div>
+        <p class="ui-tiny ui-muted">Keep the last board ready to reopen if its file fits the limit</p>
+        <dl id="storage-usage" class="ui-small"></dl>
+        <div class="ui-row ui-row--between">
+          <span class="ui-tiny ui-muted">Open boards and recovery copies stay safe</span>
+          <button type="button" class="ui-btn ui-btn--sm ui-btn--default" id="clear-idle-cache">Clear idle cache</button>
+        </div>
+      </div>
+    </details>
   </dialog>
   <dialog class="ui-dialog" id="save-conflict" aria-labelledby="save-conflict-title" aria-describedby="save-conflict-description">
     <div class="ui-dialog-header">

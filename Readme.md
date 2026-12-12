@@ -46,6 +46,12 @@ Nếu một cửa sổ khác đã lưu hoặc di chuyển board, bản Windows k
 
 Với bản cài Windows, Frame tự đăng ký icon tài liệu `.frame` và thao tác mở bằng nhấp đúp khi Windows chưa có ứng dụng mặc định cho đuôi này. Nếu Windows đã chọn bản Frame đang dùng qua **Open with**, Frame cập nhật icon Giấy than cho liên kết đó. Với bản portable, mở menu tên board → **Associate .frame files with Windows**. Nếu Windows đang dùng một ứng dụng khác cho `.frame`, chọn Frame trong **Default apps**. Dùng lại tùy chọn trong app nếu chuyển `Frame.exe` portable sang thư mục khác.
 
+### Lịch sử và dung lượng
+
+Chọn **Versions & storage** trong menu tên board. Khi lưu đè một board đã đóng gói, Frame giữ bản trước trên máy theo đường dẫn của file. Chọn **Pin** để giữ lại hoặc **Open copy** để mở một bản sao. Lần lưu đầu của bản sao cần tên file mới. Lịch sử không đi kèm file gửi và không tự chuyển khi bạn đổi tên hoặc di chuyển board.
+
+Lịch sử mặc định giữ tối đa 10 mốc tự động mỗi board trong ngân sách chung 2 GiB. Mốc ghim có thể chiếm hết hạn mức. Đổi hạn mức hoặc tắt trong **Storage on this computer**. Tắt lịch sử giữ nguyên các bản đã lưu. **Reopen cache limit** giới hạn kích thước board cuối được giữ sẵn để mở lại. **Clear idle cache** giải phóng cache board không dùng, giữ các thẻ đang mở, tệp đang chuyển, bản khôi phục và lịch sử.
+
 ## Chạy và đóng gói
 
 Cần Node.js 22.12 trở lên, Rust stable, MSVC với Windows SDK và Microsoft Edge WebView2 Runtime.

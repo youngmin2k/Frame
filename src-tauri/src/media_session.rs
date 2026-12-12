@@ -17,6 +17,13 @@ pub struct MediaSession {
     directory: TempDir,
 }
 
+pub fn clean_idle(cache: &Path) {
+    #[cfg(windows)]
+    if let Some(root) = cache.parent() {
+        managed::prune(root, std::time::Duration::ZERO);
+    }
+}
+
 impl MediaSession {
     pub fn new() -> io::Result<Self> {
         #[cfg(windows)]

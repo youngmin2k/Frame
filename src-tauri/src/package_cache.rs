@@ -35,6 +35,8 @@ impl Drop for Package {
 #[derive(Default)]
 struct Entries {
     warm: Option<Arc<Package>>,
+    // None uses the default budget. Live leases and exports are never evicted.
+    warm_limit: Option<u64>,
     leases: HashMap<Uuid, Arc<Package>>,
     // The system clipboard, another Frame window, or an external editor may
     // still be using exported paths even after the clipboard changes.
@@ -48,6 +50,24 @@ pub struct PackageCache {
 }
 
 impl PackageCache {
+    pub fn set_warm_limit(&self, bytes: u64) -> Result<(), String> {
+        let mut entries = self.entries.lock().map_err(err)?;
+        entries.warm_limit = Some(bytes);
+        let discard = entries.warm.as_ref().is_some_and(|p|
+            !std::fs::metadata(&p.source).is_ok_and(|m| m.len() <= bytes));
+        let previous = if discard { entries.warm.take() } else { None };
+        drop(entries);
+        drop(previous);
+        Ok(())
+    }
+
+    // Leases, ongoing IPC calls and exports keep their own Arc alive.
+    pub fn clear_warm(&self) -> Result<(), String> {
+        let warm = self.entries.lock().map_err(err)?.warm.take();
+        drop(warm);
+        Ok(())
+    }
+
     // Serialize extraction only. Other commands can take I/O guards immediately
     // while another board is opening on a blocking worker.
     pub fn open(
@@ -81,7 +101,9 @@ impl PackageCache {
                 })
         });
         let mut entries = self.entries.lock().map_err(err)?;
-        let previous = std::mem::replace(&mut entries.warm, package.clone());
+        let keep = std::fs::metadata(path)
+            .is_ok_and(|m| m.len() <= entries.warm_limit.unwrap_or(2 << 30));
+        let previous = std::mem::replace(&mut entries.warm, package.clone().filter(|_| keep));
         let handle = package.map(|p| {
             let id = Uuid::new_v4();
             let directory = p.path().to_owned();
@@ -145,6 +167,27 @@ mod tests {
         let scene = json!({"packageVersion":1,"elements":[{"type":"image","path":name}]});
         serde_json::to_writer(&mut zip, &scene).unwrap();
         zip.finish().unwrap();
+    }
+
+    #[test]
+    fn disabling_cache_releases_only_idle_media() {
+        let work = tempfile::tempdir().unwrap();
+        let source = work.path().join("warm.frame");
+        write_board(&source, ASSET, b"active");
+        let cache = PackageCache::default();
+        let open = || cache.open(&source, work.path(), Allowed::default()).unwrap().1.unwrap();
+        let (lease, folder) = open();
+        let guard = cache.borrow_active().unwrap();
+        cache.set_warm_limit(0).unwrap();
+        cache.clear_warm().unwrap();
+        assert!(folder.exists());
+        cache.release(lease).unwrap();
+        assert!(folder.exists());
+        drop(guard);
+        assert!(!folder.exists());
+        let (lease, folder) = open();
+        cache.release(lease).unwrap();
+        assert!(!folder.exists());
     }
 
     #[test]

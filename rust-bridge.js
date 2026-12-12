@@ -80,6 +80,8 @@
     saveBoard: (path, scene, saveAs, diskRevision, copyOnly) =>
       request('save-board', { path, scene, saveAs, diskRevision, copyOnly }),
     inspectBoard: (path, scene) => request('board-health', { path, scene }),
+    versions: (action, path, options) => request(action, { path, ...options }),
+    restoreVersion: (path, id) => call('version-restore', { path, id }),
     relinkBoard: paths => call('board-relink', { paths }),
     recognizeCardText: pixels => core.invoke('recognize_card_text', pixels),
     translateText: (text, target) => request('translate-text', { text, target }),
