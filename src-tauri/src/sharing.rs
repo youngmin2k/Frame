@@ -21,6 +21,88 @@ fn fits(bytes: u64) -> bool {
 }
 const TOO_LARGE: &str = "Over 512 MiB. Add a local copy or share the link.";
 
+// A card can carry different annotations and an original display name even if
+// its payload is shared. Keep multi-file models and converted documents separate.
+pub(crate) fn coalesce(
+    data: &mut Value,
+    allowed: &HashSet<PathBuf>,
+) -> Result<Vec<(PathBuf, String)>, String> {
+    use sha2::Digest;
+    use std::collections::HashMap;
+    use std::io::Read;
+    let elements = data["elements"]
+        .as_array_mut()
+        .ok_or("Missing board elements")?;
+    let mut groups = HashMap::new();
+    for (index, card) in elements.iter().enumerate() {
+        let kind = input(card, "type");
+        if !matches!(kind, "image" | "audio" | "video")
+            || crate::board_bundle::external_reference(card)
+        {
+            continue;
+        }
+        let path = PathBuf::from(input(card, "path"));
+        if !allowed.contains(&path) {
+            return Err("Import the source before sharing.".into());
+        }
+        let metadata = std::fs::metadata(&path).map_err(err)?;
+        if !metadata.is_file() {
+            return Err("Missing media file".into());
+        }
+        let ext = scene::extension(input(card, "path"));
+        groups
+            .entry((kind.to_owned(), ext, metadata.len()))
+            .or_insert_with(HashMap::new)
+            .entry(path)
+            .or_insert_with(Vec::new)
+            .push(index);
+    }
+    let mut checked = Vec::new();
+    let mut buffer = vec![0u8; 128 * 1024];
+    for ((_, _, size), files) in groups {
+        if files.len() < 2 {
+            continue;
+        }
+        let mut hashes = HashMap::new();
+        let mut sorted: Vec<_> = files.into_iter().collect();
+        sorted.sort_by_key(|(_, indices)| indices[0]);
+        for (path, indices) in sorted {
+            let token = board_save::revision(&path)?.ok_or("Missing original file")?;
+            let mut hash = sha2::Sha256::new();
+            let mut file = std::fs::File::open(&path).map_err(err)?;
+            let mut read = 0;
+            loop {
+                let n = file.read(&mut buffer).map_err(err)?;
+                if n == 0 {
+                    break;
+                }
+                hash.update(&buffer[..n]);
+                read += n as u64;
+                if read > size {
+                    break;
+                }
+            }
+            if read != size {
+                return Err("File changed during comparison".into());
+            }
+            let first = hashes
+                .entry(hash.finalize())
+                .or_insert_with(|| path.clone());
+            if *first != path {
+                for i in indices {
+                    if elements[i]["assetLabel"].is_null() {
+                        elements[i]["assetLabel"] =
+                            json!(path.file_name().and_then(|v| v.to_str()));
+                    }
+                    elements[i]["path"] = json!(first);
+                }
+            }
+            checked.push((path, token));
+        }
+    }
+    Ok(checked)
+}
+
 pub struct Batch {
     dir: TempDir,
     closed: AtomicBool,
@@ -276,6 +358,38 @@ mod tests {
         assert_eq!(allowed.lock().unwrap().len(), 1);
         thread.join().unwrap();
     }
+    #[test]
+    fn sharing_packs_equal_bytes_once_without_merging_annotations_or_names() {
+        let root = tempfile::tempdir().unwrap();
+        let a = root.path().join("a.png");
+        let b = root.path().join("b.png");
+        let c = root.path().join("c.png");
+        let target = root.path().join("share.frame");
+        std::fs::write(&a, b"one").unwrap();
+        std::fs::write(&b, b"one").unwrap();
+        std::fs::write(&c, b"two").unwrap();
+        let cards = json!({"elements":[
+            {"path":a, "type":"image","x":10},
+            {"path":b, "type":"image","x":20,"tags":["study"]},
+            {"path":c, "type":"image","x":30}
+        ]});
+        assert!(coalesce(&mut cards.clone(), &HashSet::new()).is_err());
+        let allowed = HashSet::from([a, b, c]);
+        board_save::save_share(root.path(), &target, cards, &allowed).unwrap();
+        let (scene, _) = crate::board_bundle::manifest(&target).unwrap();
+        let elements = &scene["elements"];
+        assert_eq!(elements[0]["path"], elements[1]["path"]);
+        assert_ne!(elements[1]["path"], elements[2]["path"]);
+        assert_eq!(elements[1]["tags"][0], "study");
+        assert_eq!(elements[1]["x"], 20);
+        assert_eq!(elements[1]["assetLabel"], "b.png");
+        let local = root.path().join(elements[0]["path"].as_str().unwrap());
+        std::fs::create_dir_all(local.parent().unwrap()).unwrap();
+        std::fs::write(&local, b"one").unwrap();
+        let cards = crate::scene::items(&scene, Some(root.path())).unwrap();
+        assert_eq!(cards[1].0["name"], "b.png");
+    }
+
     #[test]
     fn file_limit_includes_the_last_allowed_byte() {
         assert!(fits(MAX_BYTES - 1));

@@ -1,5 +1,24 @@
 # Frame · Kiểm chứng thay đổi
 
+## Kiểm tra tích hợp sau F30
+
+Windows, 27 lần chạy cô lập bằng `--full --fit-all --repeat 3 --timeout 300`. Dưới đây là trung vị của ba lần ở mỗi bộ dữ liệu. Thời gian CPU là tổng thời gian lấy mẫu theo PID trong cả bài thử, gồm mọi tác vụ phụ. Dung lượng tạm là thư mục media đang mở sau khi nạp, chưa tính profile trình duyệt, bản sao lưu và lịch sử. Các mốc có tải đồng thời từ bài kiểm tra video kéo dài.
+
+| Board | Ảnh hiện trong khung có kích thước (ms) | Lưu bản sao (ms) | CPU (giây) | Private đỉnh (MiB) | Media tạm (MiB) |
+|---|---:|---:|---:|---:|---:|
+| 100 JPEG và các bài chức năng | 81 | 28 | 5,45 | 600 | 3,8 |
+| 500 JPEG | 201 | 96 | 3,12 | 376 | 19,1 |
+| 1.000 JPEG | 315 | 183 | 3,47 | 389 | 38,1 |
+| 5.000 JPEG | 1.337 | 511 | 9,55 | 528 | 190,7 |
+| 10.000 JPEG | 2.708 | 1.022 | 17,27 | 646 | 381,5 |
+| 640 thẻ, khoảng 1 GiB | 981 | 1.912 | 12,67 | 970 | 1.022,3 |
+| 128 thẻ hỗn hợp | 132 | 59 | 3,12 | 551 | 17,1 |
+| 16 video Full HD | — | — | 5,81 | 1.001 | 197,2 |
+| 4 video 4K | — | — | 4,58 | 1.037 | 192,2 |
+
+- Pan và zoom p95 trung vị 16,8–16,9 ms. Fit All đến lúc kiểm tra được pixel tâm các ảnh mất 769 ms với 5.000 ảnh và 1.689 ms với 10.000 ảnh. Lượt xấu nhất 10.000 ảnh là 1.978 ms. Có một lượt lưu 5.000 ảnh mất 1.914 ms, nguyên nhân chưa xác định. Nhóm Full HD trung vị 715 ms, 7/3.624 khung rơi. Nhóm 4K 132 ms, 4/928 khung rơi.
+- Probe ghi thời điểm giải mã và thời điểm WebView2 báo đã vẽ qua Element Timing. Đánh dấu img từ trước lúc gán src chỉ trong bản benchmark. Thời gian tính từ yêu cầu mở board trong ứng dụng đã chạy. Thời gian này không bao gồm khởi động hệ điều hành. Đợt riêng 9 lượt có đủ dữ liệu cho mọi thẻ ảnh ban đầu. Trung vị giải mã và vẽ ảnh đầu tiên lần lượt là 53 và 150 ms với 100 ảnh, 291 và 367 ms với 1.000 ảnh, 2.719 và 2.747 ms với 10.000 ảnh. Lượt chậm nhất hiển thị ảnh đầu trong 2.818 ms. Bước backend mở 10.000 ảnh vẫn chiếm phần lớn độ trễ.
+
 ## F29–F30 · Nền tảng và giới hạn
 
 - [Đối chiếu Windows, nền tảng thử nghiệm và Electron](platform-study.md). Kiểm tra bridge giả lập Win32, MacIntel và Linux x86_64. Chưa biên dịch trên Linux hoặc macOS. Chưa có số liệu để cam kết hỗ trợ hoặc thời gian đóng gói.
@@ -19,7 +38,7 @@
 ## F21–F22 · Phiên và tab
 
 - Chạy probe native Windows với mixed và 100. Năm tab cùng có thay đổi, hủy đóng cửa sổ, kiểm tra camera, selection, tách Undo và Redo, đóng từng tab đã Undo, mở lại cùng đường dẫn. Xác nhận video nền bị tháo khỏi DOM, dừng và phát lại từ vị trí cũ. Đối chiếu SHA-256 sau khi lưu lại. Test riêng bản nháp chụp đúng nội dung khi chuyển tab.
-- Khi đang lưu hoặc nhập, Frame chặn chuyển tab. Tab nền vẫn giữ dữ liệu lịch sử và quyền đọc media. Khi trở lại cần dựng lại DOM. Âm thanh rời giữ vị trí và chờ bấm phát. Trình phát web phụ thuộc nhà cung cấp. Chưa mô phỏng lỗi giữa Save all hay crash nhiều cửa sổ. Danh sách đường dẫn phiên gần nhất do cửa sổ cập nhật cuối ghi lại.
+- Khi đang lưu hoặc nhập, Frame chặn chuyển tab. Tab nền vẫn giữ dữ liệu lịch sử và quyền đọc media. Khi trở lại cần dựng lại DOM. Âm thanh rời giữ vị trí và chờ bấm phát. Trình phát web phụ thuộc nhà cung cấp. Đã mô phỏng hủy và lỗi ghi ở tab thứ hai trong Save all, sau đó thử lưu lại. Chưa thử crash nhiều cửa sổ. Danh sách đường dẫn phiên gần nhất do cửa sổ cập nhật cuối ghi lại.
 
 ## F16–F20 · Điều hướng và cửa sổ
 
@@ -47,7 +66,7 @@ Cùng máy, chạy `--cases 100 mixed 1000 5000 10000 1080p 4k --fit-all --repea
 
 ## F08–F11 · Chia sẻ và PureRef
 
-- Đã thử 100 ảnh qua Tauri, mở và đóng Prepare for sharing, so sánh dữ liệu trước và sau, từ chối URL .test ở cả bước kiểm tra và tải. Rust dùng máy chủ thử nội bộ tách khỏi client sản phẩm để kiểm tra truyền byte, phản hồi 206, MIME sai, trùng nội dung và hủy. Giao diện dùng cầu nối mô phỏng tại 800 × 650 và 520 × 440, gồm lỗi tải và thay link. Hai lượt truyền đồng thời. Pause chờ lượt hiện tại, đóng sẽ hủy hàng đợi và thu hồi nguồn tạm. Đường dẫn tệp giống nhau dùng chung tài nguyên. Các lượt tải cùng loại có SHA-256 giống nhau dùng chung tệp tạm. Chưa gộp hai tệp local khác đường dẫn.
+- Đã thử 100 ảnh qua Tauri, mở và đóng Prepare for sharing, so sánh dữ liệu trước và sau, từ chối URL .test ở cả bước kiểm tra và tải. Rust dùng máy chủ thử nội bộ tách khỏi client sản phẩm để kiểm tra truyền byte, phản hồi 206, MIME sai, trùng nội dung và hủy. Giao diện dùng cầu nối mô phỏng tại 800 × 650 và 520 × 440, gồm lỗi tải và thay link. Hai lượt truyền đồng thời. Pause chờ lượt hiện tại, đóng sẽ hủy hàng đợi và thu hồi nguồn tạm. Đường dẫn tệp giống nhau dùng chung tài nguyên. Các lượt tải cùng loại có SHA-256 giống nhau dùng chung tệp tạm. Bản bổ sung gộp ảnh, video và audio local khác đường dẫn khi cùng loại, phần mở rộng, số byte và SHA-256. Chỉ chạy trong Prepare for sharing. Kiểm tra revision sau đóng gói. Mẫu Rust ba file cùng kích thước giữ hai payload khác nhau, ba thẻ, tên gốc, tag và vị trí. Tên riêng của bản trùng lưu ở trường tùy chọn assetLabel, ứng dụng cũ bỏ qua trường này có thể hiện tên file chung. Dự toán trước khi xuất có thể cao hơn kích thước sau gộp. File 3D, tài liệu và ảnh inline không đi qua bước gộp theo hash.
 - Lượt native trên board 1.072.236.351 byte gồm 624 JPEG, 16 MP4. Lưu mới 5.213,5 ms, ghi đè có lịch sử lần đầu 4.063,9 ms, lần hai 1.410,6 ms. Lịch sử tăng từ 1.076.154.980 lên 1.076.273.810 byte. Tệp tạm cần chỗ cho cả board mới và vùng lịch sử có thể cần thêm chỗ cho bản cũ. So khớp SHA-256 cả 640 thẻ. Đây là một lượt, chưa kết luận tốc độ trung bình. Mẫu FBX thiếu texture đã thử xóa thư mục gốc trước khi mở lại. Chưa thử chia sẻ qua máy vật lý thứ hai mất mạng, phụ đề rời hay mọi nhà cung cấp link.
 - [PureRef-format](https://github.com/FyorDev/PureRef-format) có giấy phép MIT, mô tả 1.10/1.11. Mẫu Qt tự tạo kiểm tra PNG dùng chung, nguồn liên kết, note bị bỏ qua, thứ tự lớp, lật, xoay, crop, file bị cắt và bảo toàn byte nguồn. Không kiểm chứng nhóm lồng nhau. [Khảo sát 2.1](https://github.com/Vacyyyy/pur-2-file-format) mô tả định dạng dùng SQLite và các trường Qt, ghi rõ 2.0, ảnh liên kết và một số kiểu sắp thứ tự chưa được xác minh. Chưa thấy giấy phép tại thời điểm kiểm tra. Không đưa mã hoặc fixture đó vào Frame. Chỉ cân nhắc hỗ trợ sau khi có mẫu được phép dùng và bộ đối chiếu với PureRef thật.
 

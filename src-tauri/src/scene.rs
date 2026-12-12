@@ -512,6 +512,14 @@ pub fn items(
                 drawing
             };
             result["sourceIndex"] = json!(index);
+            if matches!(kind, Some("image" | "video" | "audio"))
+                && let Some(name) = entry["assetLabel"].as_str()
+                && name.len() <= 512 && !name.contains(['/', '\\', ':']) && !name.chars().any(char::is_control)
+                && !name.is_empty() && extension(name) == extension(entry["path"].as_str().unwrap_or_default())
+            {
+                result["name"] = json!(name);
+                result["assetLabel"] = json!(name);
+            }
             if kind == Some("file")
                 && entry["path"].as_str().is_some_and(|path| matches!(extension(path).as_str(), "tif" | "tiff"))
             {

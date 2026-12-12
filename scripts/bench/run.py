@@ -89,6 +89,7 @@ ACTIONS = '''        "bench-library" => {
         "bench-scope" => {
             let scope = app.asset_protocol_scope();
             Ok(json!({"inside": scope.is_allowed(input(&payload,"path")),
+                "sessionBytes":versions::usage(&state.profile, &state.package_cache)["session"],
                 "outside":scope.is_allowed(std::env::current_dir().map_err(err)?.join("outside.jpg"))}))
         }
         "bench-log" => {
@@ -120,8 +121,10 @@ def prepare(home):
                  "board-history.js", "image-viewport.js", "image-overview.js", "background-work.js"):
         if (home / "out/ui" / name).read_bytes() != (ROOT / name).read_bytes():
             raise RuntimeError("Run npm run build:ui before benchmarking: " + name)
-    with (home / "out/ui/renderer.js").open("a", encoding="utf8") as output:
-        output.write("\n" + (HERE / "probe.js").read_text(encoding="utf8"))
+    renderer = home / "out/ui/renderer.js"
+    instrumented = replace_once(renderer.read_text(encoding="utf8"), "item.media = media;\n  if (item.type === 'image') {",
+        "item.media = media;\n  if (item.type === 'image') {\n    media.setAttribute('elementtiming', 'reference');")
+    renderer.write_text(instrumented + "\n" + (HERE / "probe.js").read_text(encoding="utf8"), encoding="utf8")
     with (src / "Cargo.toml").open("a", encoding="utf8") as output:
         output.write('\n[[bin]]\nname="frame-bench"\npath="src/main.rs"\n')
     config = src / "tauri.conf.json"
@@ -173,6 +176,7 @@ def execute(home, name, args):
     offset = log.stat().st_size if log.exists() else 0
     start = time.monotonic()
     peak = 0
+    cpu = {}
     gpu_tool = shutil.which("nvidia-smi") if args.soak_minutes else None
     next_sample = start
     with subprocess.Popen([home / "frame-bench.exe"], env=env, cwd=home) as process:
@@ -186,6 +190,9 @@ def execute(home, name, args):
                         group = [app] + app.children(recursive=True)
                         private = sum(p.memory_info().private for p in group)
                         peak = max(peak, private)
+                        if not args.soak_minutes:
+                            for p in group:
+                                cpu[p.pid] = sum(p.cpu_times()[:2])
                         if args.soak_minutes and time.monotonic() >= next_sample:
                             row = dict(elapsed=round(time.monotonic()-start, 1), privateMiB=round(private / 2**20, 1),
                                        cpuSeconds=round(sum(sum(p.cpu_times()[:2]) for p in group), 2))
@@ -215,6 +222,8 @@ def execute(home, name, args):
     if not rows or rows[-1]["stage"] != "done" or (home / "rejected.frame").exists():
         raise RuntimeError(f"Failed {name}: {rows[-1:]}, see {home}")
     summary = dict(name=name, peakPrivateMiB=round(peak / 2**20, 1) if peak else None)
+    if cpu:
+        summary["sampledCpuSeconds"] = round(sum(cpu.values()), 3)
     for row in rows:
         stage = row.pop("stage")
         del row["at"]

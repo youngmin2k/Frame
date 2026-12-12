@@ -365,6 +365,7 @@ async fn save_board(
     let mut path = previous.clone();
     let partial = state.partial_boards.lock().map_err(err)?.skipped(&previous) > 0;
     let copy_only = value["copyOnly"] == true;
+    let share = copy_only && value["share"] == true;
     if partial || copy_only || value["saveAs"].as_bool().unwrap_or(false)
         || scene::extension(&path.to_string_lossy()) != "frame"
     {
@@ -414,6 +415,7 @@ async fn save_board(
             // A different target was explicitly chosen in the native Save As dialog.
             board_save::revision(&target)?
         };
+        if share { return board_save::save_share(&profile, &target, scene, &allowed); }
         board_save::save(&profile, &target, expected.as_deref(), scene, &allowed)
     })
         .await

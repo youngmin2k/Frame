@@ -124,6 +124,24 @@ pub fn save(
     commit(profile, target, expected, staged)
 }
 
+// Only Prepare for sharing pays for a second read of same-size candidates.
+// A share target must be new even when another process creates it during staging.
+pub fn save_share(
+    profile: &Path,
+    target: &Path,
+    mut data: Value,
+    allowed: &HashSet<PathBuf>,
+) -> Result<Outcome, String> {
+    let checked = crate::sharing::coalesce(&mut data, allowed)?;
+    let staged = board_bundle::stage(target, data, allowed)?;
+    for (file, token) in checked {
+        if revision(&file)?.as_ref() != Some(&token) {
+            return Err("A source changed while preparing the copy. Try sharing again.".into());
+        }
+    }
+    commit(profile, target, None, staged)
+}
+
 fn commit(
     profile: &Path,
     target: &Path,

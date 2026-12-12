@@ -616,8 +616,9 @@ fn read_board(path: &Path, stamp: Stamp, cache: &Path, revision: String) -> Resu
             };
             let title = if kind == "text" {
                 trimmed(source_path, 180)
-            } else if let Some(name) = entry["name"]
+            } else if let Some(name) = entry["assetLabel"]
                 .as_str()
+                .or_else(|| entry["name"].as_str())
                 .filter(|name| !name.trim().is_empty())
             {
                 trimmed(name, 180)

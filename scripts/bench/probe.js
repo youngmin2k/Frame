@@ -33,23 +33,34 @@
 
   async function openSource() {
     const start = now();
+    const paints = [];
+    const observer = !soakMinutes && PerformanceObserver.supportedEntryTypes.includes('element') ?
+      new PerformanceObserver(list => paints.push(...list.getEntries())) : null;
+    observer?.observe({type:'element'});
     const result = await api.openBoard(dir + '/source.frame');
     const read = now();
     loadBoard(result);
     const mount = now();
     check(items.length === count && !result.scene.skipped, 'Unexpected card count');
+    const visible = items.filter(c => c.type === 'image' && c.x < board.clientWidth && c.y < board.clientHeight);
+    const first = visible.length ? Promise.any(visible.map(c => c.media.decode().then(() => now()-start))).catch(()=>null) : null;
     await tick();
     const second = await tick();
-    const visible = items.filter(c => c.type === 'image' && c.x < board.clientWidth && c.y < board.clientHeight);
     await until(() => visible.every(c => c.node.isConnected && c.media.naturalWidth), 'Visible image did not load');
     await tick();
+    const visibleReady = now() - start;
+    const firstDecode = await first;
+    if (observer && visible.length && !paints.length) await delay(180);
+    if (observer) paints.push(...observer.takeRecords());
+    observer?.disconnect();
+    const timings = paints.filter(p => p.identifier === 'reference' && p.renderTime >= start).map(p => p.renderTime-start);
     await log('opened', { backend: read - start, build: mount - read, second: second - start,
-      visibleReady: now() - start, visible: visible.length, dom: world.getElementsByTagName('*').length,
+      firstDecode, firstPaint: timings.length ? Math.min(...timings) : null, reportedPaints: timings.length, visibleReady, visible: visible.length, dom: world.getElementsByTagName('*').length,
       loaded: items.filter(v => v.type === 'image' && v.media.naturalWidth).length });
   }
 
   async function checkScope() {
-    const { inside, outside } = await invoke('bench-scope', { path: items[0].path });
+    const { inside, outside, sessionBytes } = await invoke('bench-scope', { path: items[0].path });
     check(inside && !outside, 'Unexpected native asset scope');
     const denied = { type: 'image', path: dir + '/outside.jpg' };
     let rejected = false;
@@ -59,7 +70,7 @@
       rejected = String(error).includes('Open or import the media');
     }
     check(rejected, 'Unopened fixture must fail the native save allowlist check');
-    await log('scope', { inside, outside, rejected });
+    await log('scope', { inside, outside, rejected, sessionBytes });
   }
 
   async function checkConflict() {

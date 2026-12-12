@@ -4320,6 +4320,7 @@ function referenceSnapshot(item) {
     sectionId: item.sectionId, sectionScale, layoutId, layoutGap, imageView,
     adjustments: type === 'image' ? adjustments : undefined,
     blendMode: type === 'image' ? blendMode : undefined,
+    ...(item.assetLabel && item.assetLabel === item.name && { assetLabel: item.assetLabel }),
     ...(type === 'website' && { name: item.name, thumbnail: item.thumbnail, documentLinkOnly: item.documentLinkOnly || undefined }),
     ...(sourcedMedia && { name: item.name, src: item.src, thumbnail: item.thumbnail }) };
 }

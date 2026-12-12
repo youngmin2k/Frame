@@ -251,7 +251,7 @@ function createSharingPanel(dialog, { api, getItems, getPath, snapshot, sourceLi
     el('close').disabled = true;
     render(plan);
     try {
-      const result = await api.saveBoard(plan.path, plan.copy, true, null, true);
+      const result = await api.saveBoard(plan.path, plan.copy, true, null, true, [], true);
       if (!result) return;
       if (result.conflict) throw Error('Choose a new filename to keep the original safe');
       const { online, preview } = shareCounts(plan);
