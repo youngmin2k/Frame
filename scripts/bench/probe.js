@@ -1,7 +1,7 @@
 // Appended only to a private copy of renderer.js, so this exercises its real handlers.
 ;(async function benchmarkFrame() {
   const invoke = (action, payload = {}) => window.__TAURI__.core.invoke('frame_request', { action, payload });
-  const { name, dir, count, fitAll, soakMinutes } = await invoke('bench-options');
+  const { name, dir, count, fitAll, soakMinutes, overlay } = await invoke('bench-options');
   const log = (stage, fields = {}) => invoke('bench-log', { stage, at: Date.now(), ...fields });
   const now = () => performance.now();
   const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -154,6 +154,62 @@
     renderView();
     await until(() => videos.every(v => v.media.readyState >= 1), 'Video reload failed');
     await log('video', { groupMs, total, dropped: delta('droppedVideoFrames') });
+  }
+
+  async function checkViewing() {
+    const pair = items.slice(0, 2);
+    setSelection(pair);
+    const before = JSON.stringify(sceneSnapshot());
+    const oldRevision = revision;
+    await run('commands');
+    const input = element('commands').querySelector('input');
+    input.value = 'tìm kiếm';
+    input.dispatchEvent(new Event('input'));
+    check(element('command-results').firstChild?.textContent.includes('Find on canvas'), 'Command matches failed');
+    element('commands').close();
+    await tick();
+    await run('lock-canvas');
+    for (const action of ['paste','delete','undo','pen','duplicate','layer-front','auto-layout','drop','note']) await run(action);
+    check(canvasLocked && tool === 'select' && revision === oldRevision && JSON.stringify(sceneSnapshot()) === before, 'Lock permitted an edit');
+    await run('presentation');
+    check(viewer.active, 'Presentation did not open');
+    const key = (key, code, type = 'keydown') => window.dispatchEvent(new KeyboardEvent(type, { key, code, bubbles: true }));
+    key('ArrowRight','ArrowRight');
+    check(element('canvas-viewer').querySelector('output').value.startsWith('2 / 2'), 'Presentation order failed');
+    key('Escape','Escape');
+    peekPointer = null;
+    await run('peek', { code: 'KeyQ' });
+    check(viewer.active, 'Peek failed');
+    key('q', 'KeyQ', 'keyup');
+    check(!viewer.active && JSON.stringify(sceneSnapshot()) === before && selected.size === 2 && revision === oldRevision, 'Temporary viewing changed board');
+    await run('lock-canvas');
+    await run('saved-views');
+    const form = element('view-create');
+    form.elements.name.value = 'Study';
+    form.requestSubmit();
+    const { savedViews } = organization.getData();
+    check(savedViews.length === 1 && savedViews[0].name === 'Study', 'Could not save view');
+    organizer.close();
+    view.x += 100;
+    await run('view-1');
+    check(Math.abs(view.x - JSON.parse(before).translate.translateX) < .001, 'View center did not restore');
+    await run('undo');
+    check(!organization.getData().savedViews.length, 'Undo failed for Saved Views');
+    if (overlay) {
+      check(api.setOverlay, 'Windows overlay bridge missing');
+      try {
+        await api.setOverlay(75, false);
+        const result = await invoke('bench-overlay');
+        check(!result.pass && result.alpha === 191, 'Opacity failed');
+        for (const exit of ['key', 'tray']) {
+          await api.setOverlay(80, true);
+          check((await invoke('bench-overlay')).pass, 'Overlay did not enable');
+          check(!(await invoke('bench-overlay', { exit })).pass, 'Exit failed ' + exit);
+        }
+        await log('overlay', { opacity: true, exits: true });
+      } finally { await api.setOverlay(100, false); }
+    }
+    await log('viewing', { lock: true, peek: true, present: true, views: true, commands: true });
   }
 
   async function checkEdits() {
@@ -346,7 +402,7 @@
         await log('overwrite', { elapsed, bytes: report.archiveBytes, history: history.used });
       }
     }
-    if (name === '100') await checkEdits();
+    if (name === '100') { await checkViewing(); await checkEdits(); }
     if (name === '100' || name === 'large') {
       const original = first.path;
       for (let i = 0; i < 2; i++) {

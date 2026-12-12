@@ -1,11 +1,14 @@
 'use strict';
 
 function createFrameShortcuts(dialog, { isMac, onChange, setIcon }) {
+  const viewSlots = Array.from({ length: 9 }, (_, index) => ['view-' + (index + 1), 'Go to saved view ' + (index + 1), 'Alt+' + (index + 1)]);
   const groups = [
     ['Canvas and tools', [
       ['select', 'Select tool', 'V'], ['hand', 'Hand tool', 'H'],
       ['pen', 'Pen', 'P'], ['marker', 'Marker', 'M'], ['eraser', 'Eraser', 'E'],
       ['shape-tool', 'Shape', 'S'], ['note', 'Text note', 'T'], ['section-tool', 'Draw section', 'Shift+S'],
+      ['commands', 'Find a command', 'Mod+K'], ['peek', 'Quick Peek (hold)', 'Q'],
+      ['presentation', 'Present cards', 'Shift+P'], ['lock-canvas', 'Lock canvas', 'Mod+Shift+L'],
       ['find', 'Find on canvas', 'Mod+F'], ['fit', 'Fit board', 'F'],
       ['zoom-in', 'Zoom in', 'Equal', 'Shift+Equal', 'Plus'], ['zoom-out', 'Zoom out', 'Minus'],
       ['zoom-reset', 'Reset zoom', '0'], ['canvas-only', 'Toggle Canvas Only', 'Mod+Shift+H'],
@@ -26,6 +29,7 @@ function createFrameShortcuts(dialog, { isMac, onChange, setIcon }) {
       ['minimize', 'Minimize window', 'Mod+M'], ['maximize', 'Maximize / Restore', 'Mod+Shift+F'],
       ['help', 'Keyboard shortcuts', 'Mod+H'],
     ]],
+    ['Saved views', viewSlots],
     ['Video loop', [
       ['loop-set-start', 'Set loop start at playhead', 'I'], ['loop-set-end', 'Set loop end at playhead', 'O'],
     ]],
@@ -57,7 +61,12 @@ function createFrameShortcuts(dialog, { isMac, onChange, setIcon }) {
   const sections = [];
 
   const validKey = key => /^[A-Z0-9]$|^F(?:[1-9]|1[0-2])$/.test(key) || namedKeys.has(key);
-  const keysFor = action => overrides.has(action) ? [overrides.get(action)] : entries.get(action)?.defaults || [];
+  const added = new Set(['commands', 'peek', 'presentation', 'lock-canvas', ...viewSlots.map(row => row[0])]);
+  const keysFor = action => {
+    if (overrides.has(action)) return [overrides.get(action)];
+    const defaults = entries.get(action)?.defaults || [];
+    return added.has(action) ? defaults.filter(key => ![...overrides.values()].includes(key)) : defaults;
+  };
   const keyNames = (chord, aria = false) => chord.split('+').map(key => {
     if (key === 'Mod') return isMac ? (aria ? 'Meta' : 'Cmd') : (aria ? 'Control' : 'Ctrl');
     if (key === 'Ctrl' && aria) return 'Control';
@@ -214,7 +223,7 @@ function createFrameShortcuts(dialog, { isMac, onChange, setIcon }) {
         const { name, action, edit, keyDisplay, reset } = control;
         const active = recording === control;
         const [primary, ...alternates] = keysFor(action).map(chord => keyNames(chord).join(' + '));
-        keyDisplay.replaceChildren(keycap(active ? 'Press keys…' : primary));
+        keyDisplay.replaceChildren(keycap(active ? 'Press keys…' : primary || 'Unassigned'));
         if (!active) for (const alternate of alternates) keyDisplay.append(keycap(alternate));
         edit.setAttribute('aria-pressed', String(active));
         edit.setAttribute('aria-label', `Change ${name} shortcut, ${primary}`);
@@ -291,6 +300,7 @@ function createFrameShortcuts(dialog, { isMac, onChange, setIcon }) {
 
   refresh();
   return {
+    commands: () => [...entries].map(([action, entry]) => ({ action, name: entry.name })),
     action: event => bindings.get(eventChord(event)),
     label: action => keysFor(action)[0] ? keyNames(keysFor(action)[0]).join(' + ') : '',
     aria: action => keysFor(action).map(chord => keyNames(chord, true).join('+')).join(' '),

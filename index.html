@@ -29,6 +29,8 @@
   <script src="document-preview.js" defer></script>
   <script src="color-picker.js" defer></script>
   <script src="shortcuts.js" defer></script>
+  <script src="commands.js" defer></script>
+  <script src="canvas-view.js" defer></script>
   <script src="image-view.js" defer></script>
   <script src="image-overview.js" defer></script>
   <script src="image-viewport.js" defer></script>
@@ -329,10 +331,42 @@
         <button class="ui-menu-item" type="button" data-action="zoom-reset"><i data-icon="square"></i>Reset to 100%</button>
         <button class="ui-menu-item" type="button" data-action="zoom-in"><i data-icon="zoom-in"></i>Zoom in</button>
         <button class="ui-menu-item" type="button" data-action="zoom-out"><i data-icon="zoom-out"></i>Zoom out</button>
+        <hr class="ui-separator">
+        <button class="ui-menu-item" type="button" data-action="saved-views">Saved views…</button>
+        <button class="ui-menu-item" type="button" data-action="presentation">Present cards</button>
+        <button class="ui-menu-item" type="button" data-action="present-views" id="present-views">Present saved views</button>
+        <button class="ui-menu-item" type="button" data-action="window-opacity" id="window-opacity" hidden>Window opacity…</button>
+        <button class="ui-menu-item" type="button" data-action="lock-canvas" id="lock-canvas">Lock canvas</button>
       </div>
       <button type="button" class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" id="canvas-only" data-action="canvas-only" aria-label="Canvas only" aria-pressed="false"><i data-icon="hide-interface"></i></button>
     </div>
   </footer>
+  <button id="unlock-canvas" class="ui-btn ui-btn--sm ui-btn--default" type="button" data-action="lock-canvas" hidden><i data-icon="lock"></i>Unlock canvas</button>
+  <dialog id="window-overlay" class="ui-dialog board-tools" aria-labelledby="overlay-title">
+    <header><h2 id="overlay-title">Window opacity</h2><output class="ui-mono" for="overlay-alpha">100%</output></header>
+    <input class="ui-range" type="range" id="overlay-alpha" min="30" max="100" step="5" value="100" aria-label="Window opacity">
+    <label class="ui-row ui-gap-2"><input type="checkbox" class="ui-checkbox" id="overlay-pass">Click through to other apps</label>
+    <p class="ui-small ui-muted">Press <kbd class="ui-kbd">Ctrl Alt F9</kbd> or click Frame in the Windows tray to exit click-through and restore full opacity.</p>
+    <div class="ui-dialog-footer">
+      <button class="ui-btn ui-btn--sm ui-btn--default" type="button" id="overlay-reset">Reset</button>
+      <button class="ui-btn ui-btn--sm ui-btn--primary" type="button" id="overlay-apply">Apply</button>
+    </div>
+  </dialog>
+  <dialog id="canvas-viewer" aria-label="Presentation">
+    <div class="ui-toolbar ui-popup ui-row ui-row--nowrap ui-gap-1">
+      <button class="ui-btn ui-btn--sm ui-btn--ghost" type="button" data-step="-1" aria-label="Previous"><i data-icon="chevron-left"></i></button>
+      <output class="ui-small ui-truncate"></output>
+      <button class="ui-btn ui-btn--sm ui-btn--ghost" type="button" data-step="1" aria-label="Next"><i data-icon="chevron-right"></i></button>
+      <button class="ui-btn ui-btn--sm ui-btn--ghost" data-exit type="button" autofocus>Exit <kbd class="ui-kbd">Esc</kbd></button>
+    </div>
+  </dialog>
+  <dialog class="ui-dialog" id="commands" aria-label="Find a command" closedby="any">
+    <div class="ui-input-group"><i data-icon="search"></i>
+      <input type="search" role="combobox" aria-expanded="true" aria-controls="command-results" autocomplete="off" aria-label="Find a command" placeholder="Search commands and saved views" autofocus>
+    </div>
+    <ul role="listbox" aria-label="Commands" id="command-results"></ul>
+    <p class="ui-muted ui-small" role="status" hidden>No matching commands</p>
+  </dialog>
   <dialog class="ui-dialog board-tools" id="organizer" aria-labelledby="organizer-title">
     <header><h2 id="organizer-title">Organize board</h2><button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" type="button" data-action="dialog-close" aria-label="Close organizer"><i data-icon="close"></i></button></header>
     <section>

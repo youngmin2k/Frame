@@ -38,6 +38,8 @@ mod versions;
 mod web_video;
 #[cfg(windows)]
 mod website_preview;
+#[cfg(windows)]
+mod window_overlay;
 mod x_video;
 
 #[cfg(not(windows))]
@@ -762,7 +764,8 @@ fn popup(window: &WebviewWindow, state: &Runtime, value: &Value) -> Result<(), S
     let options = &value["options"];
     let mut menu = MenuBuilder::new(window);
     if input(value, "kind") == "board" {
-        menu = menu.text("new", "New board").text("open", "Open board…").text("open-library", "Library…");
+        menu = menu.text("commands", native_menu_label("Find a command…", options["commandShortcut"].as_str()))
+            .separator().text("new", "New board").text("open", "Open board…").text("open-library", "Library…");
         let recent = state.recent.lock().map_err(err)?;
         if !recent.is_empty() {
             let mut submenu = SubmenuBuilder::new(window, "Open recent");
@@ -943,6 +946,10 @@ async fn frame_request(
     }
     let app = window.app_handle();
     let state: &Runtime = &state;
+    #[cfg(windows)]
+    if matches!(action.as_str(), "save-board" | "select-board" | "select-media" | "discard" | "library-folder" | "board-relink" | "window-action") {
+        window.run_on_main_thread(window_overlay::restore_access).map_err(err)?;
+    }
     let _media_guard = match action.as_str() {
         "save-board" | "recovery-write" | "board-health" | "document-page"
         | "document-ebook-chapter" | "file-thumbnail" | "remove-background" => {
@@ -965,6 +972,12 @@ async fn frame_request(
                     ))
                     .map_err(err)?;
             }
+            Ok(Value::Null)
+        }
+        #[cfg(windows)]
+        "window-overlay" => {
+            let opacity = payload["opacity"].as_u64().unwrap_or(100).clamp(30,100) as u8;
+            window_overlay::set(&window, opacity, payload["pass"] == true).await?;
             Ok(Value::Null)
         }
         "window-action" => {

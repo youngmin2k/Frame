@@ -4,6 +4,15 @@ Frame là bảng tham chiếu đa phương tiện cho Windows, chạy trên Rust
 
 Bộ ảnh trên canvas trống được tạo bằng [Supply UI Patterns](https://supply.family/ui/components/pattern.md).
 
+## Xem nhanh và điều hướng
+
+- **Ctrl+K** mở Find a command. Có thể tìm theo tên, phím tắt, tên góc nhìn và một số từ khóa tiếng Việt. Dùng **↑**, **↓**, **Enter** để chạy lệnh.
+- Bấm tỷ lệ zoom để mở **Saved views**. Đặt tên, cập nhật vị trí, di chuyển lên xuống và chuyển tới chín góc nhìn đầu bằng **Alt+1** đến **Alt+9**. Phím tắt đi theo vị trí trong danh sách. Chỉnh trong Keyboard shortcuts.
+- Giữ **Q** để phóng to thẻ dưới con trỏ hoặc thẻ đang chọn. **Shift+P** trình chiếu theo thứ tự lớp của vùng chọn hoặc các thẻ đang hiện. **Present saved views** trình chiếu theo thứ tự góc nhìn. Dùng phím mũi tên và **Esc** để quay lại.
+- **Ctrl+Shift+L** khóa chỉnh sửa canvas trong phiên. Kéo nền để pan, Shift và kéo để quét chọn. Dùng **Unlock canvas** để mở khóa. Khóa vị trí riêng từng thẻ vẫn được giữ.
+- **Window opacity** trong menu zoom điều chỉnh độ trong suốt tạm thời trên Windows. Nếu bật xuyên chuột, dùng **Ctrl+Alt+F9** hoặc bấm biểu tượng Frame trong khay hệ thống để thoát. Nếu một trong hai lối thoát không khả dụng, Frame từ chối bật.
+- **Video saver** trong menu board làm chậm nhịp khởi động nhóm và tắt preload player web khi nhàn rỗi.
+
 ## Chia sẻ và nhập board
 
 - Mở **Prepare for sharing…** để kiểm tra dung lượng dự kiến, xem nguồn nào cần Internet và lưu tệp mới. **Check links** liên hệ trực tiếp nguồn công khai khi bạn yêu cầu. **Download originals** chỉ tải media trực tiếp tương thích, tối đa 512 MiB mỗi tệp. **Relink** thay nguồn tải cho các thẻ cùng liên kết trong bản sao, giữ link bài gốc. **Add previews** dùng hình đang tải được trên canvas. Với video, đây chỉ là ảnh tĩnh.

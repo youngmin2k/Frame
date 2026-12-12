@@ -49,7 +49,7 @@ GUARD = '''    match action.as_str() {
             if !valid { return Err("Only synthetic benchmark boards are available.".into()); }
         }
         "share-source" if input(&payload, "link") == "https://media.test/source.png" => {}
-        "share-create" | "share-close" | "board-health"
+        "bench-overlay" | "window-overlay" | "share-create" | "share-close" | "board-health"
         | "window-state" | "startup-board" | "installed-release" | "origin" | "dirty"
         | "version-list" | "version-restore" | "version-pin" | "version-limit" | "storage-clear"
         | "document-page" | "release-board-media" | "recovery-write" | "recovery-list" | "recovery-clear"
@@ -62,6 +62,22 @@ ACTIONS = '''        "bench-options" => {
             let mut settings: Value = serde_json::from_str(&std::env::var("FRAME_BENCH_SETTINGS").map_err(err)?).map_err(err)?;
             settings["dir"] = json!(std::env::current_dir().map_err(err)?);
             Ok(settings)
+        }
+        "bench-overlay" => {
+            use windows_sys::Win32::UI::WindowsAndMessaging::*;
+            let h = window.hwnd().map_err(err)?.0;
+            unsafe {
+                match input(&payload, "exit") {
+                    "key" => { SendMessageW(h, WM_HOTKEY, 0x4652, 0); },
+                    "tray" => { SendMessageW(h, WM_APP+0x46, 0x4652, WM_LBUTTONUP as isize); },
+                    _ => {}
+                }
+                let flags = GetWindowLongW(h, GWL_EXSTYLE) as u32;
+                let mut alpha = 255;
+                let mut mask = 0;
+                GetLayeredWindowAttributes(h, std::ptr::null_mut(), &mut alpha, &mut mask);
+                Ok(json!({"pass":flags & WS_EX_TRANSPARENT != 0, "alpha":alpha}))
+            }
         }
         "bench-scope" => {
             let scope = app.asset_protocol_scope();
@@ -143,7 +159,7 @@ def build(home):
 
 
 def execute(home, name, args):
-    settings = dict(name=name, count=CASES[name], fitAll=args.fit_all, soakMinutes=args.soak_minutes)
+    settings = dict(name=name, count=CASES[name], fitAll=args.fit_all, soakMinutes=args.soak_minutes, overlay=args.overlay)
     env = dict(os.environ, FRAME_BENCH_ID=home.name, FRAME_BENCH_SETTINGS=json.dumps(settings),
                TEMP=str(home / "temp"), TMP=str(home / "temp"), WEBVIEW2_USER_DATA_FOLDER=str(home / "webview"))
     log = home / "events.jsonl"
@@ -216,6 +232,7 @@ def main():
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--cases", nargs="+", choices=CASES, default=["100"])
     group.add_argument("--full", action="store_true")
+    parser.add_argument("--overlay", action="store_true", help="Exercise temporary Windows opacity and both click-through exits on case 100")
     parser.add_argument("--fit-all", action="store_true", help="Also fit every image onto the canvas")
     parser.add_argument("--soak-minutes", type=int, default=0, help="Repeat playback in one process for this many minutes")
     parser.add_argument("--repeat", type=int, default=1)

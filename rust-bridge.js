@@ -63,6 +63,8 @@
     webVideoCanvas: true,
     overviewImages: paths => core.invoke('overview_images', { paths }),
     getWindowState: () => request('window-state'),
+    setOverlay: navigator.platform.startsWith('Win') ? (opacity, pass) => request('window-overlay', { opacity, pass }) : null,
+    onOverlayReset: callback => event.listen('frame-overlay-reset', callback),
     getWindowBounds: () => request('window-bounds'),
     moveWindow: (x, y) => request('window-move', { x, y }),
     windowAction: action => request('window-action', { action }),

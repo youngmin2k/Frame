@@ -233,7 +233,7 @@ test('a mixed X post inserts one ordered, non-overlapping layout with one histor
   const imports = renderer.slice(renderer.indexOf('function addPostLayout('), renderer.indexOf('async function importPinterestSection('));
   let selected, changes = 0, sections = 0;
   const ctx = load(['reference-tools'], {
-    crypto: require('node:crypto'), view: { scale: 1 }, worldPoint: point => point,
+    canvasLocked: false, crypto: require('node:crypto'), view: { scale: 1 }, worldPoint: point => point,
     referenceSizeLimits: () => ({ width: 420, height: 320 }),
     organization: { assignPosition(box) { sections++; box.sectionId = 'inside'; } },
     revealAutoLayout() {}, historyState: () => 'before',

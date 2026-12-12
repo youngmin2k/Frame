@@ -1,7 +1,7 @@
 'use strict';
 
 function createBoardOrganization({ panel, layer, viewport, exitButton, view, getItems, getSelection, getSelectedSections, select, fit, center,
-  renderView, history, changed, chooseColor, setIcon, visibilityChanged, sectionViewChanged }) {
+  renderView, history, changed, isLocked = () => false, chooseColor, setIcon, visibilityChanged, sectionViewChanged }) {
   const sectionList = panel.querySelector('#section-list');
   const viewList = panel.querySelector('#saved-view-list');
   let sections = [];
@@ -113,6 +113,7 @@ function createBoardOrganization({ panel, layer, viewport, exitButton, view, get
   }
 
   function setCollapsed(id, collapsed, { selectAfter = true } = {}) {
+    if (isLocked()) return;
     const section = sectionById(id);
     if (!section || collapsedIds.has(id) === collapsed || collapsed && !section.box && !members(id, true).length) return;
     const before = history();
@@ -148,6 +149,7 @@ function createBoardOrganization({ panel, layer, viewport, exitButton, view, get
   }
 
   function editName(id) {
+    if (isLocked()) return;
     const section = sectionById(id);
     const marker = markers.get(id);
     if (!section || !marker || marker.querySelector('input')) return;
@@ -191,6 +193,7 @@ function createBoardOrganization({ panel, layer, viewport, exitButton, view, get
   }
 
   function editColor(id, marker, anchor) {
+    if (isLocked()) return;
     const entry = sectionById(id);
     if (!entry) return;
     anchor.value = entry.color || '#aaaaaa';
@@ -485,6 +488,16 @@ function createBoardOrganization({ panel, layer, viewport, exitButton, view, get
     return control;
   }
 
+  function iconButton(control, icon, title) {
+    control.classList.add('ui-btn--icon');
+    control.title = title;
+    control.setAttribute('aria-label', title);
+    const glyph = document.createElement('i');
+    setIcon(glyph, icon);
+    control.replaceChildren(glyph);
+    return control;
+  }
+
   function row(entry, rename, controls) {
     const node = document.createElement('li');
     const name = document.createElement('input');
@@ -522,49 +535,97 @@ function createBoardOrganization({ panel, layer, viewport, exitButton, view, get
         changed(before);
       }, [go, button('Remove', () => removeSection(section.id))]);
     }));
-    viewList.replaceChildren(...savedViews.map(saved => row(saved, name => {
-      const before = history();
-      savedViews = savedViews.map(entry => entry.id === saved.id ? { ...entry, name } : entry);
-      saved = { ...saved, name };
-      changed(before);
-    }, [button('Go to', () => {
-      panel.close();
-      exitIsolation();
-      const screen = center();
-      view.scale = saved.scale;
-      view.x = screen.x - saved.x * saved.scale;
-      view.y = screen.y - saved.y * saved.scale;
-      renderView();
-    }), button('Remove', () => {
-      const before = history();
-      savedViews = savedViews.filter(entry => entry.id !== saved.id);
-      changed(before);
-      renderLists();
-    })])));
+    const locked = panel.hasAttribute('data-readonly');
+    viewList.replaceChildren(...savedViews.map((saved, index) => {
+      const actions = document.createElement('div');
+      actions.className = 'view-actions';
+      const go = button('Go to', () => { panel.close(); goToView(index); });
+      const key = panel.viewShortcut?.(index);
+      if (key) go.title = key;
+      actions.append(go);
+      if (!locked) {
+        const move = step => {
+          const control = button(step < 0 ? '↑' : '↓', () => {
+            const reordered = savedViews.slice();
+            reordered.splice(index + step, 0, ...reordered.splice(index, 1));
+            commitViews(reordered);
+            viewList.children[index + step]?.querySelector('input')?.focus();
+          });
+          control.title = (step < 0 ? 'Move up' : 'Move down') + ' · ' + saved.name;
+          control.setAttribute('aria-label', control.title);
+          control.disabled = !savedViews[index + step];
+          return iconButton(control, step < 0 ? 'up' : 'chevron', control.title);
+        };
+        actions.append(
+          button('Update', () => {
+            commitViews(savedViews.map((v, i) => i === index ? { ...v, ...camera() } : v));
+            viewList.children[index]?.querySelector('input')?.focus();
+          }),
+          move(-1), move(1), iconButton(button('', () => commitViews(savedViews.filter((_, i) => i !== index))),
+            'trash', 'Remove ' + saved.name));
+      }
+      const node = row(saved, name => {
+        const before = history();
+        savedViews = savedViews.map((v, i) => i === index ? { ...v, name } : v);
+        changed(before);
+      }, [actions]);
+      node.querySelector('input').readOnly = locked;
+      return node;
+    }));
+  }
+
+  function camera() {
+    const screen = center();
+    return { x: (screen.x - view.x) / view.scale, y: (screen.y - view.y) / view.scale, scale: view.scale };
+  }
+
+  function commitViews(next) {
+    if (panel.hasAttribute('data-readonly')) return;
+    const before = history();
+    savedViews = next;
+    changed(before);
+    renderLists();
+  }
+
+  function goToView(index) {
+    const saved = savedViews[index];
+    if (!saved) return false;
+    exitIsolation();
+    const screen = center();
+    view.scale = saved.scale;
+    view.x = screen.x - saved.x * saved.scale;
+    view.y = screen.y - saved.y * saved.scale;
+    renderView();
+    return true;
   }
 
   panel.querySelector('#view-create').addEventListener('submit', event => {
     event.preventDefault();
     const input = event.currentTarget.elements.name;
     const name = input.value.trim();
-    if (!name) return;
+    if (!name || panel.hasAttribute('data-readonly')) return;
     const before = history();
-    const screen = center();
-    const saved = { id: crypto.randomUUID(), name, x: (screen.x - view.x) / view.scale,
-      y: (screen.y - view.y) / view.scale, scale: view.scale };
-    savedViews = [...savedViews, saved];
+    savedViews = [...savedViews, { id: crypto.randomUUID(), name, ...camera() }];
     input.value = '';
     changed(before);
     renderLists();
   });
 
   return {
-    open() {
+    goToView,
+    open(viewsOnly = false, locked = false) {
+      panel.toggleAttribute('data-readonly', locked);
+      sectionList.closest('section').hidden = viewsOnly;
+      viewList.closest('section').querySelector('h3').hidden = viewsOnly;
+      panel.querySelector('h2').textContent = viewsOnly ? 'Saved views' : 'Organize board';
+      panel.querySelector('#view-create').hidden = locked;
+      panel.querySelector('footer').hidden = viewsOnly;
       const isolate = panel.querySelector('#organizer-isolate');
       isolate.disabled = !isolation && !getSelection().size && !getSelectedSections().size;
       isolate.textContent = isolation ? 'Show all' : 'Isolate selection';
       renderLists();
       panel.showModal();
+      if (viewsOnly && !locked) panel.querySelector('#view-create input').focus();
     },
     getData: () => ({ sections, savedViews }),
     cameraChanged() {

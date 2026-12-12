@@ -164,7 +164,7 @@ const organizer = element('organizer');
 const organization = createBoardOrganization({
   panel: organizer, layer: element('section-layer'), viewport: board, exitButton: element('exit-isolation'),
   view, getItems: () => items, getSelection: () => selected, getSelectedSections: () => selectedSections, select: setSelection,
-  fit, center: boardCenter, renderView, history: historyState, changed, chooseColor: options => colorPicker.open(options),
+  fit, center: boardCenter, renderView, history: historyState, changed, isLocked: () => canvasLocked, chooseColor: options => colorPicker.open(options),
   setIcon, visibilityChanged: syncSectionMedia, sectionViewChanged: focusSectionView,
 });
 const motionReview = createMotionReview(element('motion-review'), timeLabel);
@@ -192,6 +192,96 @@ const boardRecovery = createBoardRecovery(element('recovery-dialog'), {
 
 document.querySelectorAll('[data-icon]').forEach(icon => setIcon(icon, icon.dataset.icon));
 const shortcuts = createFrameShortcuts(element('help'), { isMac, onChange: refreshShortcutHints, setIcon });
+let canvasLocked = false;
+let peekPointer;
+const windowOverlay = setupWindowOverlay(element('window-overlay'), api, toast);
+element('window-opacity').hidden = !api.setOverlay;
+const viewer = createCanvasViewer({
+  overlay: element('canvas-viewer'), camera: view, getCards: () => items, selection: () => selected,
+  getViews: () => organization.getData().savedViews,
+  getSections: () => [...selectedSections].map(organization.sectionDisplayBox).filter(Boolean),
+  showBox: fit, draw: renderView, notify: toast,
+});
+board.addEventListener('pointermove', event => { peekPointer = { clientX: event.clientX, clientY: event.clientY }; });
+board.addEventListener('pointerleave', () => { peekPointer = undefined; });
+
+function setCanvasLock(locked) {
+  if (canvasLocked === locked) return;
+  if (locked) {
+    closeLoop();
+    if (adjustOpen) closeAdjustPanel({ restoreView: true });
+    setTool('select');
+    cancelPendingAutoLayout();
+  }
+  canvasLocked = locked;
+  document.body.classList.toggle('canvas-locked', locked);
+  element('unlock-canvas').hidden = !locked;
+  for (const node of document.querySelectorAll('#selection-actions [data-action]')) {
+    node.toggleAttribute('data-blocked', locked && !canUseWhenLocked(node.dataset.action));
+  }
+  refreshStatus();
+  board.focus({ preventScroll: true });
+}
+
+const commandPalette = createCommandPalette(element('commands'), {
+  commands: availableCommands,
+  execute: entry => entry.view ? organization.goToView(entry.index) : run(entry.action),
+});
+
+organizer.viewShortcut = index => shortcuts.label('view-' + (index + 1));
+
+function availableCommands() {
+  const entries = new Map();
+  const add = (action, name, reason = '') => {
+    entries.set(action, { action, name, key: shortcuts.label(action), reason });
+  };
+  add('media', 'Add media');
+  add('link', 'Add link');
+  if (api.scanLibrary) add('open-library', 'Library');
+  add('saved-views', 'Saved views');
+  add('organize', 'Organize board');
+  add('board-health', 'Board Health');
+  if (api.startShare) add('share-board', 'Prepare for sharing');
+  if (api.versions) add('versions', 'Versions & storage');
+  if (api.listRecovery) add('show-recovery', 'Recovery');
+  add('conserve-video', conserveVideo ? 'Turn off Video saver' : 'Turn on Video saver');
+  add('pin', 'Toggle always on top');
+  if (api.setOverlay) add('window-opacity', 'Window opacity and click-through');
+  const saved = organization.getData().savedViews;
+  add('present-views', 'Present saved views', saved.length ? '' : 'Save a view first');
+  for (const { action, name } of shortcuts.commands()) {
+    if (action.startsWith('view-') || action === 'commands' || action === 'peek') continue;
+    const reason = action === 'undo' && !undoStack.length ? 'Nothing to undo' :
+      action === 'redo' && !redoStack.length ? 'Nothing to redo' :
+      action.startsWith('loop-') && !loopItem ? 'Open a video loop' :
+      ['fit', 'select-all', 'presentation'].includes(action) && !items.length ? 'Empty board' : '';
+    add(action, action === 'lock-canvas' && canvasLocked ? 'Unlock canvas' : name, reason);
+  }
+  const visible = new Map(selectionMenuEntries().flatMap(group => group.items || [group])
+    .filter(entry => entry.action).map(entry => [entry.action, entry]));
+  for (const button of selectionMenu.querySelectorAll('button[data-action]')) {
+    const { action } = button.dataset;
+    const live = visible.get(action);
+    const name = live?.label || entries.get(action)?.name ||
+      [...button.childNodes].filter(node => !node.matches?.('kbd')).map(node => node.textContent).join('').trim();
+    if (!name) continue;
+    const reason = /^(image-|palette|remove-background)/.test(action) ? 'Select an image' :
+      /^(trim|video-|compress|motion-review)/.test(action) ? 'Select a compatible video' :
+      !selected.size && !selectedSections.size ? 'Select a card' : 'Unavailable for selection';
+    add(action, name, live?.enabled ? '' : reason);
+  }
+  const commands = [...entries.values()];
+  if (canvasLocked) for (const cmd of commands) if (!canUseWhenLocked(cmd.action)) cmd.reason = 'Unlock canvas first';
+  return commands.concat(saved.map((view, index) => ({
+    action: 'view-' + (index + 1), view, index, name: view.name, key: organizer.viewShortcut(index),
+  })));
+}
+
+element('view-menu').addEventListener('beforetoggle', () => {
+  element('present-views').disabled = !organization.getData().savedViews.length;
+  element('lock-canvas').textContent = canvasLocked ? 'Unlock canvas' : 'Lock canvas';
+});
+
 const selectionExporter = createFrameSelectionExporter(element('selection-export-dialog'), {
   captureVideo: selectionVideoFrame,
   encodeCanvas,
@@ -1337,6 +1427,7 @@ element('reference-tag-form').addEventListener('submit', event => {
 });
 
 function setTool(next) {
+  if (canvasLocked && !['select', 'hand'].includes(next)) return;
   if (next !== 'select' && orbitItem) setModelOrbit(null);
   if (['pen', 'marker', 'eraser'].includes(next)) inkTool = next;
   tool = next;
@@ -3091,6 +3182,12 @@ function fit(group = [...items.filter(item => !item.node.hidden), ...organizatio
 function jumpToSearchResult({ item, note }) {
   if (item.node.hidden) organization.exitIsolation();
   if (organization.isCollapsed(item.sectionId)) {
+    if (canvasLocked) {
+      organization.selectSection(item.sectionId);
+      fit([organization.sectionDisplayBox(item.sectionId)]);
+      toast('Unlock the canvas to expand this section');
+      return;
+    }
     if (sectionFocus?.id === item.sectionId) sectionFocus = undefined;
     organization.setCollapsed(item.sectionId, false, { selectAfter: false });
   }
@@ -4468,6 +4565,7 @@ function addPostLayout(attachments, position) {
 }
 
 function addGroup(media, point = boardCenter()) {
+  if (canvasLocked) return;
   if (!media.length) return;
   const before = historyState();
   const position = worldPoint(point);
@@ -4602,6 +4700,8 @@ function duplicateSelection() {
 }
 
 function clearBoard() {
+  viewer.stop();
+  setCanvasLock(false);
   frameJobs.reset();
   resetDocumentPreviews();
   sectionFocus = undefined;
@@ -4764,6 +4864,7 @@ async function goToLibraryReference(entry) {
 }
 
 async function addLibraryReference(entry) {
+  if (canvasLocked) throw Error('Unlock the canvas to edit this board');
   if (busy) return false;
   busy = true;
   try {
@@ -5118,7 +5219,12 @@ board.addEventListener('pointerdown', event => {
   if (event.button === 0 && space && (event.ctrlKey || event.metaKey)) {
     kind = 'zoom-drag';
     board.classList.add('zooming');
-  } else if (event.button === 1 || space || tool === 'hand') {
+  } else if (canvasLocked && event.button === 0 && !space && tool !== 'hand' && (item || sectionId)) {
+    if (sectionId) organization.selectSection(sectionId);
+    else setSelection(additive ? [...selected, item] : [item]);
+    event.preventDefault();
+    return;
+  } else if (event.button === 1 || space || tool === 'hand' || canvasLocked && !additive) {
     kind = 'pan';
     board.classList.add('panning');
   } else if (tool === 'note') {
@@ -5581,6 +5687,7 @@ let lastSection;
 let lastSectionAt = 0;
 let lastSectionSurface;
 board.addEventListener('pointerup', event => {
+  if (canvasLocked) return;
   if (dragReleases.has(event)) {
     lastClickItem = lastSection = null;
     return;
@@ -5632,6 +5739,7 @@ function selectionMenuEntries(sourceItem) {
   const source = sourceItem && sourceMenuState(sourceItem);
   const entry = button => {
     const action = button.dataset.action;
+    if (canvasLocked && !canUseWhenLocked(action)) return null;
     const scoped = source && Object.hasOwn(source, action) ? source[action] : null;
     if (scoped?.hidden ?? button.hidden) return null;
     const label = [...button.childNodes].filter(node => !node.matches?.('kbd')).map(node => node.textContent).join('').trim();
@@ -5652,6 +5760,7 @@ function selectionMenuEntries(sourceItem) {
 }
 
 function openCanvasContext(x, y, forSelection, sourceItem) {
+  if (canvasLocked && !forSelection) { run('commands'); return; }
   const position = { x, y };
   canvasContextSource = sourceItem;
   if (!forSelection) canvasContextPoint = worldPoint(screenPoint({ clientX: x, clientY: y }));
@@ -5882,6 +5991,7 @@ async function copyMediaImage(item) {
 }
 
 async function captureVideoFrame(item) {
+  if (canvasLocked) return;
   if (!canCaptureFrame(item) || capturingFrame || item.videoFailed || busy) return;
   capturingFrame = true;
   item.videoCardSnapshot.disabled = true;
@@ -6315,6 +6425,7 @@ function renderVideoNotes(item) {
 }
 
 function openVideoNoteMenu(item, notes, marker, event) {
+  if (canvasLocked) return;
   const bounds = marker.getBoundingClientRect();
   const x = event.button === 2 ? event.clientX : bounds.left;
   const y = event.button === 2 ? event.clientY : bounds.bottom;
@@ -6502,6 +6613,7 @@ scrub.addEventListener('input', () => {
 });
 
 function openLoop(item) {
+  if (canvasLocked) return;
   if (!isVideo(item)) return;
   loopItem?.node.removeAttribute('data-loop-editing');
   loopItem = item;
@@ -6878,6 +6990,7 @@ function renderImagePalette(item) {
 }
 
 function showPaletteOptions(item) {
+  if (canvasLocked) return;
   const modal = element('palette-dialog');
   const swatches = element('palette-swatches');
   swatches.replaceChildren();
@@ -7238,6 +7351,7 @@ function focusMissingReference(path) {
 }
 
 async function relinkMissingReferences(paths) {
+  if (canvasLocked) throw Error('Unlock the canvas to edit this board');
   const candidates = items.filter(item => paths.includes(item.path));
   const result = await api.relinkBoard(paths);
   if (!result) return '';
@@ -7586,6 +7700,7 @@ shapeDialog.addEventListener('close', () => {
 });
 
 function showVideoNoteEditor(item, note = null) {
+  if (canvasLocked) return;
   if (!hasDuration(item)) {
     toast('Wait for the video duration before adding a note.');
     return;
@@ -7603,6 +7718,7 @@ function showVideoNoteEditor(item, note = null) {
 }
 
 function updateVideoNotes(item, notes) {
+  if (canvasLocked) return;
   const before = historyState();
   item.videoNotes = notes.sort((a, b) => a.time - b.time);
   item.videoNotePopover.hidden = true;
@@ -7663,6 +7779,7 @@ function revealSmallNote(item) {
 }
 
 function editNote(item, position) {
+  if (canvasLocked) return;
   if (editingNote) finishNote();
   const before = historyState();
   const isNew = !item;
@@ -7783,8 +7900,30 @@ element('editor-form').addEventListener('submit', async event => {
 
 async function run(action, value) {
   if (busy) return;
+  if (windowOverlay.active) {
+    try { await windowOverlay.reset(); }
+    catch (error) { toast(String(error)); return; }
+  }
+  if (viewer.active) {
+    if (action === 'close') viewer.stop();
+    else return;
+  }
+  if (canvasLocked && !canUseWhenLocked(action)) {
+    if (action !== 'drop') toast('Unlock the canvas to edit this board');
+    return;
+  }
+  if (action === 'lock-canvas' && (capturingFrame || savingOfflinePreview || downloadingOriginal || items.some(item => item.extractingPalette))) {
+    toast('Wait for the current edit to finish');
+    return;
+  }
+  if (gesture && ['lock-canvas', 'commands', 'peek', 'presentation', 'present-views'].includes(action)) return;
+  if (/^view-[1-9]$/.test(action)) {
+    if (!organization.goToView(Number(action.slice(5)) - 1)) toast('No saved view in this position');
+    return;
+  }
+  if (['peek', 'presentation', 'present-views'].includes(action) && (pendingAutoLayout || layoutGapDrag || cornerDrag || editingNote)) return;
   if (layoutGapDrag) finishLayoutGapDrag(false);
-  if (action !== 'auto-layout') cancelPendingAutoLayout();
+  if (!['auto-layout','commands'].includes(action)) cancelPendingAutoLayout();
   if (editingNote && action !== 'note-edit') finishNote();
   const boardActions = ['new', 'open', 'open-path', 'save', 'save-as', 'media', 'drop', 'paste', 'repeat-action'];
   if (boardActions.includes(action)) busy = true;
@@ -7952,6 +8091,16 @@ async function run(action, value) {
         }));
         break;
       }
+      case 'window-opacity': windowOverlay.open(); break;
+      case 'commands': commandPalette(); break;
+      case 'peek': {
+        const target = peekPointer && document.elementFromPoint(peekPointer.clientX, peekPointer.clientY);
+        viewer.start(action, target && referenceAt(target, peekPointer), value?.code, boardCenter);
+        break;
+      }
+      case 'presentation': case 'present-views': viewer.start(action, null, null, boardCenter); break;
+      case 'lock-canvas': setCanvasLock(!canvasLocked); break;
+      case 'saved-views': organization.open(true, canvasLocked); break;
       case 'organize': organization.open(); break;
       case 'versions':
         if (healthDialog.open) healthDialog.close();
@@ -8015,7 +8164,7 @@ async function run(action, value) {
         break;
       case 'board-menu': {
         const bounds = element('board-title').getBoundingClientRect();
-        await api.menu('board', { x: bounds.left, y: bounds.bottom, conserveVideo, canUndo: Boolean(undoStack.length), canRedo: Boolean(redoStack.length), helpShortcut: shortcuts.label('help') });
+        await api.menu('board', { x: bounds.left, y: bounds.bottom, conserveVideo, commandShortcut: shortcuts.label('commands'), canUndo: Boolean(undoStack.length), canRedo: Boolean(redoStack.length), helpShortcut: shortcuts.label('help') });
         break;
       }
       case 'help': shortcuts.open(); break;
@@ -8202,7 +8351,7 @@ document.addEventListener('keydown', event => {
   }
   if (!action) return;
   event.preventDefault();
-  if (!event.repeat || action.startsWith('zoom')) run(action);
+  if (!event.repeat || action.startsWith('zoom')) run(action, action === 'peek' ? { code: event.code } : undefined);
 });
 function resetSpace() {
   space = false;
@@ -8212,12 +8361,13 @@ document.addEventListener('keyup', event => { if (event.key === ' ') resetSpace(
 window.addEventListener('blur', resetSpace);
 document.addEventListener('dragenter', event => {
   event.preventDefault();
+  if (canvasLocked || viewer.active) return;
   dragDepth += 1;
   element('drop-target').hidden = false;
 });
 document.addEventListener('dragover', event => {
   event.preventDefault();
-  event.dataTransfer.dropEffect = 'copy';
+  event.dataTransfer.dropEffect = canvasLocked || viewer.active ? 'none' : 'copy';
 });
 document.addEventListener('dragleave', () => {
   dragDepth = Math.max(0, dragDepth - 1);

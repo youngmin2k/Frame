@@ -1,5 +1,10 @@
 # Frame · Kiểm chứng thay đổi
 
+## F16–F20 · Điều hướng và cửa sổ
+
+- Chạy native 100 ảnh và mixed. Đã thử tìm có dấu, gọi 9 thao tác khi khóa và so sánh snapshot, trình chiếu 2 thẻ, Quick Peek, trả camera và selection, tạo, tới và Undo góc nhìn. Bảng lệnh lấy tên và phím từ Keyboard shortcuts và menu vùng chọn. Tên góc nhìn không được lưu vào lịch sử lệnh. Kiểm tra trực quan bằng renderer dùng dữ liệu giả ở 520 × 440 và 1366 × 768. Chưa xác nhận mọi đường tắt tùy biến, phím IME, đa màn hình hoặc playback của từng nhà cung cấp.
+- Thử riêng `--cases 100 --overlay` trên Windows. Kiểm tra alpha 191 tại 75%, cờ xuyên chuột và đăng ký thật hai lần. Kiểm tra thoát bằng gửi thông điệp Windows cho phím tắt và biểu tượng tray trực tiếp đến cửa sổ thử. Chưa dùng bàn phím vật lý từ phần mềm đồ họa khác hoặc thử đa DPI. Opacity và click-through không lưu sau khởi động lại.
+
 ## F12–F15 · Hiệu năng canvas và video
 
 Cùng máy, chạy `--cases 100 mixed 1000 5000 10000 1080p 4k --fit-all --repeat 3`. Mọi lượt kiểm tra xong cả số thẻ, SHA-256 của tài nguyên đã lưu hoặc tiến độ phát từng video.
