@@ -94,19 +94,17 @@ i[data-icon] { display: inline-grid; place-items: center; flex: none; pointer-ev
   display: flex; align-items: center; gap: var(--ui-space-1); min-block-size: var(--ui-h-sm);
   padding-inline: var(--ui-space-1); font-size: var(--ui-text-xs);
 }
-.ink-width-track { position: relative; display: grid; align-items: center; inline-size: 114px; }
+.ink-width-track { position: relative; display: grid; align-items: center; inline-size: 96px; }
 .ink-width-track::before {
-  content: ""; position: absolute; inset-inline: 0; height: 28px; pointer-events: none;
-  --fill: max(3px, var(--stroke-fill, 0%));
-  background: linear-gradient(to right, color-mix(in oklab, var(--ui-primary) 70%, var(--ui-primary-text)) var(--fill), var(--ui-surface-3) var(--fill));
-  clip-path: path("M 1.5 25 L 110.5 0.2 Q 114 -0.6 114 3 L 114 25 Q 114 28 111 28 H 1.5 C -0.5 28 -0.5 25.5 1.5 25 Z");
+  content: ""; position: absolute; left: 5px; top: 50%; translate: 0 -50%;
+  width: 86px; height: 20px; background: var(--ui-fg-muted); pointer-events: none;
+  clip-path: path("M 4 8.5 L 81 1.7 Q 86 1.2 86 5 L 86 15 Q 86 18.8 81 18.3 L 4 11.5 Q 1 11.2 1 10 Q 1 8.8 4 8.5 Z");
 }
-.ink-width-track .ui-range { position: relative; block-size: var(--ui-h-sm); opacity: 0; cursor: ew-resize; }
-.ink-width-track .ui-range::-webkit-slider-thumb { width: 1px; border: 0; }
-.ink-width-track .ui-range::-moz-range-thumb { width: 1px; border: 0; }
-.ink-width-track:has(:focus-visible) { outline: 2px solid var(--ui-ring); outline-offset: 2px; border-radius: var(--ui-radius-sm); }
-.ink-width-track:has(:disabled)::before { background: var(--ui-surface-3); }
-.ink-width-track .ui-range:disabled { cursor: default; }
+.ink-width-track .ui-range { position: relative; z-index: 1; block-size: var(--ui-h-sm); --ui-knob-bg: var(--ui-primary); }
+.ink-width-track .ui-range::-webkit-slider-runnable-track { background: transparent; box-shadow: none; }
+.ink-width-track .ui-range::-moz-range-track { background: transparent; box-shadow: none; }
+.ink-width-track .ui-range::-webkit-slider-thumb { border-color: var(--ui-surface); }
+.ink-width-track .ui-range::-moz-range-thumb { border-color: var(--ui-surface); }
 .ink-width-control:has(input:disabled) { opacity: .5; }
 #ink-width-value { min-inline-size: 6.5ch; text-align: center; white-space: nowrap; }
 #zoom > .ui-mono { padding-block-start: .22em; }
