@@ -78,6 +78,8 @@ function createBoardRecovery(dialog, { api, getRevision, isDirty, snapshot, titl
   const list = dialog.querySelector('ul');
   const status = dialog.querySelector('#recovery-status');
   const available = Boolean(api.writeRecovery);
+  const tab = globalThis.crypto?.randomUUID();
+  let suspended = false;
   let timer = 0;
   let pending = false;
   let epoch = 0;
@@ -97,7 +99,7 @@ function createBoardRecovery(dialog, { api, getRevision, isDirty, snapshot, titl
   }
 
   function update() {
-    if (!available) return;
+    if (suspended || !available) return;
     if (!isDirty()) {
       if (timer || hasDraft) reset();
       return;
@@ -119,7 +121,7 @@ function createBoardRecovery(dialog, { api, getRevision, isDirty, snapshot, titl
       hasDraft = true;
       enqueue(async () => {
         if (current !== epoch || revision !== getRevision()) return;
-        await api.writeRecovery(title(), snapshot());
+        await api.writeRecovery(title(), snapshot(), tab);
         if (current !== epoch) return;
         lastRevision = revision;
         failedRevision = null;
@@ -148,7 +150,7 @@ function createBoardRecovery(dialog, { api, getRevision, isDirty, snapshot, titl
     timer = 0;
     if (!available || !hasDraft) return;
     hasDraft = false;
-    enqueue(() => api.clearRecovery()).catch(error => onError('Recovery cleanup failed: ' + (error.message || error)));
+    enqueue(() => api.clearRecovery(tab)).catch(error => onError('Recovery cleanup failed: ' + (error.message || error)));
   }
 
   function render(drafts) {
@@ -204,6 +206,23 @@ function createBoardRecovery(dialog, { api, getRevision, isDirty, snapshot, titl
 
   return {
     update,
+    suspend() {
+      suspended = true;
+      clearTimeout(timer);
+      timer = 0;
+      const current = ++epoch;
+      if (!available || !isDirty() || getRevision() === lastRevision) return;
+      const data = snapshot(), name = title(), saved = getRevision();
+      hasDraft = true;
+      enqueue(async () => {
+        if (epoch !== current) return;
+        await api.writeRecovery(name, data, tab);
+        if (epoch === current) lastRevision = saved;
+      }).catch(error => {
+        if (current === epoch) onError(name + ' · Background recovery failed. ' + (error?.message || error));
+      });
+    },
+    resume() { suspended = false; update(); },
     reset() { reset(); origin = null; },
     saved() {
       const id = origin;

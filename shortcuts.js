@@ -24,8 +24,8 @@ function createFrameShortcuts(dialog, { isMac, onChange, setIcon }) {
       ['repeat-action', 'Repeat last edit', 'Mod+Shift+R'],
     ]],
     ['Board and window', [
-      ['new', 'New board', 'Mod+N'], ['open', 'Open board', 'Mod+O', 'Mod+L'], ['save', 'Save board', 'Mod+S'],
-      ['save-as', 'Save board as', 'Mod+Shift+S'], ['close', 'Close window', 'Mod+W'],
+      ['new', 'New board tab', 'Mod+N'], ['open', 'Open board', 'Mod+O', 'Mod+L'], ['save', 'Save board', 'Mod+S'],
+      ['save-as', 'Save board as', 'Mod+Shift+S'], ['close', 'Close tab or last window', 'Mod+W'],
       ['minimize', 'Minimize window', 'Mod+M'], ['maximize', 'Maximize / Restore', 'Mod+Shift+F'],
       ['help', 'Keyboard shortcuts', 'Mod+H'],
     ]],
@@ -42,6 +42,7 @@ function createFrameShortcuts(dialog, { isMac, onChange, setIcon }) {
   const modifierKeys = new Set(['Control', 'Meta', 'Shift', 'Alt', 'AltGraph']);
   const platformMod = isMac ? 'Cmd' : 'Ctrl';
   const gestures = [
+    ['Switch board tabs', platformMod + ' + Tab / Shift + Tab'],
     ['Pan canvas', 'Middle drag / Space + drag'], ['Zoom canvas', 'Scroll'], ['Move window', 'Right drag'],
     ['Add to selection', 'Shift + click or drag'], ['Select a card in a group', `${platformMod} + click`],
     ['Scale selection', 'Drag a selection corner'], ['Move without snapping', 'Alt + drag'],

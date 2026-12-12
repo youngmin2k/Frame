@@ -262,6 +262,55 @@
     await log('edits', { export: true, marquee: true, group: true, section: true, library: true, layout: true });
   }
 
+  async function checkTabs() {
+    const original = items[0];
+    const clip = items[3];
+    setSelection([clip]);
+    await until(() => clip.media.currentTime > .25 && !clip.media.paused, 'Playback unavailable before tab change');
+    const playhead = clip.media.currentTime;
+    const source = boardPath, lease = packageLease;
+    const camera = { ...view };
+    const x = original.x;
+    const first = historyState();
+    original.x += 5;
+    changed(first);
+    const dirty = revision;
+    for (let i = 1; i <= 4; i++) {
+      await run('new');
+      check(items.length === 0 && !undoStack.length && boardTabs.count === i + 1, 'New tab not empty');
+      const before = historyState();
+      addItem({ ...itemState(original), x: i * 100 });
+      view.x = 35 * i;
+      changed(before);
+    }
+    check(clip.media.paused && !clip.node.isConnected, 'Background decoder remained active');
+    const closing = run('close');
+    await until(() => element('close-boards').open, 'Missing multi-tab confirmation');
+    element('close-boards').close('cancel');
+    await closing;
+    check(boardTabs.count === 5 && revision !== savedRevision, 'Cancelled window close lost tabs');
+    for (let i = 4; i > 0; i--) {
+      await run('switch-tab', i);
+      check(items.length === 1 && items[0].x === i * 100 && view.x === i * 35, 'Wrong tab or camera');
+      await run('undo');
+      check(!items.length && revision === savedRevision, 'Undo crossed board boundaries');
+      await run('redo');
+      check(items.length === 1 && items[0].x === i * 100, 'Redo crossed board boundaries');
+      await run('undo');
+      await run('close-tab');
+    }
+    check(boardTabs.count === 1 && packageLease === lease && selected.has(items[3]) && revision === dirty, 'Session state lost');
+    check(view.x === camera.x && items[0].x === x + 5, 'Camera or dirty edit lost');
+    await until(() => items[3].media.currentTime >= playhead - .05 && !items[3].media.paused, 'Playhead did not resume');
+    await run('open-path', source);
+    check(boardTabs.count === 1 && revision === dirty, 'Reopening the same board lost edits');
+    await run('undo');
+    check(items[0].x === x, 'Original history lost');
+    await until(() => items[3].media.readyState >= 1 && items[0].media.naturalWidth, 'Original media not restored');
+    setSelection([]);
+    await log('tabs', { count: 5, cancelClose: true, history: true, media: true });
+  }
+
   async function checkMixedBoard() {
     const [, pdf, model, video] = items;
     const page = () => pdf.node.querySelector('.document-pdf-page');
@@ -278,6 +327,7 @@
     setSelection([]);
     await until(() => video.media.paused, 'Mixed video did not pause');
     await log('mixed', { page: page().alt, orbit: true, video: true });
+    await checkTabs();
   }
 
   async function canvasTest() {

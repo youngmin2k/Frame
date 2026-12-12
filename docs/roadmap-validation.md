@@ -1,5 +1,10 @@
 # Frame · Kiểm chứng thay đổi
 
+## F21–F22 · Phiên và tab
+
+- Chạy probe native Windows với mixed và 100. Năm tab cùng có thay đổi, hủy đóng cửa sổ, kiểm tra camera, selection, tách Undo và Redo, đóng từng tab đã Undo, mở lại cùng đường dẫn. Xác nhận video nền bị tháo khỏi DOM, dừng và phát lại từ vị trí cũ. Đối chiếu SHA-256 sau khi lưu lại. Test riêng bản nháp chụp đúng nội dung khi chuyển tab.
+- Khi đang lưu hoặc nhập, Frame chặn chuyển tab. Tab nền vẫn giữ dữ liệu lịch sử và quyền đọc media. Khi trở lại cần dựng lại DOM. Âm thanh rời giữ vị trí và chờ bấm phát. Trình phát web phụ thuộc nhà cung cấp. Chưa mô phỏng lỗi giữa Save all hay crash nhiều cửa sổ. Danh sách đường dẫn phiên gần nhất do cửa sổ cập nhật cuối ghi lại.
+
 ## F16–F20 · Điều hướng và cửa sổ
 
 - Chạy native 100 ảnh và mixed. Đã thử tìm có dấu, gọi 9 thao tác khi khóa và so sánh snapshot, trình chiếu 2 thẻ, Quick Peek, trả camera và selection, tạo, tới và Undo góc nhìn. Bảng lệnh lấy tên và phím từ Keyboard shortcuts và menu vùng chọn. Tên góc nhìn không được lưu vào lịch sử lệnh. Kiểm tra trực quan bằng renderer dùng dữ liệu giả ở 520 × 440 và 1366 × 768. Chưa xác nhận mọi đường tắt tùy biến, phím IME, đa màn hình hoặc playback của từng nhà cung cấp.

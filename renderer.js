@@ -94,7 +94,7 @@ let boardPath = null;
 let diskRevision = null;
 let restoredVersion = false;
 let packageLease = null;
-const libraryPositions = createLibraryPositions();
+let libraryPositions = createLibraryPositions();
 let showCanvasWelcome = true;
 let revision = 0;
 let revisionCounter = 0;
@@ -184,11 +184,13 @@ const boardHealth = createBoardHealth(healthDialog, {
   inspect: api.inspectBoard, getPath: () => boardPath, snapshot: sceneSnapshot, formatSize: fileSize,
   goTo: focusMissingReference, relink: api.relinkBoard && relinkMissingReferences,
 });
-const boardRecovery = createBoardRecovery(element('recovery-dialog'), {
+const makeRecovery = () => createBoardRecovery(element('recovery-dialog'), {
   api, getRevision: () => revision, isDirty: () => revision !== savedRevision,
   snapshot: sceneSnapshot, title: () => boardName.textContent,
   finishRestore: recoverBoard, onError: toast,
 });
+let boardRecovery = makeRecovery();
+const boardTabs = createBoardTabs(element('board-tabs'));
 
 document.querySelectorAll('[data-icon]').forEach(icon => setIcon(icon, icon.dataset.icon));
 const shortcuts = createFrameShortcuts(element('help'), { isMac, onChange: refreshShortcutHints, setIcon });
@@ -239,6 +241,8 @@ function availableCommands() {
   add('link', 'Add link');
   if (api.scanLibrary) add('open-library', 'Library');
   add('saved-views', 'Saved views');
+  if (boardTabs.previous) add('restore-tabs', 'Restore previous tabs');
+  if (boardTabs.count > 1) add('close-tab', 'Close current tab');
   add('organize', 'Organize board');
   add('board-health', 'Board Health');
   if (api.startShare) add('share-board', 'Prepare for sharing');
@@ -573,8 +577,11 @@ function refreshDirty() {
   refreshStatus();
   boardSearch.refresh();
   organization.invalidate();
-  api.markDirty(revision !== savedRevision);
-  boardRecovery.update();
+  if (!boardTabs.switching) {
+    boardTabs.render();
+    api.markDirty(revision !== savedRevision || boardTabs.anyOtherDirty());
+    boardRecovery.update();
+  }
 }
 
 function historyState(indices) {
@@ -4385,6 +4392,10 @@ function mountAudio(item) {
   trackNativeSound(item, audio);
   audio.preload = 'metadata';
   audio.addEventListener('error', () => showMediaError(item, 'This audio codec is unavailable.'));
+  if (item.resumeAudioAt > 0) audio.addEventListener('loadedmetadata', () => {
+    audio.currentTime = Math.min(item.resumeAudioAt, audio.duration || item.resumeAudioAt);
+    delete item.resumeAudioAt;
+  }, { once: true });
   audio.src = item.src;
   item.media.append(audio);
   mountSoundButton(item, item.node);
@@ -4699,21 +4710,24 @@ function duplicateSelection() {
   changed(before);
 }
 
-function clearBoard() {
+function clearBoard(parking = false) {
   viewer.stop();
   setCanvasLock(false);
   frameJobs.reset();
   resetDocumentPreviews();
   sectionFocus = undefined;
   boardSearch.reset();
-  boardRecovery.reset();
+  if (parking) boardRecovery = makeRecovery();
+  else boardRecovery.reset();
   organization.exitIsolation();
   organization.setData({});
   setSelection([]);
   for (const item of items) removeReference(item);
   items.length = 0;
-  libraryPositions.clear();
-  if (packageLease) api.releaseBoardMedia?.(packageLease);
+  if (parking) libraryPositions = createLibraryPositions();
+  else libraryPositions.clear();
+  lastRepeatableEdit = null;
+  if (!parking && packageLease) api.releaseBoardMedia?.(packageLease);
   packageLease = null;
   Object.assign(view, { x: 0, y: 0, scale: 1 });
   boardPath = null;
@@ -4732,8 +4746,9 @@ async function canReplace(action) {
   return revision === savedRevision || api.confirmDiscard(action);
 }
 
-async function open(path) {
-  if (!await canReplace('Open another board')) return false;
+async function open(path, reload = false) {
+  if (!reload && path && boardTabs.focus(path)) return true;
+  if (reload && !await canReplace('Reload board from disk')) return false;
   const message = 'Opening board…';
   toast(message, 0);
   let result;
@@ -4743,7 +4758,13 @@ async function open(path) {
     if (element('toast').textContent === message) element('toast').hidden = true;
   }
   if (!result) return false;
-  loadBoard(result);
+  try {
+    if (reload) loadBoard(result);
+    else boardTabs.open(result);
+  } catch (error) {
+    if (result.packageLease && result.packageLease !== packageLease) api.releaseBoardMedia?.(result.packageLease);
+    throw error;
+  }
   return true;
 }
 
@@ -4776,12 +4797,12 @@ function loadBoard(result) {
 }
 
 async function recoverBoard(id) {
-  if (busy || !await canReplace('Restore a recovery copy')) return false;
+  if (busy) return false;
   busy = true;
   try {
     const result = await api.openRecovery(id);
     if (!result) return false;
-    loadBoard(result);
+    boardTabs.open(result);
     // A partial save cannot replace the original recovery snapshot.
     if (!result.scene.skipped) boardRecovery.restored(id);
     revision = ++revisionCounter;
@@ -4794,12 +4815,15 @@ async function recoverBoard(id) {
 }
 
 async function openVersionCopy(path, id) {
-  if (busy || path !== boardPath || !await canReplace('Open a previous version')) return false;
+  if (busy || path !== boardPath) return false;
   busy = true;
   try {
     const result = await api.restoreVersion(path, id);
-    if (result.scene.skipped) throw Error('Some cards could not be read. The current board is unchanged.');
-    loadBoard(result);
+    if (result.scene.skipped) {
+      if (result.packageLease) api.releaseBoardMedia?.(result.packageLease);
+      throw Error('Some cards could not be read. The current board is unchanged.');
+    }
+    boardTabs.open(result);
     restoredVersion = true;
     revision = ++revisionCounter;
     refreshDirty();
@@ -4816,7 +4840,7 @@ async function resolveSaveConflict(target) {
   modal.showModal();
   switch (await choice) {
     case 'copy': return save(true, true);
-    case 'reload': await open(target); break;
+    case 'reload': await open(target, true); break;
   }
 }
 
@@ -4827,7 +4851,7 @@ async function save(saveAs = false, copyOnly = false) {
   toast(message, 0);
   let result;
   try {
-    result = await api.saveBoard(boardPath, sceneSnapshot(), saveAs, diskRevision, copyOnly || restoredVersion);
+    result = await api.saveBoard(boardPath, sceneSnapshot(), saveAs, diskRevision, copyOnly || restoredVersion, boardTabs.otherPaths());
   } finally {
     if (element('toast').textContent === message) element('toast').hidden = true;
   }
@@ -6836,6 +6860,7 @@ element('updates-form').addEventListener('submit', async event => {
   element('updates-close').disabled = true;
   element('updates-progress').hidden = false;
   try {
+    if (boardTabs.anyOtherDirty()) throw Error('Save changes in your other tabs before updating Frame.');
     if (revision !== savedRevision) {
       element('updates-status').textContent = 'Save your board to continue.';
       await save();
@@ -7925,17 +7950,19 @@ async function run(action, value) {
   if (layoutGapDrag) finishLayoutGapDrag(false);
   if (!['auto-layout','commands'].includes(action)) cancelPendingAutoLayout();
   if (editingNote && action !== 'note-edit') finishNote();
-  const boardActions = ['new', 'open', 'open-path', 'save', 'save-as', 'media', 'drop', 'paste', 'repeat-action'];
+  const boardActions = ['close', 'close-tab', 'switch-tab', 'cycle-tab', 'restore-tabs', 'new', 'open', 'open-path', 'save', 'save-as', 'media', 'drop', 'paste', 'repeat-action'];
   if (boardActions.includes(action)) busy = true;
   const single = selected.size === 1 ? selected.values().next().value : null;
   try {
     switch (action) {
+      case 'switch-tab': boardTabs.select(value); break;
+      case 'cycle-tab': boardTabs.cycle(value); break;
+      case 'close-tab': await boardTabs.close(value); break;
+      case 'restore-tabs': await boardTabs.restorePrevious(); break;
+      case 'new': boardTabs.create(); break;
       case 'start-canvas':
-      case 'new':
-        if (action === 'new' && !await canReplace('Create new board')) break;
         showCanvasWelcome = false;
-        if (action === 'new') clearBoard();
-        else refreshStatus();
+        refreshStatus();
         board.focus({ preventScroll: true });
         break;
       case 'open': await open(); break;
@@ -8152,7 +8179,8 @@ async function run(action, value) {
           changed(before);
         }
         break;
-      case 'pin': case 'minimize': case 'maximize': case 'close':
+      case 'close': await boardTabs.closeWindow(); break;
+      case 'pin': case 'minimize': case 'maximize':
         await api.windowAction(action);
         break;
       case 'conserve-video':
@@ -8164,7 +8192,7 @@ async function run(action, value) {
         break;
       case 'board-menu': {
         const bounds = element('board-title').getBoundingClientRect();
-        await api.menu('board', { x: bounds.left, y: bounds.bottom, conserveVideo, commandShortcut: shortcuts.label('commands'), canUndo: Boolean(undoStack.length), canRedo: Boolean(redoStack.length), helpShortcut: shortcuts.label('help') });
+        await api.menu('board', { x: bounds.left, y: bounds.bottom, conserveVideo, restoreTabs: boardTabs.previous, commandShortcut: shortcuts.label('commands'), canUndo: Boolean(undoStack.length), canRedo: Boolean(redoStack.length), helpShortcut: shortcuts.label('help') });
         break;
       }
       case 'help': shortcuts.open(); break;
@@ -8349,8 +8377,17 @@ document.addEventListener('keydown', event => {
     setTool('select');
     return;
   }
+  if (modifier && event.key === 'Tab' && !event.altKey && boardTabs.count > 1) {
+    event.preventDefault();
+    if (!event.repeat) run('cycle-tab', event.shiftKey ? -1 : 1);
+    return;
+  }
   if (!action) return;
   event.preventDefault();
+  if (action === 'close' && boardTabs.count > 1) {
+    if (!event.repeat) run('close-tab');
+    return;
+  }
   if (!event.repeat || action.startsWith('zoom')) run(action, action === 'peek' ? { code: event.code } : undefined);
 });
 function resetSpace() {

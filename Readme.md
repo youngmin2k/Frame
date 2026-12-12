@@ -6,6 +6,9 @@ Bộ ảnh trên canvas trống được tạo bằng [Supply UI Patterns](https
 
 ## Xem nhanh và điều hướng
 
+- **Ctrl+N** mở board mới. Tab hiện từ board thứ hai. Dùng **Ctrl+Tab** hoặc **Ctrl+Shift+Tab** để chuyển, **Ctrl+W** để đóng tab hiện tại hoặc cửa sổ cuối. Mỗi tab giữ riêng lịch sử Undo, camera, lựa chọn và bản nháp. Các tab nền dừng phát media.
+- Chọn **Restore previous tabs** trong menu board để mở lại các đường dẫn đã lưu trong phiên trước. Board chưa đặt tên cần lưu riêng. Recovery và Versions mở bản sao trong tab riêng nếu đã có nội dung.
+
 - **Ctrl+K** mở Find a command. Có thể tìm theo tên, phím tắt, tên góc nhìn và một số từ khóa tiếng Việt. Dùng **↑**, **↓**, **Enter** để chạy lệnh.
 - Bấm tỷ lệ zoom để mở **Saved views**. Đặt tên, cập nhật vị trí, di chuyển lên xuống và chuyển tới chín góc nhìn đầu bằng **Alt+1** đến **Alt+9**. Phím tắt đi theo vị trí trong danh sách. Chỉnh trong Keyboard shortcuts.
 - Giữ **Q** để phóng to thẻ dưới con trỏ hoặc thẻ đang chọn. **Shift+P** trình chiếu theo thứ tự lớp của vùng chọn hoặc các thẻ đang hiện. **Present saved views** trình chiếu theo thứ tự góc nhìn. Dùng phím mũi tên và **Esc** để quay lại.

@@ -4,7 +4,7 @@ const viewingActions = new Set([
   'lock-canvas', 'peek', 'presentation', 'present-views', 'saved-views', 'commands', 'find', 'board-menu',
   'hand', 'select', 'select-all', 'isolate', 'canvas-only', 'fit', 'zoom-in', 'zoom-out', 'zoom-reset',
   'copy', 'copy-media-image', 'open-original', 'open-local', 'image-export', 'export-selection',
-  'new', 'open', 'open-path', 'save', 'save-as', 'share-board', 'dialog-close',
+  'switch-tab', 'cycle-tab', 'close-tab', 'restore-tabs', 'new', 'open', 'open-path', 'save', 'save-as', 'share-board', 'dialog-close',
   'pin', 'minimize', 'maximize', 'close', 'help', 'conserve-video', 'report-bug', 'check-updates',
   'open-library', 'versions', 'board-health', 'show-recovery', 'selection-menu', 'window-opacity',
 ]);

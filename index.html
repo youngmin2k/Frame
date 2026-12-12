@@ -17,6 +17,7 @@
   <script src="icons/lucide.js" defer></script>
   <script src="background-work.js" defer></script>
   <script src="board-history.js" defer></script>
+  <script src="board-tabs.js" defer></script>
   <script src="board-search.js" defer></script>
   <script src="board-library.js" defer></script>
   <script src="search-media.js" defer></script>
@@ -52,6 +53,11 @@
       <button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost close-window" data-action="close" title="Close" aria-label="Close"><i data-icon="close"></i></button>
     </div>
   </header>
+  <nav id="board-tabs" class="ui-tabs" aria-label="Open boards" hidden>
+    <div class="ui-tabs-list" role="tablist" aria-label="Boards"></div>
+    <button type="button" class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" data-action="new" title="New tab" aria-label="New tab"><i data-icon="plus"></i></button>
+    <button type="button" class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" data-action="close-tab" title="Close current tab" aria-label="Close current tab"><i data-icon="close"></i></button>
+  </nav>
   <main id="board" class="board" aria-label="Reference canvas" data-tool="select" tabindex="0">
     <div id="world">
       <div id="section-layer"><div id="section-drop-outline" hidden aria-hidden="true"></div></div>
@@ -342,6 +348,17 @@
     </div>
   </footer>
   <button id="unlock-canvas" class="ui-btn ui-btn--sm ui-btn--default" type="button" data-action="lock-canvas" hidden><i data-icon="lock"></i>Unlock canvas</button>
+  <dialog id="close-boards" class="ui-dialog board-tools" aria-labelledby="close-boards-title">
+    <form method="dialog" class="ui-stack ui-gap-3">
+      <h2 id="close-boards-title">Save changes before closing?</h2>
+      <p class="ui-small ui-muted"></p>
+      <div class="ui-dialog-footer">
+        <button type="submit" class="ui-btn ui-btn--sm ui-btn--ghost" value="discard">Discard all</button>
+        <button type="submit" class="ui-btn ui-btn--sm ui-btn--default" value="cancel" autofocus>Cancel</button>
+        <button type="submit" class="ui-btn ui-btn--sm ui-btn--primary" value="save">Save all</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="window-overlay" class="ui-dialog board-tools" aria-labelledby="overlay-title">
     <header><h2 id="overlay-title">Window opacity</h2><output class="ui-mono" for="overlay-alpha">100%</output></header>
     <input class="ui-range" type="range" id="overlay-alpha" min="30" max="100" step="5" value="100" aria-label="Window opacity">

@@ -80,8 +80,8 @@
     libraryOcr: ({ board, index }) => request('library-ocr', { board, index }),
     libraryReference: ({ board, index }) => call('library-reference', { board, index }),
     locateLibraryReference: ({ board, index }) => request('library-locate', { board, index }),
-    saveBoard: (path, scene, saveAs, diskRevision, copyOnly) =>
-      request('save-board', { path, scene, saveAs, diskRevision, copyOnly }),
+    saveBoard: (path, scene, saveAs, diskRevision, copyOnly, otherBoards) =>
+      request('save-board', { path, scene, saveAs, diskRevision, copyOnly, otherBoards }),
     inspectBoard: (path, scene) => request('board-health', { path, scene }),
     startShare: () => request('share-create'),
     shareSource: (batch, link, kind, download) => request('share-source', { batch, link, kind, download }),
@@ -97,8 +97,8 @@
     clearTranslationPacks: () => request('clear-translation-packs'),
     pinterestSearchImage: link => core.invoke('pinterest_search_image', { link }),
     importPinterestBoard: link => request('pinterest-board', { link }),
-    writeRecovery: (title, scene) => request('recovery-write', { title, scene }),
-    clearRecovery: () => request('recovery-clear'),
+    writeRecovery: (title, scene, tab) => request('recovery-write', { title, scene, tab }),
+    clearRecovery: tab => request('recovery-clear', { tab }),
     listRecovery: () => request('recovery-list'),
     openRecovery: id => call('recovery-open', { id }),
     discardRecovery: id => request('recovery-discard', { id }),

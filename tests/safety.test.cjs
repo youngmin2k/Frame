@@ -132,3 +132,22 @@ test('exceptions while preparing the snapshot also trigger a retry', async () =>
   assert.deepEqual(model.writes, [1]);
   assert.equal(timers.size, 0);
 });
+
+test('switching tabs captures the outgoing draft before the foreground changes', async () => {
+  const { model, recovery, timers } = harness();
+  recovery.suspend();
+  model.revision = 99;
+  await settle();
+  assert.deepEqual(model.writes, [1]);
+  assert.equal(timers.size, 0);
+  model.revision = 1;
+  recovery.resume();
+  assert.equal(timers.size, 0);
+  model.revision = 2;
+  recovery.update();
+  recovery.suspend();
+  recovery.reset();
+  await settle();
+  assert.deepEqual(model.writes, [1]);
+  assert.equal(model.cleanups, 1);
+});

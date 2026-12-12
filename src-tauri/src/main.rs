@@ -82,6 +82,7 @@ struct Runtime {
     client: reqwest::Client,
     public_link_client: reqwest::Client,
     recovery: Option<Arc<recovery::Recovery>>,
+    tab_recoveries: Mutex<HashMap<Uuid, Arc<recovery::Recovery>>>,
     #[cfg(windows)]
     startup_board: Mutex<Option<PathBuf>>,
     #[cfg(windows)]
@@ -389,6 +390,10 @@ async fn save_board(
         if scene::extension(&path.to_string_lossy()) != "frame" {
             path.set_extension("frame");
         }
+    }
+    if value["otherBoards"].as_array().is_some_and(|paths| paths.iter().filter_map(Value::as_str)
+        .any(|open| board_protection::same_path(&path, Path::new(open)))) {
+        return Err("This board is already open in another tab. Choose a different filename.".into());
     }
     // Validate the final path after dialog selection and extension normalization.
     state.partial_boards.lock().map_err(err)?.check_target(&path)?;
@@ -699,6 +704,13 @@ mod tests {
     }
 }
 
+async fn clear_tab_drafts(state: &Runtime) {
+    let stores = state.tab_recoveries.lock().map(|mut tabs| std::mem::take(&mut *tabs)).unwrap_or_default();
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        for store in stores.into_values() { let _ = store.close(); }
+    }).await;
+}
+
 async fn discard(window: &WebviewWindow, action: &str) -> bool {
     let result = AsyncMessageDialog::new()
         .set_parent(window)
@@ -766,6 +778,9 @@ fn popup(window: &WebviewWindow, state: &Runtime, value: &Value) -> Result<(), S
     if input(value, "kind") == "board" {
         menu = menu.text("commands", native_menu_label("Find a command…", options["commandShortcut"].as_str()))
             .separator().text("new", "New board").text("open", "Open board…").text("open-library", "Library…");
+        if options["restoreTabs"] == true {
+            menu = menu.text("restore-tabs", "Restore previous tabs");
+        }
         let recent = state.recent.lock().map_err(err)?;
         if !recent.is_empty() {
             let mut submenu = SubmenuBuilder::new(window, "Open recent");
@@ -1003,6 +1018,7 @@ async fn frame_request(
                             let _ = tauri::async_runtime::spawn_blocking(move || recovery.close())
                                 .await;
                         }
+                        clear_tab_drafts(state).await;
                         close_previews(app);
                         window.close().map_err(err)?;
                     }
@@ -1101,6 +1117,7 @@ async fn frame_request(
             if let Some(recovery) = state.recovery.clone() {
                 let _ = tauri::async_runtime::spawn_blocking(move || recovery.close()).await;
             }
+            clear_tab_drafts(state).await;
             close_previews(app);
             app.exit(0);
             Ok(Value::Null)
@@ -1241,10 +1258,22 @@ async fn frame_request(
         }
         "recovery-write" | "recovery-clear" | "recovery-list" | "recovery-open"
         | "recovery-discard" => {
-            let store = state
-                .recovery
-                .clone()
-                .ok_or("Recovery is unavailable for this installation.")?;
+            let store = if matches!(action.as_str(), "recovery-write" | "recovery-clear") && payload["tab"].is_string() {
+                let id = Uuid::parse_str(input(&payload, "tab")).map_err(err)?;
+                let mut tabs = state.tab_recoveries.lock().map_err(err)?;
+                if action == "recovery-clear" {
+                    let Some(store) = tabs.remove(&id) else { return Ok(Value::Null) };
+                    store
+                } else if let Some(store) = tabs.get(&id) {
+                    store.clone()
+                } else {
+                    let store = Arc::new(recovery::Recovery::new(&state.profile)?);
+                    tabs.insert(id, store.clone());
+                    store
+                }
+            } else {
+                state.recovery.clone().ok_or("Recovery is unavailable for this installation.")?
+            };
             let action = action.to_string();
             let cache = state.package_cache.clone();
             let allowed = if action == "recovery-write" {
@@ -1263,7 +1292,7 @@ async fn frame_request(
                         Ok((Value::Null, None))
                     }
                     "recovery-clear" => {
-                        store.clear()?;
+                        if payload["tab"].is_string() { store.close()?; } else { store.clear()?; }
                         Ok((Value::Null, None))
                     }
                     "recovery-list" => Ok((json!(store.list()?), None)),
@@ -1615,6 +1644,7 @@ fn main() {
                 #[cfg(windows)]
                 background_removal: remove_background::BackgroundRemoval::default(),
                 recovery,
+                tab_recoveries: Mutex::default(),
                 #[cfg(windows)]
                 startup_board: Mutex::new(startup_board),
                 #[cfg(windows)]
