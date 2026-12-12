@@ -347,7 +347,12 @@ i[data-icon] { display: inline-grid; place-items: center; flex: none; pointer-ev
   font-size: var(--ui-text-xs); font-variant-numeric: tabular-nums;
 }
 #board-status { gap: 0.5em; overflow: hidden; font-weight: var(--ui-weight-medium); }
-#board-status svg { flex: none; }
+#board-status svg { flex: none; font-size: var(--ui-text-xs); }
+#board-status-label {
+  /* Center Allo's capitals on the mark, leaving room for descenders inside ui-truncate. */
+  text-box: trim-both cap alphabetic;
+  padding-block: 0.3em;
+}
 #selection-actions { grid-column: 2; }
 .status-right { display: flex; align-items: center; grid-column: 3; justify-self: end; gap: var(--ui-space-1); }
 #selection-actions { flex-wrap: nowrap; gap: var(--ui-space-1); }
