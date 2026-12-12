@@ -48,7 +48,9 @@ GUARD = '''    match action.as_str() {
             };
             if !valid { return Err("Only synthetic benchmark boards are available.".into()); }
         }
-        "window-state" | "startup-board" | "installed-release" | "origin" | "dirty"
+        "share-source" if input(&payload, "link") == "https://media.test/source.png" => {}
+        "share-create" | "share-close" | "board-health"
+        | "window-state" | "startup-board" | "installed-release" | "origin" | "dirty"
         | "version-list" | "version-restore" | "version-pin" | "version-limit" | "storage-clear"
         | "document-page" | "release-board-media" | "recovery-write" | "recovery-list" | "recovery-clear"
         | "bench-options" | "bench-scope" | "bench-log" | "bench-exit" => {}
@@ -91,7 +93,7 @@ def prepare(home):
     for name in ("youtube.js", "youtube.css", "youtube.html", "changelog.json"):
         shutil.copy2(ROOT / name, home / name)
     shutil.copytree(ROOT / "out/ui", home / "out/ui")
-    for name in ("renderer.js", "rust-bridge.js", "board-library.js", "board-health.js",
+    for name in ("renderer.js", "rust-bridge.js", "board-library.js", "board-health.js", "board-sharing.js",
                  "board-history.js", "image-viewport.js", "image-overview.js"):
         if (home / "out/ui" / name).read_bytes() != (ROOT / name).read_bytes():
             raise RuntimeError("Run npm run build:ui before benchmarking: " + name)
@@ -187,7 +189,7 @@ def execute(home, name, args):
             for key, values in row.items():
                 summary[key] = dict(median=round(median(values), 2),
                                     p95=round(sorted(values)[math.ceil(.95 * len(values)) - 1], 2))
-        elif stage == "reopen":
+        elif stage in ("reopen", "overwrite"):
             summary.setdefault(stage, []).append(row)
         elif stage not in ("start", "done"):
             summary[stage] = row

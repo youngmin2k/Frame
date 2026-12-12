@@ -80,6 +80,9 @@
     saveBoard: (path, scene, saveAs, diskRevision, copyOnly) =>
       request('save-board', { path, scene, saveAs, diskRevision, copyOnly }),
     inspectBoard: (path, scene) => request('board-health', { path, scene }),
+    startShare: () => request('share-create'),
+    shareSource: (batch, link, kind, download) => request('share-source', { batch, link, kind, download }),
+    finishShare: batch => request('share-close', { batch }),
     versions: (action, path, options) => request(action, { path, ...options }),
     restoreVersion: (path, id) => call('version-restore', { path, id }),
     relinkBoard: paths => call('board-relink', { paths }),

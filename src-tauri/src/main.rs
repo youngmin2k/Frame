@@ -27,6 +27,7 @@ mod remote_document;
 #[cfg(windows)]
 mod remove_background;
 mod scene;
+mod sharing;
 mod transfers;
 mod translation;
 #[cfg(windows)]
@@ -72,6 +73,7 @@ struct Runtime {
     library: Arc<Mutex<library::Library>>,
     package_cache: PathBuf,
     transfers: Mutex<HashMap<Uuid, transfers::Transfer>>,
+    share_batches: Mutex<HashMap<Uuid, Arc<sharing::Batch>>>,
     #[cfg(windows)]
     background_removal: remove_background::BackgroundRemoval,
     client: reqwest::Client,
@@ -282,7 +284,8 @@ async fn open_board(app: &AppHandle, state: &Runtime, path: PathBuf) -> Result<V
                 .map_err(err)??;
         let mut result = board_response(app, state, &data, Some(&directory), None)?;
         result["importedPureRef"] = json!(true);
-        result["scene"]["skipped"] = json!(skipped);
+        result["scene"]["skipped"] = json!(skipped.notes + skipped.unresolved + skipped.transforms);
+        result["pureRefOmissions"] = json!(skipped);
         return Ok(result);
     }
     if !is_board(&path) {
@@ -785,6 +788,7 @@ fn popup(window: &WebviewWindow, state: &Runtime, value: &Value) -> Result<(), S
             .separator()
             .text("save", "Save board")
             .text("save-as", "Save board as…")
+            .text("share-board", "Prepare for sharing…")
             .text("versions", "Versions && storage…")
             .separator()
             .text("media", "Add media…")
@@ -1158,6 +1162,9 @@ async fn frame_request(
             }
         }
         "save-board" => save_board(&window, state, payload).await,
+        "share-create" => sharing::create(state),
+        "share-source" => sharing::source(state, &payload).await,
+        "share-close" => sharing::close(state, Uuid::parse_str(input(&payload, "batch")).map_err(err)?),
         "board-health" => {
             let allowed = state.allowed.lock().map_err(err)?.clone();
             let board = PathBuf::from(input(&payload, "path"));
@@ -1571,6 +1578,7 @@ fn main() {
                 profile,
                 package_cache: cache_path,
                 transfers: Mutex::default(),
+                share_batches: Mutex::default(),
                 #[cfg(windows)]
                 background_removal: remove_background::BackgroundRemoval::default(),
                 recovery,

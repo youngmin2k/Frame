@@ -4,6 +4,12 @@ Frame là bảng tham chiếu đa phương tiện cho Windows, chạy trên Rust
 
 Bộ ảnh trên canvas trống được tạo bằng [Supply UI Patterns](https://supply.family/ui/components/pattern.md).
 
+## Chia sẻ và nhập board
+
+- Mở **Prepare for sharing…** để kiểm tra dung lượng dự kiến, xem nguồn nào cần Internet và lưu tệp mới. **Check links** liên hệ trực tiếp nguồn công khai khi bạn yêu cầu. **Download originals** chỉ tải media trực tiếp tương thích, tối đa 512 MiB mỗi tệp. **Relink** thay nguồn tải cho các thẻ cùng liên kết trong bản sao, giữ link bài gốc. **Add previews** dùng hình đang tải được trên canvas. Với video, đây chỉ là ảnh tĩnh.
+- **Board Health** liệt kê tệp thiếu và texture FBX không có sẵn. Dùng **Relink in folder…** để tìm lại tệp. **Versions & storage** quản lý lịch sử trên máy, độc lập với bản sao gửi đi.
+- Với PureRef, dùng **Save As → Legacy PureRef scene (.pur)** và nhúng ảnh trước khi nhập. Frame đọc bố cục ảnh nhúng 1.10 và 1.11, giữ crop chữ nhật, xoay, lật và thứ tự lớp trong giới hạn hỗ trợ. Ghi chú, nhóm và tệp liên kết ngoài không chuyển sang Frame. Lưu kết quả dưới dạng .frame.
+
 ## Trên canvas
 
 - Kéo thả tệp, kéo liên kết từ trình duyệt, dán bằng **Ctrl+V** hoặc chọn **Link**. Video công khai có thể phát trực tiếp trên canvas khi trang cho phép xem trước. Frame lấy tỷ lệ từ khung hình nguồn.

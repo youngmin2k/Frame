@@ -23,6 +23,7 @@
   <script src="board-organization.js" defer></script>
   <script src="motion-review.js" defer></script>
   <script src="board-health.js" defer></script>
+  <script src="board-sharing.js" defer></script>
   <script src="website-card.js" defer></script>
   <script src="document-preview.js" defer></script>
   <script src="color-picker.js" defer></script>
@@ -401,6 +402,7 @@
         <dt>Last saved board size</dt><dd id="health-saved-size"></dd>
       </dl>
       <details data-health="missing"><summary data-title="Missing or unavailable files"></summary><ul class="board-tool-list"></ul><button class="ui-btn ui-btn--sm ui-btn--outline" id="health-relink" type="button" hidden>Relink in folder…</button></details>
+      <details data-health="textures"><summary data-title="Unavailable FBX textures · gray fallback"></summary><ul></ul></details>
       <details data-health="online"><summary data-title="Online references requiring internet"></summary><ul></ul></details>
       <details data-health="offline"><summary data-title="Saved offline previews"></summary><ul></ul></details>
       <details data-health="local"><summary data-title="Media included on save"></summary><ul></ul></details>
@@ -408,7 +410,42 @@
     <footer class="ui-row ui-gap-2">
       <button class="ui-btn ui-btn--sm ui-btn--outline" type="button" data-action="show-recovery">Recovery copies</button>
       <button class="ui-btn ui-btn--sm ui-btn--outline" id="version-open" type="button" data-action="versions" hidden>Versions &amp; storage</button>
+      <button class="ui-btn ui-btn--sm ui-btn--primary" id="share-open" type="button" data-action="share-board" hidden>Prepare for sharing</button>
     </footer>
+  </dialog>
+  <dialog class="ui-dialog board-tools" id="share-link" aria-labelledby="share-link-title">
+    <h2 id="share-link-title">Replace download link</h2>
+    <p id="share-link-detail" class="ui-small ui-muted"></p>
+    <form method="dialog" class="ui-stack ui-gap-3">
+      <input id="share-link-url" class="ui-input" type="url" required pattern="https?://.+" placeholder="https://" aria-label="Direct media link" autocomplete="off" autofocus>
+      <div class="ui-dialog-footer">
+        <button class="ui-btn ui-btn--sm ui-btn--default" type="button" id="share-link-cancel">Cancel</button>
+        <button class="ui-btn ui-btn--sm ui-btn--primary" value="replace">Download for copy</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog class="ui-dialog board-tools" id="share-board" aria-labelledby="share-title">
+    <header><h2 id="share-title">Prepare for sharing</h2><button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" type="button" id="share-close" aria-label="Close sharing"><i data-icon="close"></i></button></header>
+    <p class="ui-small ui-muted" id="share-summary"></p>
+    <section id="share-online" hidden>
+      <p class="ui-small">Save available media in a separate .frame file. Downloads contact the public sources directly. A video preview is a still image.</p>
+      <div class="ui-row ui-gap-2">
+        <button type="button" class="ui-btn ui-btn--sm ui-btn--default" id="share-check">Check links</button>
+        <button type="button" class="ui-btn ui-btn--sm ui-btn--default" id="share-original">Download originals</button>
+        <button type="button" class="ui-btn ui-btn--sm ui-btn--default" id="share-preview">Add previews</button>
+      </div>
+      <div id="share-progress-row" class="ui-row ui-row--nowrap ui-gap-2" hidden>
+        <progress class="ui-progress ui-grow" id="share-progress" aria-label="Preparing media"></progress>
+        <button type="button" class="ui-btn ui-btn--sm ui-btn--ghost" id="share-pause">Pause</button>
+      </div>
+      <ul class="ui-list" id="share-sources"></ul>
+      <button type="button" id="share-more" class="ui-btn ui-btn--sm ui-btn--ghost" hidden>Show more</button>
+    </section>
+    <p class="ui-small ui-muted" role="status" id="share-status"></p>
+    <div class="ui-dialog-footer">
+      <button type="button" class="ui-btn ui-btn--sm ui-btn--default" id="share-repair" hidden>Board Health</button>
+      <button type="button" class="ui-btn ui-btn--sm ui-btn--primary" id="share-save" disabled>Save a copy…</button>
+    </div>
   </dialog>
   <dialog class="ui-dialog board-tools" id="versions" aria-labelledby="versions-title" closedby="any">
     <header><h2 id="versions-title">Versions &amp; storage</h2><button class="ui-btn ui-btn--sm ui-btn--icon ui-btn--ghost" type="button" data-action="dialog-close" aria-label="Close versions"><i data-icon="close"></i></button></header>

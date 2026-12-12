@@ -99,6 +99,26 @@
     await media.decode();
     check(media.naturalWidth && items[0].media.naturalWidth, 'Clearing idle cache removed active media');
     await log('versions', { restored: true, pinned: true, activeMedia: true });
+    await api.releaseBoardMedia(version.packageLease);
+  }
+
+  async function checkSharing() {
+    const before = JSON.stringify(sceneSnapshot());
+    await run('share-board');
+    check(element('share-board').open && !element('share-save').disabled, 'Local package not ready');
+    check(element('share-summary').textContent.startsWith(count + ' included'), 'Incorrect share count');
+    element('share-close').click();
+    await tick();
+    const batch = await api.startShare();
+    for (const download of [true, false]) {
+      let denied = '';
+      try { await api.shareSource(batch, 'https://media.test/source.png', 'image', download); }
+      catch (error) { denied = String(error); }
+      check(denied.includes('Not a public link'), 'Share transfer did not reject a private link');
+    }
+    await api.finishShare(batch);
+    check(JSON.stringify(sceneSnapshot()) === before, 'Closing sharing changed board');
+    await log('sharing', { local: count, privateDenied: true, untouched: true });
   }
 
   async function videoTest() {
@@ -295,8 +315,19 @@
     await log('history', { undo, redo });
 
     const saveStart = now();
-    await api.saveBoard(dir + '/saved.frame', sceneSnapshot(), false);
+    let saved = await api.saveBoard(dir + '/saved.frame', sceneSnapshot(), false);
     await log('save', { elapsed: now() - saveStart });
+    if (name === 'large') {
+      const report = await api.inspectBoard(saved.filePath, sceneSnapshot());
+      for (let i = 0; i < 2; i++) {
+        const start = now();
+        saved = await api.saveBoard(saved.filePath, sceneSnapshot(), false, saved.diskRevision);
+        const elapsed = now() - start;
+        check(!saved.conflict && !saved.historyWarning, 'Could not save with history');
+        const history = await api.versions('version-list', saved.filePath);
+        await log('overwrite', { elapsed, bytes: report.archiveBytes, history: history.used });
+      }
+    }
     if (name === '100') await checkEdits();
     if (name === '100' || name === 'large') {
       const original = first.path;
@@ -336,7 +367,7 @@
     } else if (name === '1080p' || name === '4k') await videoTest();
     else {
       await canvasTest();
-      if (name === '100') await checkConflict();
+      if (name === '100') { await checkSharing(); await checkConflict(); }
     }
     clearBoard();
     await delay(300);

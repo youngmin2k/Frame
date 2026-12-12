@@ -16,12 +16,12 @@ use std::{
 
 type Resource = (PathBuf, PathBuf);
 
-pub fn dependencies(path: &Path) -> Result<Vec<Resource>, String> {
+pub fn dependencies(path: &Path, missing: &mut Vec<String>) -> Result<Vec<Resource>, String> {
     match scene::extension(&path.to_string_lossy()).as_str() {
         "gltf" => gltf_assets(path, false),
         "glb" => gltf_assets(path, true),
         "obj" => obj_assets(path),
-        "fbx" => fbx_assets(path),
+        "fbx" => fbx_assets(path, missing),
         _ => Ok(Vec::new()),
     }
     .map_err(|error| format!("{}: {error}", path.display()))
@@ -319,7 +319,7 @@ fn fbx_text_images(path: &Path) -> Result<Vec<String>, String> {
     Ok(images)
 }
 
-fn fbx_assets(path: &Path) -> Result<Vec<Resource>, String> {
+fn fbx_assets(path: &Path, missing: &mut Vec<String>) -> Result<Vec<Resource>, String> {
     let mut file = BufReader::new(File::open(path).map_err(err)?);
     let names = if file
         .fill_buf()
@@ -335,6 +335,7 @@ fn fbx_assets(path: &Path) -> Result<Vec<Resource>, String> {
         // FBXLoader resolves Windows texture references by basename.
         let relative = name.rsplit('\\').next().unwrap_or_default();
         let Ok(Some(location)) = relative_resource(path, relative, false) else {
+            missing.push(name);
             continue;
         };
         let source = if location.is_file() {
@@ -342,9 +343,11 @@ fn fbx_assets(path: &Path) -> Result<Vec<Resource>, String> {
         } else {
             // FBX can still be viewed with a gray material when an optional texture is absent.
             let Ok(Some(source)) = relative_resource(path, &name, false) else {
+                missing.push(name);
                 continue;
             };
             if !source.is_file() {
+                missing.push(name);
                 continue;
             }
             source

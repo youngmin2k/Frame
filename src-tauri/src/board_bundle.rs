@@ -86,8 +86,12 @@ fn write_asset(zip: &mut ZipWriter<&mut File>, source: &Path, name: &str) -> Res
 }
 
 pub(crate) fn media_layout(path: &Path) -> Result<Vec<(PathBuf, String)>, String> {
+    inspect_layout(path, &mut Vec::new())
+}
+
+fn inspect_layout(path: &Path, missing: &mut Vec<String>) -> Result<Vec<(PathBuf, String)>, String> {
     let mut files = vec![(path.to_path_buf(), path.to_path_buf())];
-    files.extend(model_assets::dependencies(path)?);
+    files.extend(model_assets::dependencies(path, missing)?);
 
     // Preserve model-relative paths, including resources in a sibling directory.
     let mut root = path
@@ -127,6 +131,10 @@ pub(crate) fn health(data: &Value, allowed: &HashSet<PathBuf>) -> Result<Value, 
     let mut online = Vec::new();
     let mut offline = Vec::new();
     let mut missing = Vec::new();
+    let mut textures = Vec::new();
+    let mut manifest = ByteCount(0);
+    serde_json::to_writer(&mut manifest, data).map_err(err)?;
+    let mut archive = manifest.0;
     let mut bytes = 0_u64;
     for element in elements {
         if matches!(element["type"].as_str(), Some("text" | "drawing")) {
@@ -157,7 +165,10 @@ pub(crate) fn health(data: &Value, allowed: &HashSet<PathBuf>) -> Result<Value, 
             if !allowed.contains(source) || !source.is_file() {
                 return Err("File is missing or unavailable.".to_owned());
             }
-            media_layout(source)?
+            let mut unavailable = Vec::new();
+            let layout = inspect_layout(source, &mut unavailable)?;
+            textures.extend(unavailable.into_iter().map(|name| serde_json::json!({"path":path,"name":name})));
+            layout
                 .into_iter()
                 .try_fold(0_u64, |size, (file, _)| {
                     Ok(size.saturating_add(fs::metadata(file).map_err(err)?.len()))
@@ -166,6 +177,7 @@ pub(crate) fn health(data: &Value, allowed: &HashSet<PathBuf>) -> Result<Value, 
         match result {
             Ok(size) => {
                 bytes = bytes.saturating_add(size);
+                archive = archive.saturating_add(size);
                 local.push(serde_json::json!({ "path":path, "bytes":size }));
             }
             Err(reason) => {
@@ -174,7 +186,7 @@ pub(crate) fn health(data: &Value, allowed: &HashSet<PathBuf>) -> Result<Value, 
         }
     }
     Ok(
-        serde_json::json!({ "local":local, "online":online, "offline":offline, "missing":missing, "estimatedBytes":bytes }),
+        serde_json::json!({ "local":local, "online":online, "offline":offline, "missing":missing, "textures":textures, "estimatedBytes":bytes, "estimatedArchiveBytes":archive }),
     )
 }
 
@@ -890,6 +902,7 @@ mod tests {
         assert_eq!(details["offline"].as_array().unwrap().len(), 2);
         assert_eq!(details["online"], json!([source_website, legacy]));
         assert_eq!(details["estimatedBytes"], preview.len() * 2);
+        assert_eq!(details["estimatedArchiveBytes"], serde_json::to_vec(&manifest).unwrap().len());
         assert!(scene::offline_preview(&json!("data:image/webp;base64,====")).is_none());
     }
 
@@ -920,6 +933,7 @@ Objects: {{
         let board = output.path().join("Model.frame");
         let data = json!({"elements":[{"type":"model","path":fbx}]});
         let allowed = HashSet::from([fbx]);
+        assert_eq!(health(&data, &allowed).unwrap()["textures"][0]["name"], missing);
         assert!(
             health(&data, &allowed).unwrap()["missing"]
                 .as_array()

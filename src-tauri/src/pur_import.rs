@@ -283,7 +283,14 @@ fn filename(item: &ImageItem) -> String {
     }
 }
 
-pub fn import(path: &Path, cache: &Path) -> Result<(Value, PathBuf, usize)> {
+#[derive(Default, serde::Serialize)]
+pub struct Omissions {
+    pub notes: usize,
+    pub unresolved: usize,
+    pub transforms: usize,
+}
+
+pub fn import(path: &Path, cache: &Path) -> Result<(Value, PathBuf, Omissions)> {
     let file = File::open(path).map_err(crate::err)?;
     let end = file.metadata().map_err(crate::err)?.len();
     let mut reader = Reader {
@@ -310,7 +317,7 @@ pub fn import(path: &Path, cache: &Path) -> Result<(Value, PathBuf, usize)> {
         indexed.insert(address, read_asset(&mut reader)?);
     }
     let mut images = Vec::new();
-    let mut skipped = 0;
+    let mut skipped = Omissions::default();
     loop {
         let start = reader.position()?;
         if reader.end - start < 12 {
@@ -324,10 +331,13 @@ pub fn import(path: &Path, cache: &Path) -> Result<(Value, PathBuf, usize)> {
         }
         match reader.string_body(size)?.as_str() {
             "GraphicsImageItem" => images.push(read_image(&mut reader, end)?),
-            "GraphicsTextItem" => skipped += 1,
+            "GraphicsTextItem" => skipped.notes += 1,
             _ => return Err(INVALID.into()),
         }
-        if images.len() > image_count || skipped > record_count + 8192 || reader.position()? > end {
+        if images.len() > image_count
+            || skipped.notes > record_count + 8192
+            || reader.position()? > end
+        {
             return Err(INVALID.into());
         }
         reader.seek(end)?;
@@ -361,11 +371,11 @@ pub fn import(path: &Path, cache: &Path) -> Result<(Value, PathBuf, usize)> {
             height,
         }) = resolve(image.id, &assets)
         else {
-            skipped += 1;
+            skipped.unresolved += 1;
             continue;
         };
         let Some(mut entry) = geometry(&image, width, height) else {
-            skipped += 1;
+            skipped.transforms += 1;
             continue;
         };
         let file = if let Some(file) = extracted.get(&start) {
@@ -401,4 +411,97 @@ pub fn import(path: &Path, cache: &Path) -> Result<(Value, PathBuf, usize)> {
         directory.keep(),
         skipped,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn string(bytes: &mut Vec<u8>, value: &str) {
+        bytes.extend((value.encode_utf16().count() as u32 * 2).to_be_bytes());
+        bytes.extend(value.encode_utf16().flat_map(u16::to_be_bytes));
+    }
+
+    // Synthetic Qt records. No PureRef installation or third-party assets required.
+    fn fixture(version: &str) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        string(&mut bytes, version);
+        bytes.extend(4u16.to_be_bytes());
+        bytes.extend(3u16.to_be_bytes());
+        bytes.resize(HEADER as usize, 0);
+        let mut png = io::Cursor::new(Vec::new());
+        image::RgbImage::new(20, 10)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        bytes.extend(png.into_inner());
+        let duplicate = bytes.len() as u64;
+        bytes.extend(1u32.to_be_bytes());
+        bytes.extend(u32::MAX.to_be_bytes());
+        for id in 1..=4u32 {
+            let start = bytes.len();
+            bytes.extend([0; 8]);
+            if id == 4 {
+                string(&mut bytes, "GraphicsTextItem");
+                string(&mut bytes, "Ghi chú");
+            } else {
+                string(&mut bytes, "GraphicsImageItem");
+                string(&mut bytes, &format!("https://example.org/{id}"));
+                string(&mut bytes, "Reference");
+                bytes.extend([0; 8]);
+                for v in [0f64, 1., 0., 1., 0., 0., 50., 90., 1.] {
+                    bytes.extend(v.to_be_bytes());
+                }
+                bytes.extend(id.to_be_bytes());
+                bytes.extend((-f64::from(id)).to_be_bytes());
+                bytes.extend([0; 72]);
+                bytes.extend(2u32.to_be_bytes());
+                for point in [-5f64, 5.] {
+                    bytes.extend([0; 4]);
+                    bytes.extend(point.to_be_bytes());
+                    bytes.extend(point.to_be_bytes());
+                }
+            }
+            let end = bytes.len() as u64;
+            bytes[start..start + 8].copy_from_slice(&end.to_be_bytes());
+        }
+        string(&mut bytes, "ignored");
+        for (id, address) in [HEADER, duplicate, duplicate + 4].into_iter().enumerate() {
+            bytes.extend((id as u32 + 1).to_be_bytes());
+            bytes.extend(address.to_be_bytes());
+            bytes.extend(duplicate.to_be_bytes());
+        }
+        bytes
+    }
+
+    #[test]
+    fn legacy_preserves_order_shared_png_and_transforms_and_reports_omissions() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("legacy.pur");
+        for version in ["1.10", "1.11"] {
+            let bytes = fixture(version);
+            std::fs::write(&file, &bytes).unwrap();
+            let (scene, _, omitted) = import(&file, folder.path()).unwrap();
+            assert_eq!(
+                (omitted.notes, omitted.unresolved, omitted.transforms),
+                (1, 1, 0)
+            );
+            let cards = scene["elements"].as_array().unwrap();
+            assert_eq!(cards.len(), 2);
+            assert_eq!(cards[0]["sourceUrl"], "https://example.org/2");
+            assert_eq!(cards[0]["path"], cards[1]["path"]);
+            assert_eq!(cards[0]["imageView"]["rotation"], 90.);
+            assert_eq!(cards[0]["imageView"]["flipY"], true);
+            assert_eq!(cards[0]["imageView"]["crop"]["w"], 0.5);
+            assert_eq!(std::fs::read(&file).unwrap(), bytes);
+            std::fs::write(&file, &bytes[..bytes.len() - 1]).unwrap();
+            assert!(import(&file, folder.path()).is_err());
+        }
+        std::fs::write(&file, fixture("2.10")).unwrap();
+        assert!(
+            import(&file, folder.path())
+                .err()
+                .unwrap()
+                .contains("Save As")
+        );
+    }
 }

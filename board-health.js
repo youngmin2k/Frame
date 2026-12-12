@@ -43,6 +43,7 @@ function createBoardHealth(dialog, { inspect, getPath, snapshot, formatSize, goT
       fillList('online', data.online, value => value);
       fillList('offline', data.offline || [], entry => entry.path + ' · ' + formatSize(entry.bytes));
       fillList('missing', data.missing, entry => entry.path + ' · ' + entry.reason);
+      fillList('textures', data.textures || [], entry => entry.path + ' · ' + entry.name);
       missing = data.missing.map(entry => entry.path);
       repair.hidden = !relink || !missing.length;
       report.querySelector('[data-health="missing"]').open = Boolean(data.missing.length);

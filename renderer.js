@@ -173,6 +173,13 @@ const versionsPanel = createVersionsPanel(element('versions'), {
   api, getPath: () => boardPath, openCopy: openVersionCopy,
 });
 element('version-open').hidden = !api.versions;
+const sharingPanel = createSharingPanel(element('share-board'), {
+  api, getItems: () => items, getPath: () => boardPath, snapshot: sceneSnapshot,
+  sourceLink: originalReferenceLink, formatSize: fileSize, notify: toast,
+  jump: item => jumpToSearchResult({ item }),
+  repair: () => boardHealth.open(),
+});
+element('share-open').hidden = !api.startShare;
 const boardHealth = createBoardHealth(healthDialog, {
   inspect: api.inspectBoard, getPath: () => boardPath, snapshot: sceneSnapshot, formatSize: fileSize,
   goTo: focusMissingReference, relink: api.relinkBoard && relinkMissingReferences,
@@ -4622,9 +4629,11 @@ function loadBoard(result) {
     fit(items);
     revision = ++revisionCounter;
     refreshDirty();
-    const skipped = scene.skipped;
-    toast('PureRef scene imported · Save it as a .frame board' +
-      (skipped ? ' · ' + skipped + ' linked or unsupported items skipped' : ''));
+    const { notes, unresolved, transforms } = result.pureRefOmissions || {};
+    const omissions = [notes && notes + ' notes', unresolved && unresolved + ' linked or missing images',
+      transforms && transforms + ' unsupported transforms'].filter(Boolean);
+    toast('PureRef imported · Save as .frame' + (scene.skipped ? ' · Skipped ' +
+      (omissions.join(', ') || scene.skipped + ' items') : ''), scene.skipped ? 9000 : 4000);
     return;
   }
   refreshDirty();
@@ -7915,6 +7924,10 @@ async function run(action, value) {
         await versionsPanel.open();
         break;
       case 'board-health': await boardHealth.open(); break;
+      case 'share-board':
+        if (healthDialog.open) healthDialog.close();
+        await sharingPanel.open();
+        break;
       case 'report-bug': await api.reportBug(); break;
       case 'check-updates': await openUpdates(); break;
       case 'associate-boards':
