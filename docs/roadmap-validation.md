@@ -1,5 +1,48 @@
 # Frame · Kiểm chứng thay đổi
 
+## R2 · Kiểm tra 8 giờ sau điều chỉnh lịch phát
+
+Ngày 13–14/12/2026, mã ứng dụng `5653dac`, Windows x64, i7-14700KF, RTX 4070 SUPER và WebView2 158. Chạy `python -B scripts/bench/run.py --cases 1080p --soak-minutes 480 --timeout 300`. Báo cáo `python -B scripts/bench/soak_report.py out/bench/run-3pb3aodx` tại `39e0965` xác nhận 480,04 phút, 494 lần mở, 494 mẫu phát và 494 lần đóng. Có đủ sự kiện kết thúc, không ghi nhận lỗi. Mỗi lượt có khoảng 50 giây nghỉ sau khi đóng board. Mỗi lượt kiểm tra cả 16 video tiến lên, dừng sau khi bỏ chọn, nhả nguồn ngoài vùng nhìn, nạp lại và đóng sạch hàng đợi.
+
+| Phép đo | Trung vị | p95 | Đỉnh |
+|---|---:|---:|---:|
+| Khởi động nhóm (ms) | 737,35 | 937,1 | 2.161,6 |
+| Private MiB cả cây tiến trình, 2.881 mẫu | 868,9 | 1.064,8 | 1.207,6 |
+| GPU toàn máy (%) | 10 | 42 | 100 |
+| VRAM toàn máy (MiB) | 2.320 | 10.926 | 11.426 |
+
+364 lượt theo nhịp thường, 106 lượt giảm nhịp ngắn, 24 lượt giữ giảm nhịp. Khi khởi động rơi 4.598/152.551 khung (3,014%). Trong các đoạn phát sau khởi động rơi 1.948/593.617 (0,328%), cao hơn 0,075% ở lượt cũ. p95 cũ là 1.522,2 ms nhưng ca chậm nhất cũ chỉ 1.542,1 ms. Tải toàn máy khác rõ rệt, p95 GPU cũ 12%. Không dùng hai lượt này để quy riêng tác động cho lịch phát.
+
+### Đối chiếu tải trước khi mở board
+
+Dùng trung vị GPU toàn hệ thống từ 30–45 giây sau khi đóng board trước. Chia nhóm để kiểm tra sau khi quan sát mức tải thay đổi. Không có mẫu cho lần mở đầu, rơi 2/1.197 khung. Các con số dưới đây mô tả tương quan, không xác định ứng dụng đang dùng GPU.
+
+| GPU trước khi mở | Chu kỳ | p95 mở nhóm (ms) | Khung rơi khi phát |
+|---|---:|---:|---:|
+| Dưới 30% | 450 | 924,2 | 731/542.084 (0,135%) |
+| Từ 30% đến dưới 60% | 31 | 1.884,0 | 951/37.517 (2,535%) |
+| Từ 60% | 12 | 2.161,6 | 264/12.819 (2,059%) |
+
+247 lượt đầu rơi 1.700/295.962 khung, 247 lượt cuối rơi 248/297.655. Khi cần đối chứng, chạy lại cùng board với tải đồ họa cố định và so cả tốc độ khởi động lẫn khung rơi. Không tự giảm độ phân giải nguồn.
+
+### Bộ nhớ lúc nghỉ
+
+Trung vị private MiB đo cùng giai đoạn nghỉ theo giờ là 809,35 / 823,65 / 831,40 / 854,70 / 877,00 / 875,55 / 879,60 / 870,25. Giờ cuối cao hơn giờ đầu 60,9 MiB. Riêng tiến trình GPU của WebView2 tăng 43,55 MiB, renderer tăng 5,31 MiB và tiến trình native tăng 2,56 MiB. Đây là private bytes, khác VRAM. Trung vị từng tiến trình không cộng chính xác thành trung vị tổng. Đỉnh đo ở tần suất cao hơn là 1.210,6 MiB.
+
+Trong bốn giờ cuối, trung vị mỗi giờ của cả cây tiến trình dao động 9,35 MiB. Trung vị từng 10 phút của renderer nằm trong 315,74–318,54 MiB. Không thấy mức tăng liên tục ở nửa sau. Dữ liệu chưa loại trừ rò rỉ nhỏ hoặc phân biệt hoàn toàn cache với bộ nhớ chưa được giải phóng.
+
+## R9 · Các phép thử còn phụ thuộc thiết bị
+
+Kiểm tra lại trên máy chạy bài 8 giờ. Đã xác minh bản chia sẻ trên hai máy ảo Windows độc lập và một máy ảo Ubuntu. Các trường hợp dưới đây vẫn mở.
+
+| Trường hợp | Điều kiện hiện có | Phép thử tiếp theo |
+|---|---|---|
+| Máy yếu và ứng dụng đồ họa | RTX 4070 SUPER. Có quan sát tải GPU thay đổi, chưa có đối chứng với cùng cảnh render | Lặp bài 16 video và 4 video 4K trên máy dùng GPU tích hợp. Trên từng máy, đo riêng khi rảnh và khi render cùng một cảnh cố định |
+| Hai màn hình khác DPI | Hai màn hình 1920 × 1080 cùng 96 DPI | Chuyển cửa sổ thử giữa 100% và 150% khi đang ghim. Kiểm tra crop, eyedropper, menu và vị trí Open/Save ở cả hai chiều |
+| Ổ rời | Windows báo C và D là ổ cố định | Dùng ổ thử riêng, kiểm tra nguồn mất và nối lại, Library, lưu bản sao và SHA-256 trước/sau |
+| Đồng bộ hai máy | Runner chuyển tệp tĩnh. Chưa có thư mục cloud thử chung có thể chỉnh sửa từ hai máy | Cùng mở một bản tổng hợp, sửa cả hai, chờ đồng bộ, kiểm tra cảnh báo, lịch sử và lưu riêng khi có xung đột |
+| Bộ gõ và điều khiển Windows | Đã thử sự kiện IME mô phỏng, thông điệp Win32 và hộp thoại thật | Kiểm tra gõ Telex, chuyển focus sang website, Ctrl+Alt+F9 và bấm biểu tượng khay bằng thiết bị nhập thật |
+
 ## R8 · Đối chiếu PureRef
 
 - Đã chạy thêm [kiểm thử năm file ngoài repo](../src-tauri/src/pur_test_data/README.md) bằng `external_pureref_interop -- --ignored`. Hai file của mnmly ghi phiên bản ứng dụng **1.11.1** trong định dạng **1.10**. Board thứ nhất có một ảnh ở (34,5, −221,5) và một note được báo bỏ qua. Board thứ hai giữ đúng thứ tự lớp của năm ảnh từ hai PNG, ba ảnh tham chiếu lại dữ liệu cũ. So khớp từng byte. Tên mẫu có “rot-90” nhưng ma trận không cho thấy góc xoay này. Kiểm tra 90°, crop một nửa và liên kết ngoài vẫn dựa trên dữ liệu tổng hợp.
