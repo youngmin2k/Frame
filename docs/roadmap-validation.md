@@ -2,6 +2,14 @@
 
 ## R3 · Ảnh đầu tiên khi mở board
 
+### Sau điều chỉnh Fit All
+
+- Chạy lại 3 lượt trên 10.000 JPEG (`open-gabqpdt6`). Máy báo 28 luồng. Cho phép tối đa 8 lô JPEG nhỏ đồng thời khi có từ 8.192 thẻ trong lớp tổng quan, từ 16 luồng và từng ảnh trong lô không quá 256 KiB. Giữ giới hạn khi cửa sổ ẩn hoặc đang kéo, zoom. Không tăng số lô cho các tác vụ khác. Mỗi lượt có 9.890 ảnh dùng đường giải mã native.
+- Fit All đến khi đủ pixel mất 1.678,5 / 1.723,1 / 1.766,8 ms. Ảnh đầu xuất hiện sau 283,4–298,5 ms ở profile mới, 128,5–137,4 ms khi mở lại. Ảnh trên scene hoàn chỉnh mất 2.814–2.849 ms ở lần mở đầu, 2.392–2.557 ms khi mở lại. Pan và zoom p95 xấu nhất ở 10.000 ảnh lần lượt 18,0 và 32,2 ms. Bộ nhớ private đỉnh 827,6 MiB trong bài thử có thêm lần mở để kiểm tra Save sớm. Cả 3 lượt từ chối ghi sớm và đối chiếu SHA-256 đủ thẻ. Chưa đo trên GPU tích hợp.
+- Chạy `--cases mixed 5000 --quality` (`run-cqfqstke`). Tại Fit All, bốn thẻ có crop, multiply, exposure và palette giữ lớp hiển thị riêng. Ảnh JPEG có ICC sRGB dùng giải mã của WebView2, mẫu palette đúng màu dự kiến với dung sai 2 mức mỗi kênh. Zoom vào ảnh thường, ảnh ICC và ảnh crop khôi phục nguồn 320 × 180. Kiểm tra kích thước PNG 320 × 180 hoặc 160 × 90 sau crop và so 9 pixel với nguồn giải mã độc lập. Snapshot MP4 khi dừng tại 50% giữ 1920 × 1080 và khớp pixel lấy mẫu. Board còn có PDF và OBJ. Kiểm tra metadata chỉnh sửa và SHA-256 của 5.128 thẻ. Không suy rộng phép thử sRGB cho mọi profile màn hình hay không gian màu.
+
+### Đối chứng trước điều chỉnh Fit All
+
 Windows x64, WebView2 158, vùng canvas 1120 × 694. Chạy `python -B scripts/bench/open_stages.py --cases 10000 5000 1000 --repeat 3` trên bản thử `open-va01_x8f`. Mỗi lượt dùng profile Frame và WebView2 mới, mở lại cùng file trong cùng tiến trình. Không xóa cache của Windows. Mỗi ô thời gian ghi trung vị / chậm nhất, đơn vị ms.
 
 | JPEG | Ảnh đầu trên canvas trống | Ảnh khi mở lại | Ảnh trong scene hoàn chỉnh, lần đầu | Ảnh trong scene hoàn chỉnh, mở lại | Fit All đủ pixel | Pan p95 | Zoom p95 |

@@ -18,6 +18,7 @@ function createImageOverview(world, view, items, invalidate) {
   let width, height, radius;
   let geometryDirty = false;
   let nativeEnabled = false;
+  let largeOverview = false;
   let nativeScope;
 
   function eligible(item, pixels) {
@@ -120,11 +121,12 @@ function createImageOverview(world, view, items, invalidate) {
     let atlas, dimensions;
     try {
       const current = () => batch.some(([item, entry]) => previews.get(item) === entry);
+      const smallBatch = largeOverview && batch.every(([item]) => item.size <= 256 * 1024);
       const bytes = await frameJobs.run(() => {
         if (!current()) return;
         nativeScope ??= new AbortController();
         return window.frame.overviewImages(batch.map(([item]) => item.path), nativeScope.signal);
-      });
+      }, 1, { overview: smallBatch });
       if (!bytes || !current()) return;
       const offset = 8 * batch.length;
       const pixels = new ImageData(new Uint8ClampedArray(bytes, offset), 32, 32 * batch.length);
@@ -159,7 +161,7 @@ function createImageOverview(world, view, items, invalidate) {
       const entry = previews.get(item);
       if (nativeEnabled && !entry.browserOnly && !item.media.naturalWidth && entry.side <= 32 &&
           item.size <= 1024 * 1024 && /\.jpe?g$/i.test(item.path)) {
-        if (nativeJobs >= 6) break;
+        if (nativeJobs >= (largeOverview ? 8 : 6)) break;
         queue.delete(item);
         batch.push([item, entry]);
         if (batch.length === 32) void fetchBatch(batch.splice(0));
@@ -303,6 +305,7 @@ function createImageOverview(world, view, items, invalidate) {
       queue.clear();
       for (const { item } of ordered) queue.add(item);
       nativeEnabled = cardCount > 1024 && Boolean(globalThis.window?.frame?.overviewImages);
+      largeOverview = cardCount >= 8192;
     }
     pump();
   }

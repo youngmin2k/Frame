@@ -5,6 +5,29 @@ const vm = require('node:vm');
 const { readFileSync } = require('node:fs');
 const createBudget = vm.runInNewContext(readFileSync(require('node:path').join(__dirname, '../background-work.js'), 'utf8') + '\ncreateWorkBudget');
 
+test('only large overview batches can burst, subject to CPU, visibility and interaction', async () => {
+  for (const [threads, overview, interacting, expected] of [
+    [28, true, false, 8], [16, false, false, 4], [8, true, false, 2], [28, true, true, 1],
+  ]) {
+    let hidden = true, started = 0;
+    const jobs = createBudget({ threads, hidden: () => hidden, focused: () => false, now: () => 10,
+      delay: () => 0, cancel: () => {} });
+    const hold = Promise.withResolvers();
+    const work = Array.from({length: 12}, () => jobs.run(() => { started++; return hold.promise; }, 1, { overview }));
+    await Promise.resolve();
+    assert.equal(started, 0);
+    if (interacting) jobs.interrupt();
+    hidden = false;
+    jobs.drain();
+    await Promise.resolve();
+    assert.equal(started, expected);
+    jobs.reset();
+    hold.resolve();
+    await Promise.all(work);
+    assert.equal(started, expected);
+  }
+});
+
 test('background work respects focus, priority, pending cancellation and in-flight limits', async () => {
   let hidden = true;
   const jobs = createBudget({ hidden: () => hidden, focused: () => true, now: () => 1,

@@ -10,7 +10,7 @@ Mục tiêu là mở board lớn nhanh hơn, chuyển tab và đóng media mà k
 |---|---|---|---|
 | R1 | F01–F07, F21–F22 | Bảo vệ dữ liệu qua nhiều cửa sổ, phiên và phiên bản | [Đã kiểm tra trên Windows](roadmap-validation.md) |
 | R2 | F12, F14–F15 | Vòng đời video, bộ nhớ và hủy tác vụ | Đang kiểm tra bộ nhớ và hủy theo tác vụ |
-| R3 | F02, F13 | Mở board lớn và hiển thị ảnh đầu | Đã ưu tiên JPEG trong vùng nhìn, Fit All còn vượt 2 giây |
+| R3 | F02, F13 | Mở board lớn và hiển thị ảnh đầu | Đạt trên máy Windows thử nghiệm, Fit All 10.000 ảnh tối đa 1,77 giây sau tối ưu |
 | R4 | F08–F10 | Chia sẻ offline, đóng gói và sửa nguồn | Đã có chức năng, thiếu kiểm chứng đầu cuối |
 | R5 | F03, F16–F22 | Tách renderer và kiểm tra thao tác trên Windows | Mới tách một phần |
 | R6 | F23–F26 | Lưu đặc trưng ảnh và cập nhật chỉ mục Library | Đặc trưng ảnh hiện chỉ nằm trong RAM |
@@ -40,8 +40,8 @@ Làm R1 trước các thay đổi đường mở và lưu. R2 và R3 đo riêng 
 Ba lần mở 10.000 JPEG trên bản trước cho trung vị 2.509,6 ms ở backend và 2.747,3 ms đến ảnh đầu. Trung vị tỷ lệ backend trên tổng thời gian là 91,2%. Fit All sau khi mở là phép đo riêng.
 
 - [x] Tách thời gian đọc manifest, kiểm tra ZIP, giải nén, tạo đường dẫn, chuyển dữ liệu tới WebView2 và vẽ. Thử ưu tiên vùng đang nhìn trước khi làm phần còn lại. Giữ kiểm tra quyền truy cập, kiểm tra file và khả năng lưu đầy đủ khi người dùng thao tác sớm.
-- [ ] So ít nhất ba lượt mở với profile mới và ba lượt mở lại cùng dữ liệu. Ghi rõ trạng thái cache hệ điều hành. Mục tiêu đề xuất là ảnh đầu trong 2 giây với 10.000 JPEG, Fit All kiểm tra pixel trong 2 giây, p95 pan và zoom dưới 25 ms với 1.000 ảnh và 33 ms với 5.000 ảnh. Công bố cả lượt chậm nhất.
-- [ ] Kiểm tra ảnh xen kẽ crop, blend, chỉnh màu, ICC, palette và media hỗn hợp. Đối chiếu nguồn khi zoom, lấy màu, snapshot và export. Không dùng ảnh giữ chỗ để tính mốc ảnh đầu.
+- [x] So ít nhất ba lượt mở với profile mới và ba lượt mở lại cùng dữ liệu. Ghi rõ trạng thái cache hệ điều hành. Mục tiêu đề xuất là ảnh đầu trong 2 giây với 10.000 JPEG, Fit All kiểm tra pixel trong 2 giây, p95 pan và zoom dưới 25 ms với 1.000 ảnh và 33 ms với 5.000 ảnh. Công bố cả lượt chậm nhất.
+- [x] Kiểm tra ảnh xen kẽ crop, blend, chỉnh màu, ICC, palette và media hỗn hợp. Đối chiếu nguồn khi zoom, lấy màu, snapshot và export. Không dùng ảnh giữ chỗ để tính mốc ảnh đầu.
 
 ### R4 · Bản chia sẻ dùng được offline
 

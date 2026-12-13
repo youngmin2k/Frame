@@ -64,13 +64,16 @@ def legacy_boards(directory):
     (directory / "legacy.frame").write_text(json.dumps(scene), encoding="utf8")
 
 
-def generate(directory, name):
+def generate(directory, name, quality=False):
     count = CASES[name]
     mixed = name == "large"
     clips = count if name in ("1080p", "4k") else 16 if mixed else int(name == "mixed")
     columns = 4 if clips == count else 25
     clip = video(directory, "3840x2160" if name == "4k" else "1920x1080") if clips else None
     elements = []
+    if quality and name == "5000":
+        from PIL import ImageCms
+        icc = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
     with ZipFile(directory / "source.frame", "x") as archive:
         for i in range(count):
             kind = "video" if i >= count - clips else "image"
@@ -88,6 +91,10 @@ def generate(directory, name):
                 data = b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n"
             elif kind == "video":
                 data = clip
+            elif quality and name == "5000" and i == 2200:
+                output = io.BytesIO()
+                Image.new("RGB", (320, 180), "#e07a23").save(output, format="JPEG", icc_profile=icc)
+                data = output.getvalue()
             else:
                 data = jpeg(i, 1920, 1080) if mixed else jpeg(i)
             archive.writestr(path, data)
@@ -95,6 +102,13 @@ def generate(directory, name):
                         x=20 + (i % columns) * 240, y=30 + (i // columns) * 137, width=224, height=126)
             if kind == "video":
                 card.update(loopPairs=[[5, 85]], loopEnabled=True, videoNotes=[dict(time=0.75, text="review")])
+            if quality and name == "5000":
+                card.update({
+                    2100: dict(imageView=dict(crop=dict(x=.25, y=.25, w=.5, h=.5))),
+                    2101: dict(blendMode="multiply"),
+                    2102: dict(adjustments=dict(exposure=.75)),
+                    2103: dict(palette=["#e07a23", "#ffffff"]),
+                }.get(i, {}))
             elements.append(card)
         scene = dict(format="frame", version=1, packageVersion=1, currentScale=1,
                      translate=dict(translateX=0, translateY=0), elements=elements)
@@ -112,6 +126,11 @@ def verify_copy(directory, count):
                 a["x"] += 10  # one edit, reversed and redone
             if Path(a["path"]).name != Path(b["path"]).name:
                 raise RuntimeError(f"Unexpected layer order at {i}")
+            for key in ("adjustments", "palette", "blendMode"):
+                if key in a and a[key] != b.get(key):
+                    raise RuntimeError(f"Image property {key} changed at {i}")
+            if "imageView" in a and a["imageView"]["crop"] != b["imageView"]["crop"]:
+                raise RuntimeError(f"Crop changed at {i}")
             if any(a[key] != b[key] for key in ("type", "width", "height", "x", "y")):
                 raise RuntimeError(f"Geometry changed at {i}")
             if a["type"] == "video":

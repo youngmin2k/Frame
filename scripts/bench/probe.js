@@ -1,7 +1,7 @@
 // Appended only to a private copy of renderer.js, so this exercises its real handlers.
 ;(async function benchmarkFrame() {
   const invoke = (action, payload = {}) => window.__TAURI__.core.invoke('frame_request', { action, payload });
-  const { name, dir, count, fitAll, soakMinutes, overlay, lifetime } = await invoke('bench-options');
+  const { name, dir, count, fitAll, soakMinutes, overlay, lifetime, quality } = await invoke('bench-options');
   const log = (stage, fields = {}) => invoke('bench-log', { stage, at: Date.now(), ...fields });
   const now = () => performance.now();
   const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -567,6 +567,63 @@
     await checkTabs();
   }
 
+  async function checkSourceQuality() {
+    const sample = (source, x, y) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 1;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(source, x, y, 1, 1, 0, 0, 1, 1);
+      return ctx.getImageData(0, 0, 1, 1).data;
+    };
+    const same = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 2);
+    if (name === 'mixed') {
+      const clip = items[3];
+      setSelection([clip]);
+      await until(() => clip.playing && clip.media.readyState >= 2, 'Snapshot source missing');
+      setPlayback(clip, false);
+      seekVideo(clip, 50);
+      await waitForVideoFrame(clip.media);
+      const { blob } = await captureNativeFrame(clip);
+      const png = await createImageBitmap(blob);
+      check(png.width === 1920 && png.height === 1080 && blob.type === 'image/png', 'Snapshot lost source size');
+      check(same(sample(png, 901, 454), sample(clip.media, 901, 454)), 'Snapshot pixel changed');
+      png.close();
+      setSelection([]);
+      await log('quality', { originalSnapshot: true });
+      return;
+    }
+    const [crop, blend, adjust, palette] = items.slice(2100, 2104);
+    const icc = items[2200], plain = items[2400];
+    const edits = [crop, blend, adjust, palette];
+    fit();
+    await until(() => plain.overviewDimensions && icc.media.naturalWidth && adjust.adjustLayer, 'Overview sources unavailable', 30000);
+    check(edits.every(v => v.node.isConnected && !v.overview) && !icc.overviewDimensions, 'Edited or ICC source used native tile');
+    check(blend.node.style.mixBlendMode === 'multiply' && palette.palette?.length === 2 &&
+      adjust.adjustments?.exposure === .75, 'Edits missing at Fit All');
+    const colors = await palettePixels(icc);
+    check(same(colors.slice(0, 4), [224, 122, 35, 255]), 'Unexpected ICC palette sample');
+    for (const v of [crop, icc, plain]) {
+      jumpToSearchResult({ item: v });
+      await until(() => !v.overview && v.media.naturalWidth === 320 && v.media.naturalHeight === 180, 'Source did not return at zoom');
+      const original = new Image();
+      original.crossOrigin = 'anonymous';
+      original.src = v.src;
+      await original.decode();
+      const bitmap = await createImageBitmap(await encodeReferenceImage(v.media, v.imageView, 'png'));
+      const factor = v === crop ? .5 : 1;
+      check(bitmap.width === 320 * factor && bitmap.height === 180 * factor, 'Wrong PNG dimensions');
+      for (const [x, y] of [[0,0],[36,17],[126,80]]) {
+        check(same(sample(bitmap, x, y), sample(original, x + 160 * (1-factor), y + 90 * (1-factor))),
+          'Export pixel differed from original');
+      }
+      bitmap.close();
+    }
+    setSelection([]);
+    Object.assign(view, { x: 0, y: 0, scale: 1 });
+    renderView();
+    await log('quality', { crop: true, icc: true, edited: edits.length, originalPixels: 9 });
+  }
+
   async function canvasTest() {
     if (name === 'mixed') await checkMixedBoard();
     await delay(450);
@@ -882,6 +939,7 @@
     } else if (name === '1080p' || name === '4k') await videoTest();
     else {
       await canvasTest();
+      if (quality) await checkSourceQuality();
       if (name === '100') { await checkSharing(); await checkConflict(); await checkLegacy(); }
     }
     clearBoard();

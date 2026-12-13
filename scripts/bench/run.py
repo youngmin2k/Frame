@@ -192,7 +192,7 @@ def memory_groups(group, sizes):
 
 def execute(home, name, args):
     settings = dict(name=name, count=CASES[name], fitAll=args.fit_all, soakMinutes=args.soak_minutes,
-                    overlay=args.overlay, lifetime=args.lifetime_cycles)
+                    overlay=args.overlay, lifetime=args.lifetime_cycles, quality=getattr(args, "quality", False))
     env = dict(os.environ, FRAME_BENCH_ID=home.name, FRAME_BENCH_SETTINGS=json.dumps(settings),
                TEMP=str(home / "temp"), TMP=str(home / "temp"), WEBVIEW2_USER_DATA_FOLDER=str(home / "webview"))
     log = home / "events.jsonl"
@@ -277,11 +277,15 @@ def main():
     group.add_argument("--full", action="store_true")
     parser.add_argument("--overlay", action="store_true", help="Exercise temporary Windows opacity and both click-through exits on case 100")
     parser.add_argument("--fit-all", action="store_true", help="Also fit every image onto the canvas")
+    parser.add_argument("--quality", action="store_true", help="Check source fidelity on 5000 and mixed")
     parser.add_argument("--lifetime-cycles", type=int, default=0, help="Compare repeated blank and loaded sessions in one process")
     parser.add_argument("--soak-minutes", type=int, default=0, help="Repeat playback in one process for this many minutes")
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--timeout", type=int, default=180, help="Seconds per running native session")
     args = parser.parse_args()
+    if args.quality and (args.full or args.fit_all or args.lifetime_cycles or
+                         args.soak_minutes or set(args.cases) != {"5000", "mixed"}):
+        parser.error("Use --quality with --cases 5000 mixed only")
     if args.lifetime_cycles < 0 or args.lifetime_cycles and (args.soak_minutes or args.full or args.overlay):
         parser.error("Use --lifetime-cycles with explicit cases, without --soak-minutes, --overlay or --full")
     if args.soak_minutes and (args.soak_minutes < 0 or args.full or args.repeat != 1 or
@@ -301,7 +305,7 @@ def main():
     (home / "outside.jpg").write_bytes(jpeg(10001))
     for name in CASES if args.full else args.cases:
         print("Generating", name, flush=True)
-        generate(home, name)
+        generate(home, name, quality=args.quality)
         for _ in range(args.repeat):
             if name == "100" and not args.lifetime_cycles:
                 legacy_boards(home)
