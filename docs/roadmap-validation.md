@@ -47,6 +47,23 @@ Windows, 27 lần chạy cô lập bằng `--full --fit-all --repeat 3 --timeout
 
 ## F12–F15 · Hiệu năng canvas và video
 
+### F15 · Kết quả 8 giờ
+
+Chạy `--cases 1080p --soak-minutes 480` trên Windows, i7-14700KF, RTX 4070 SUPER, WebView2 158, bản `9f75f6c`. Bản `b732394` giữ nguyên mã phát video. Hoàn tất 492 chu kỳ, có đủ 492 kết quả video và sự kiện kết thúc. Mỗi lượt mở board, phát nhóm 16 video, kiểm tra tiến độ, đóng board rồi nghỉ khoảng 50 giây. Tổng thời gian bao gồm cả lúc nghỉ.
+
+| Chỉ số | Trung vị | p95 | Đỉnh |
+|---|---:|---:|---:|
+| Khởi động nhóm (ms) | 755,2 | 1.522,2 | 1.542,1 |
+| Bộ nhớ private cả cây tiến trình (MiB), lấy mẫu mỗi 10 giây | 852,6 | 1.053,8 | 1.186,9 |
+| GPU toàn hệ thống (%) | 6 | 12 | 66 |
+| VRAM toàn hệ thống (MiB) | 1.802 | 2.139 | 2.785 |
+
+- Tổng cộng rơi 443/592.875 khung hình trong các đoạn đo (0,0747%). Tổng CPU lấy mẫu 2.093 giây. Đỉnh bộ nhớ từ bộ theo dõi tần suất cao hơn là 1.192 MiB.
+- Trung vị bộ nhớ 10 phút đầu và cuối lần lượt là 793,9 và 864,2 MiB. Để so cùng giai đoạn nghỉ, lấy các mẫu sau mốc kết thúc từng chu kỳ khoảng 30–45 giây. Trung vị theo từng giờ là 811,8 / 813,2 / 813,9 / 842,0 / 850,5 / 857,4 / 848,4 / 862,0 MiB. Giờ cuối cao hơn giờ đầu 50,2 MiB. Bốn giờ cuối dao động trong khoảng 14 MiB. Cần tiếp tục theo dõi phần tăng bộ nhớ nghỉ, chưa đủ dữ liệu để kết luận nguyên nhân.
+- Đầu bài có build, QA và nhiều cửa sổ preview chạy đồng thời. Đã đóng 8 preview cũ sau khoảng 3 giờ 34 phút. Số liệu toàn hệ thống chịu ảnh hưởng bởi các hoạt động đó. Chưa có lượt đối chứng GPU tích hợp hay chạy cùng một ứng dụng đồ họa với tải kiểm soát.
+
+### Bài 60 phút và các phép đo ngắn
+
 - F15 trên e1275ae, Windows, RTX 4070 SUPER. Chạy 60 phút qua 62 chu kỳ mở, phát nhóm 16 video 1080p, dừng, kiểm tra hàng đợi, dọn board và đợi khoảng 50 giây. Thời gian khởi động nhóm trung vị 736,6 ms, p95 1.520,1 ms, cao nhất 1.532,5 ms. Rơi 69/74.875 khung trong các đoạn lấy mẫu (0,0922%). Bộ nhớ private toàn cây tiến trình trung vị 817,2 MiB, đỉnh 1.170,9 MiB. GPU hệ thống trung vị 5%, VRAM hệ thống trung vị 1.760 MiB. Có chạy build và QA khác cùng lúc. Các con số GPU gồm mọi tiến trình. Dùng `scripts/bench/soak_report.py` để cộng tất cả chu kỳ. Chưa có máy GPU tích hợp hoặc môi trường ứng dụng đồ họa phù hợp để đối chứng.
 
 Cùng máy, chạy `--cases 100 mixed 1000 5000 10000 1080p 4k --fit-all --repeat 3`. Mọi lượt kiểm tra xong cả số thẻ, SHA-256 của tài nguyên đã lưu hoặc tiến độ phát từng video.
