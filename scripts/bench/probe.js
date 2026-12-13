@@ -431,7 +431,34 @@
     await log('limits', {padding:true,cutout:true,ocr,calls});
   }
 
+  async function checkDrawing() {
+    const before = JSON.stringify(sceneSnapshot());
+    const count = items.length;
+    const a = {x: 50, y: 50}, b = {x: 200, y: 130};
+    const style = {shape: 'rectangle', width: 4, cornerRadius: 8, outline: false, fill: '#8b5cf6', stroke: '#ffffff'};
+    finishDrawing(shapePoints(style.shape, a, b), { style, opacity: 1 });
+    const rect = items.at(-1);
+    check(rect.type === 'drawing' && rect.cornerRadius === 8 && selected.has(rect), 'Rectangle not selected');
+    const canvas = rect.media;
+    const color = canvas.getContext('2d').getImageData(canvas.width >> 1, canvas.height >> 1, 1, 1).data;
+    check(color.join() === '139,92,246,255', 'Shape fill was not rendered');
+    setSelection([]);
+    const previous = historyState();
+    gesture = { kind: 'erase' };
+    try {
+      eraseBetween({x: 10, y: 90}, {x: 230, y: 90});
+      check(gesture.erased && items.length === count && !rect.node.isConnected, 'Eraser missed path');
+    } finally { gesture = null; }
+    changed(previous);
+    await run('undo');
+    check(items.at(-1).drawingPath && items.length === count + 1, 'Undo lost the path');
+    await run('undo');
+    check(JSON.stringify(sceneSnapshot()) === before, 'Drawing changed the original scene');
+    await log('drawing', { fill: true, eraser: true, undo: true });
+  }
+
   async function checkEdits() {
+    await checkDrawing();
     const pair = items.slice(-2);
     check(pair.every(item => item.parked), 'Expected two offscreen image cards');
     const bounds = boundsOf(pair);

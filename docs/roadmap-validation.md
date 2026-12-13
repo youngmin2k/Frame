@@ -9,6 +9,8 @@
 
 - **Chọn và biến đổi.** Năm kiểm thử trước và sau khi tách `selection-transforms.js` xác minh thứ tự layer, phân bố nhóm có khóa, kéo cạnh note, scale nhiều thẻ và resize Section mà không dàn lại thẻ. Bộ kiểm thử video dùng trực tiếp hàm chọn mới. Chạy `--cases 100 mixed` (`run-j4gc4_fl`) đạt các ca quét chọn, nhóm, layout, Section, 5 tab và SHA-256 đủ 228 thẻ. Pan/zoom p95 tối đa 17,5 ms. Save lần lượt 20,9 ms và 34,5 ms. Có phiên đo video đang chạy.
 
+- **Vẽ.** Tách `drawing.js` sau khi kiểm tra nét ở zoom 12,5%, 100% và 400%, nhận diện hình cũ, hình bo góc chỉ có fill, bỏ qua thẻ ẩn khi tẩy. Tổng cộng 70 ca JS qua. Chạy native `--cases 100 mixed` (`run-7bfv4et3`) vẽ hình chữ nhật bo góc, đối chiếu RGBA 139/92/246/255 tại tâm, quét tẩy qua Path2D và Undo hai lần. Snapshot sau cùng khớp trước khi vẽ. Xác minh 228 thẻ, thời gian lưu 23,2 và 30,6 ms. Bài thử gọi hàm xử lý trực tiếp trong WebView2.
+
 ## R4 · Bản chia sẻ
 
 - Chạy `python -B scripts/bench/share_offline.py --large` trên Windows, thư mục thử `offline-wgjt04vi`. Hai tiến trình Tauri dùng profile riêng. Tải JPEG qua máy chủ HTTP kiểm thử, đóng máy chủ, chuyển profile, cache WebView2 và dữ liệu tạm cũ ra khỏi vị trí gốc. Thay đường mở nguồn bằng bản chia sẻ và buộc HTTP bên ngoài ứng dụng của WebView2 đi qua proxy cục bộ không phục vụ. Không thay cấu hình mạng Windows. Chưa thử gửi sang máy vật lý khác hoặc rút mạng của cả hệ điều hành.

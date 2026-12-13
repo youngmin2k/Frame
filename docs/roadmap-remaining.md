@@ -12,7 +12,7 @@ Mục tiêu là mở board lớn nhanh hơn, chuyển tab và đóng media mà k
 | R2 | F12, F14–F15 | Vòng đời video, bộ nhớ và hủy tác vụ | Đang kiểm tra bộ nhớ và hủy theo tác vụ |
 | R3 | F02, F13 | Mở board lớn và hiển thị ảnh đầu | Đạt trên máy Windows thử nghiệm, Fit All 10.000 ảnh tối đa 1,77 giây sau tối ưu |
 | R4 | F08–F10 | Chia sẻ offline, đóng gói và sửa nguồn | Đã kiểm tra hai profile Windows, còn xác nhận trên máy khác |
-| R5 | F03, F16–F22 | Tách renderer và kiểm tra thao tác trên Windows | Mới tách một phần |
+| R5 | F03, F16–F22 | Tách renderer và kiểm tra thao tác trên Windows | Đã tách bốn nhóm hành vi, còn QA thao tác và cửa sổ |
 | R6 | F23–F26 | Lưu đặc trưng ảnh và cập nhật chỉ mục Library | Đặc trưng ảnh hiện chỉ nằm trong RAM |
 | R7 | F27–F28 | Đánh giá tìm ảnh theo nội dung và model tùy chọn | Đã thử trên hình tổng hợp |
 | R8 | F11, F30 | PureRef và các giới hạn tài nguyên | Cần mẫu đối chiếu và kiểm tra thêm |
@@ -51,7 +51,7 @@ Ba lần mở 10.000 JPEG trên bản trước cho trung vị 2.509,6 ms ở bac
 
 ### R5 · Kiến trúc và thao tác
 
-- [ ] Viết kiểm thử hành vi trước mỗi lần tách. Rà lại lệnh và phiên tab, sau đó tách lần lượt lưu và khôi phục, quản lý media, chọn và biến đổi, công cụ vẽ khỏi renderer. Mỗi thay đổi có thể hoàn tác riêng. Đo bằng hành vi, thời gian phản hồi và vòng đời tài nguyên.
+- [x] Viết kiểm thử hành vi trước mỗi lần tách. Rà lại lệnh và phiên tab, sau đó tách lần lượt lưu và khôi phục, quản lý media, chọn và biến đổi, công cụ vẽ khỏi renderer. Mỗi thay đổi có thể hoàn tác riêng. Đo bằng hành vi, thời gian phản hồi và vòng đời tài nguyên.
 - [ ] Kiểm tra phím tùy chỉnh, nhập tiếng Việt, note và website có focus, trình chiếu Section, Quick Peek, Saved Views, khóa canvas và khôi phục camera. Kiểm tra thoát xuyên chuột bằng phím nóng và khay hệ thống, hộp thoại Save/Open khi ghim.
 - [ ] Kiểm tra trực quan trên bản Windows ở 520 × 440 và 1366 × 768, thêm DPI khác khi có. Trước khi sửa UI, xem thành phần và tài liệu trên trang Supply UI đang hoạt động. Giữ theme tím, Allo, Lucide và toolbar hiện tại.
 

@@ -118,7 +118,7 @@ def prepare(home, lifetime=False):
         shutil.copy2(ROOT / name, home / name)
     shutil.copytree(ROOT / "out/ui", home / "out/ui")
     for name in ("renderer.js", "rust-bridge.js", "board-files.js", "board-tabs.js", "media-lifecycle.js",
-                 "selection-transforms.js", "board-library.js", "board-health.js", "board-sharing.js",
+                 "drawing.js", "selection-transforms.js", "board-library.js", "board-health.js", "board-sharing.js",
                  "board-history.js", "image-viewport.js", "image-overview.js", "background-work.js"):
         if (home / "out/ui" / name).read_bytes() != (ROOT / name).read_bytes():
             raise RuntimeError("Run npm run build:ui before benchmarking: " + name)
