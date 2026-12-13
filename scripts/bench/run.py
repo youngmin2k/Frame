@@ -43,7 +43,9 @@ GUARD = '''    match action.as_str() {
             let valid = if action == "open-board" {
                 path == root.join("source.frame") || path == root.join("saved.frame") ||
                     path == root.join("legacy.purgif") || path == root.join("legacy.frame") ||
-                    path == root.join("converted.frame")
+                    path == root.join("converted.frame") ||
+                    path == root.join("src-tauri/src/pur_test_data/S1_redbar.pur") ||
+                    path == root.join("src-tauri/src/pur_test_data/S1_redbar-new.pur")
             } else {
                 payload["saveAs"] == false &&
                     (path == root.join("saved.frame") || path == root.join("rejected.frame") || path == root.join("converted.frame"))

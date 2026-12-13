@@ -15,7 +15,7 @@ Mục tiêu là mở board lớn nhanh hơn, chuyển tab và đóng media mà k
 | R5 | F03, F16–F22 | Tách renderer và kiểm tra thao tác trên Windows | Đã tách bốn nhóm hành vi, còn QA bộ gõ và thao tác hệ thống |
 | R6 | F23–F26 | Lưu đặc trưng ảnh và cập nhật chỉ mục Library | Đã kiểm tra đến 50.000 thẻ và giới hạn giải mã trên Windows |
 | R7 | F27–F28 | Đánh giá tìm ảnh theo nội dung và model tùy chọn | [500 ảnh thật, chưa đạt điều kiện tích hợp](visual-evaluation.md) |
-| R8 | F11, F30 | PureRef và các giới hạn tài nguyên | Đã thử các ngưỡng và hai model ở 32 MP, còn đối chiếu PureRef |
+| R8 | F11, F30 | PureRef và các giới hạn tài nguyên | Đã thử các ngưỡng và hai model ở 32 MP, đối chiếu PNG 1.10, 2.1.3 và 2.1.4. Còn mẫu 1.11 thật và board phức tạp |
 | R9 | F15, F20, F29 | Kiểm tra tích hợp, máy khác và nền tảng | Một phần phụ thuộc môi trường |
 
 Làm R1 trước các thay đổi đường mở và lưu. R2 và R3 đo riêng trên cùng máy. R4 và R5 có thể tiếp tục trong lúc chờ dữ liệu bên ngoài. R6 cung cấp chỉ mục cho R7. Tìm mẫu hợp lệ cho R7–R8 và kiểm kê thiết bị R9 từ sớm. Khi một ca thiếu điều kiện, tiếp tục các ca độc lập.

@@ -387,7 +387,25 @@
       loadBoard(await api.openBoard(copy.filePath));
       inspect();
     }
-    await log('legacy', {purgif:true,frame:true});
+    for (const file of ['S1_redbar.pur','S1_redbar-new.pur']) {
+      const original = await api.openBoard(dir + '/src-tauri/src/pur_test_data/' + file);
+      check(original.importedPureRef && !original.scene.skipped && !original.filePath, 'Unsafe import ' + file);
+      loadBoard(original);
+      const verify = async () => {
+        check(items.length === 1 && items[0].type === 'image' && items[0].width === 1000 &&
+          items[0].height === 750 && items[0].x === 0 && items[0].y === 0, 'PureRef geometry ' + file);
+        await until(() => items[0].media.naturalWidth === 64 && items[0].media.naturalHeight === 48,
+          'Original PureRef PNG missing');
+      };
+      await verify();
+      check(!boardPath && revision !== savedRevision, 'PureRef file associated with Save');
+      const copy = await api.saveBoard(dir+'/converted.frame',sceneSnapshot(),false,disk);
+      check(copy?.diskRevision, 'PureRef conversion failed');
+      disk = copy.diskRevision;
+      loadBoard(await api.openBoard(copy.filePath));
+      await verify();
+    }
+    await log('legacy', {purgif:true,frame:true,pur110:true,pur213:true});
   }
 
   async function checkLargeExports() {

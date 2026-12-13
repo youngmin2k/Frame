@@ -1143,7 +1143,7 @@ async fn frame_request(
             .set_parent(&window)
             .set_title("Open board")
             .add_filter("Reference boards", &["frame", "purgif", "pur"])
-            .add_filter("Legacy PureRef scenes", &["pur"])
+            .add_filter("PureRef scenes", &["pur"])
             .pick_file()
             .await
         {

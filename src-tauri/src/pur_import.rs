@@ -1,5 +1,7 @@
-//! Reader for the legacy Qt scene layout documented by FyorDev/PureRef-format.
+//! Read-only PureRef import. Legacy Qt layout documented by FyorDev/PureRef-format.
 //! https://github.com/FyorDev/PureRef-format
+
+mod v2;
 
 use serde_json::{Value, json};
 use std::{
@@ -298,6 +300,9 @@ pub fn import(path: &Path, cache: &Path) -> Result<(Value, PathBuf, Omissions)> 
         end,
     };
     let version = reader.string().map_err(|_| LEGACY)?;
+    if version == "2.1" {
+        return v2::import(reader, cache);
+    }
     if !["1.10", "1.11"]
         .iter()
         .any(|old| version == *old || version.starts_with(&format!("{old}.")))
