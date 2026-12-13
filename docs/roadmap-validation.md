@@ -1,5 +1,10 @@
 # Frame · Kiểm chứng thay đổi
 
+## R8 · Đối chiếu PureRef
+
+- Đã kiểm tra [giấy phép MIT của LazyRef](https://github.com/achrllrogia45/LazyRef/blob/e59ff1fb63a7ad3b4c6d52b0ab2de540e957b654/LICENSE), tài liệu định dạng và mẫu kiểm thử tại cùng commit. Lưu mẫu 1.10 nhỏ cùng giấy phép trong mã kiểm thử. `cargo test --offline --locked --manifest-path src-tauri/Cargo.toml pur_import::` xác nhận PNG 64 × 48 giữ nguyên 157 byte, đặt tại (0, 0) với kích thước 1.000 × 750, nguồn .pur không thay đổi. Bản 1.11 hiện chỉ có mẫu tổng hợp. Tài liệu [PureRef](https://www.pureref.com/handbook/saveload/) cảnh báo lưu Legacy có thể bỏ nhóm và nét vẽ.
+- Đối chiếu riêng mẫu 2.1.3 của LazyRef và board 2.1.4 mới tạo bằng [CLI chính thức](https://www.pureref.com/handbook/automation/) trên Windows với hai bản sao icon Frame. Cả hai có trường phiên bản định dạng 2.1. Đối chiếu checksum, đọc dữ liệu tạm trong bộ nhớ và xác nhận thứ tự cột khác nhau. Mẫu 2.1.3 có một ảnh trùng PNG trong mẫu 1.10. Mẫu 2.1.4 có hai thẻ dùng chung một PNG trùng SHA-256 icon, tâm (0, 0) và (512, 0), thứ tự lớp 1 và 2. Chưa có bằng chứng cho 2.0, nhóm lồng nhau, hình vẽ hoặc ảnh liên kết trong 2.x.
+
 ## R5 · Kiểm tra trực quan khi trình chiếu tại 0b456f3
 
 - Ở `interaction-83rtcsyf`, bộ đếm là 1/1 nhưng thẻ lân cận vẫn che tên và số thẻ trên bìa Section. Sau sửa, chỉ hiện thẻ hoặc Section đang trình chiếu, kể cả với Quick Peek. Saved Views giữ toàn cảnh của góc nhìn đã lưu.

@@ -417,6 +417,36 @@ pub fn import(path: &Path, cache: &Path) -> Result<(Value, PathBuf, Omissions)> 
 mod tests {
     use super::*;
 
+    #[test]
+    fn imports_external_legacy_redbar_without_modifying_scene_or_png() {
+        // Independent PureRef 1.10 fixture and transform measurements. See
+        // pur_test_data/README.md for the source, expected range and license.
+        let bytes = include_bytes!("pur_test_data/S1_redbar.pur");
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("redbar.pur");
+        std::fs::write(&path, bytes).unwrap();
+        let (data, _, skipped) = import(&path, folder.path()).unwrap();
+        assert_eq!(skipped.notes + skipped.unresolved + skipped.transforms, 0);
+        let cards = data["elements"].as_array().unwrap();
+        assert_eq!(cards.len(), 1);
+        let card = &cards[0];
+        assert_eq!(
+            (card["x"].as_f64(), card["y"].as_f64()),
+            (Some(0.), Some(0.))
+        );
+        assert_eq!(card["width"], 1000.);
+        assert_eq!(card["height"], 750.);
+        assert_eq!(card["imageView"]["rotation"], 0.);
+        assert_eq!(card["imageView"]["crop"]["w"], 1.);
+        assert_eq!(card["imageView"]["crop"]["h"], 1.);
+        assert!(card.get("sourceUrl").is_none());
+        let extracted = std::fs::read(card["path"].as_str().unwrap()).unwrap();
+        assert_eq!(extracted, bytes[224..381]);
+        let png = image::load_from_memory(&extracted).unwrap();
+        assert_eq!((png.width(), png.height()), (64, 48));
+        assert_eq!(std::fs::read(path).unwrap(), bytes.as_slice());
+    }
+
     fn string(bytes: &mut Vec<u8>, value: &str) {
         bytes.extend((value.encode_utf16().count() as u32 * 2).to_be_bytes());
         bytes.extend(value.encode_utf16().flat_map(u16::to_be_bytes));
