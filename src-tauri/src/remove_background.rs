@@ -572,6 +572,31 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "allocates full 32 MP images"]
+    fn decode_png_near_cutout_limits() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("edge.png");
+        for (width, height, valid) in [
+            (7999, 4000, true),
+            (8000, 4000, true),
+            (8001, 4000, false),
+            (1, 16383, true),
+            (1, 16384, true),
+            (1, 16385, false),
+        ] {
+            GrayImage::new(width, height).save(&path).unwrap();
+            let before = fs::read(&path).unwrap();
+            let decoded = decode_image(&path);
+            if valid {
+                assert_eq!(decoded.unwrap().0.dimensions(), (width, height));
+            } else {
+                assert!(decoded.err().unwrap().contains("32 megapixels"));
+            }
+            assert_eq!(fs::read(&path).unwrap(), before);
+        }
+    }
+
+    #[test]
     fn clean_install_reports_optional_downloads_without_creating_a_cache() {
         let profile = tempfile::tempdir().unwrap();
         for (mode, model_bytes) in [(Mode::Fast, 4_574_861), (Mode::Detailed, 114_538_221)] {

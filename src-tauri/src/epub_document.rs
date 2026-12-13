@@ -1036,6 +1036,64 @@ mod tests {
         assert!(!archive_fits(MAX_ARCHIVE_BYTES + 1));
     }
 
+    #[test]
+    #[ignore = "writes a 384 MiB archive and 24001 ZIP entries"]
+    fn reads_actual_epubs_near_archive_limits() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("limit.epub");
+        let append = || {
+            let file = File::options().read(true).write(true).open(&path).unwrap();
+            ZipWriter::new_append(file).unwrap()
+        };
+        fixture(&path, false);
+        let options =
+            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        for count in MAX_ARCHIVE_ENTRIES - 1..=MAX_ARCHIVE_ENTRIES + 1 {
+            let entries = ZipArchive::new(File::open(&path).unwrap()).unwrap().len();
+            let mut book = append();
+            for i in entries..count {
+                book.start_file(format!("extra/{i}"), options).unwrap();
+            }
+            drop(book.finish().unwrap());
+            let chapter = read(&path, 1);
+            if count <= MAX_ARCHIVE_ENTRIES {
+                assert_eq!(chapter.unwrap().chapter_count, 2);
+            } else {
+                assert!(chapter.err().unwrap().contains("24,000 entries"));
+            }
+        }
+
+        // Vary only the ZIP comment, keeping a valid central directory at each size.
+        let padded_size = |bytes| {
+            fixture(&path, false);
+            let mut book = append();
+            book.start_file("padding", options).unwrap();
+            std::io::copy(&mut std::io::repeat(0).take(bytes), &mut book).unwrap();
+            book.finish().unwrap().metadata().unwrap().len()
+        };
+        let overhead = padded_size(0);
+        assert_eq!(
+            padded_size(MAX_ARCHIVE_BYTES - 1 - overhead),
+            MAX_ARCHIVE_BYTES - 1
+        );
+        use std::io::{Seek, SeekFrom};
+        for extra in 0u16..=2 {
+            let mut file = File::options().write(true).open(&path).unwrap();
+            file.seek(SeekFrom::Start(MAX_ARCHIVE_BYTES - 3)).unwrap();
+            file.write_all(&extra.to_le_bytes()).unwrap();
+            file.write_all(&[b'x'; 2][..extra as usize]).unwrap();
+            let size = file.metadata().unwrap().len();
+            assert_eq!(size, MAX_ARCHIVE_BYTES - 1 + extra as u64);
+            let chapter = read(&path, 0);
+            if size <= MAX_ARCHIVE_BYTES {
+                assert_eq!(chapter.unwrap().chapter_count, 2);
+            } else {
+                assert!(chapter.err().unwrap().contains("384 MiB"));
+            }
+            assert_eq!(file.metadata().unwrap().len(), size);
+        }
+    }
+
     fn fixture(path: &Path, fixed: bool) {
         let mut book = ZipWriter::new(File::create(path).unwrap());
         let layout = if fixed { "pre-paginated" } else { "reflowable" };

@@ -22,6 +22,26 @@ fn pixels(data: &[u8]) -> Result<(u32, u32, &[u8]), String> {
     Ok((width, height, image))
 }
 
+#[test]
+fn gray8_requests_respect_area_edges_and_payload_length() {
+    for (width, height, valid) in [
+        (1999u32, 1600u32, true),
+        (2000, 1600, true),
+        (2001, 1600, false),
+        (2303, 100, true),
+        (2304, 100, true),
+        (2305, 100, false),
+    ] {
+        for (w, h) in [(width, height), (height, width)] {
+            let mut data = [w.to_le_bytes(), h.to_le_bytes()].concat();
+            data.resize(8 + (w * h) as usize, 255);
+            assert_eq!(pixels(&data).is_ok(), valid);
+            data.pop();
+            assert!(pixels(&data).is_err());
+        }
+    }
+}
+
 #[tauri::command]
 pub async fn recognize_card_text(
     window: WebviewWindow,

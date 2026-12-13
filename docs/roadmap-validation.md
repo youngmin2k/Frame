@@ -1,5 +1,19 @@
 # Frame · Kiểm chứng thay đổi
 
+## R8 · Kiểm tra sát giới hạn bằng dữ liệu thực truyền
+
+Windows, `cargo test --offline --locked --manifest-path src-tauri/Cargo.toml -- --include-ignored --test-threads=2` đạt 127/127. Các bài tốn dung lượng chạy khi có `--include-ignored`, dùng thư mục tạm riêng tự hủy.
+
+- Đọc một EPUB hai chương tại 23.999, 24.000, 24.001 mục ZIP. Thử riêng ở 384 MiB trừ một byte, đúng hạn mức và cộng một byte. Đọc được hai trường hợp đầu trong từng nhóm, trường hợp cuối báo đúng nguyên nhân. Lượt đầu tạo mẫu sai 548 byte do ghi lại thư mục ZIP. Đã thay bằng điều chỉnh riêng độ dài comment và xác minh kích thước thực trước khi gọi bộ đọc.
+- Truyền 2.304 MiB qua HTTP loopback, có chữ ký PDF và PNG tổng hợp. Kiểm tra đường nhập tài liệu 256 MiB và đường chia sẻ 512 MiB, cả hai ở ngưỡng ±1 byte và bằng. Dưới và bằng có Content-Length, đối chiếu kích thước file đã ghi. Trên mức dùng chunked không báo trước dung lượng. Tài liệu quay về lưu link, chia sẻ báo quá 512 MiB, cả hai thư mục sạch và không cấp quyền đường dẫn tạm. Đây là kiểm tra truyền và lưu, không phải giải mã tài liệu hay hình ảnh có dung lượng tương đương.
+- Đọc PNG thật 7.999, 8.000, 8.001 × 4.000 và cạnh dài 16.383, 16.384, 16.385 px trước tách nền. Chặn đúng hai trường hợp quá giới hạn, file nguồn giữ nguyên từng byte. Chưa đo suy luận model ở bước này. OCR nhận buffer Gray8 đầy đủ ở 1.999 và 2.000 × 1.600, từ chối ở 2.001 × 1.600. Thử riêng 2.303, 2.304 và 2.305 × 100, xoay cả hai chiều và truyền thiếu một byte. Đây là kiểm tra đầu vào IPC.
+
+## R2 · Tách số đo khởi động nhóm
+
+- `run-sotum_v3` chạy `--cases 4k 1080p --lifetime-cycles 8 --timeout 300` trên mã ứng dụng bd24501. Lượt trước dừng giữa chừng khi thử 4K được loại khỏi tổng. Chỉ bản benchmark ghi mẫu quyết định giảm nhịp phát và bộ đếm lúc bắt đầu chọn nhóm vào events.jsonl. Chưa thay đổi lịch phát.
+- 4 video 4K khởi động nhóm trung vị 130,2 ms, chậm nhất 148,4 ms, rơi 10/295 khung lúc khởi động và 18/2.476 khung trong 2,5 giây sau đó. 16 video 1080p tương ứng 683,3 ms, 709,6 ms, 61/2.274 và 7/9.616. Đỉnh private bytes lần lượt 1.209,2 và 1.174,6 MiB. Có chạy kiểm thử Rust cùng lúc trong một phần lượt 1080p. Không so tốc độ trực tiếp với đợt chạy riêng.
+- 160 lượt hover, tắt tiếng mặc định, dừng, tua tới 80% và kiểm tra quay lại mốc 5% sau 85%. Đã kiểm tra bộ đếm sau cả 16 lần đóng. Không bắt được lần tự giảm nhịp nào trong mẫu này, chưa kết luận nguyên nhân các lượt trên 1,5 giây trước đó.
+
 ## R6 · Lưu chỉ mục hình ảnh Library
 
 - Lưu đặc trưng tìm kiếm khi dùng lọc ảnh, Favorites hoặc Similar, theo SHA-256. Chỉ mục IndexedDB phiên bản 1 có tối đa 50.000 khóa phiên bản thẻ và 50.000 bản ghi nội dung, tối đa 6 màu và 112 giá trị cạnh mỗi ảnh. Không lưu ảnh gốc, đường dẫn, ghi chú hoặc URL vào chỉ mục này. Nút Rebuild index xóa và tạo lại theo nhu cầu. Nếu không truy cập được IndexedDB, vẫn tìm được trong phiên. Ảnh ngoài gói phải đọc lại để đối chiếu hash, vì file gốc có thể được sửa độc lập. Không thay cấu trúc .frame.

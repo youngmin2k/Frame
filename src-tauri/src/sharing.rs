@@ -348,6 +348,99 @@ async fn receive(
 mod tests {
     use super::*;
 
+    // Exercise actual disk writes with synthetic signatures. Neither path needs
+    // a decoder here. Omit Content-Length above the limit to test late cleanup.
+    #[test]
+    #[ignore = "streams 2304 MiB on loopback"]
+    fn bounded_http_streams_clean_up_after_crossing_limits() {
+        use std::io::{Read, repeat};
+        use tiny_http::{Header, Response, Server, StatusCode};
+
+        let server = Server::http("127.0.0.1:0").unwrap();
+        let url = Url::parse(&format!("http://{}/ref.pdf", server.server_addr())).unwrap();
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let documents = 256 * 1024 * 1024;
+        let cases = [
+            (documents, "application/pdf", b"%PDF-1.7\n".as_slice()),
+            (MAX_BYTES, "image/png", b"\x89PNG\r\n\x1a\n".as_slice()),
+        ];
+        let sender = std::thread::spawn(move || {
+            for (limit, mime, prefix) in cases {
+                for size in limit - 1..=limit + 1 {
+                    let data = prefix.chain(repeat(0)).take(size);
+                    let response = Response::new(
+                        StatusCode(200),
+                        vec![Header::from_bytes("Content-Type", mime).unwrap()],
+                        data,
+                        (size <= limit).then_some(size as usize),
+                        None,
+                    )
+                    .with_chunked_threshold(usize::MAX);
+                    server
+                        .recv_timeout(Duration::from_secs(30))
+                        .unwrap()
+                        .unwrap()
+                        .respond(response)
+                        .unwrap();
+                }
+            }
+        });
+        tauri::async_runtime::block_on(async {
+            for (limit, mime, _) in cases {
+                for size in limit - 1..=limit + 1 {
+                    let mut response = client.get(url.clone()).send().await.unwrap();
+                    assert_eq!(response.content_length(), (size <= limit).then_some(size));
+                    let dir = tempfile::tempdir().unwrap();
+                    if limit == documents {
+                        let result = remote_document::import(
+                            dir.path(),
+                            &url,
+                            mime,
+                            &mut response,
+                            &mut Vec::new(),
+                        )
+                        .await;
+                        if size > limit {
+                            assert!(matches!(result, remote_document::Import::LinkOnly(_)));
+                            assert_eq!(
+                                dir.path()
+                                    .join("remote-documents")
+                                    .read_dir()
+                                    .unwrap()
+                                    .count(),
+                                0
+                            );
+                        } else {
+                            let remote_document::Import::Local(media) = result else {
+                                panic!("Document missing")
+                            };
+                            assert_eq!(std::fs::metadata(media.path).unwrap().len(), size);
+                        }
+                    } else {
+                        let batch = Batch::new(dir);
+                        let allowed = crate::package_cache::Allowed::default();
+                        let result = receive(&batch, &allowed, response, "image").await;
+                        if size > limit {
+                            assert_eq!(result.unwrap_err(), TOO_LARGE);
+                            assert!(allowed.lock().unwrap().is_empty());
+                            assert_eq!(batch.dir.path().read_dir().unwrap().count(), 0);
+                        } else {
+                            let value = result.unwrap();
+                            assert_eq!(
+                                std::fs::metadata(value["path"].as_str().unwrap())
+                                    .unwrap()
+                                    .len(),
+                                size
+                            );
+                            assert_eq!(allowed.lock().unwrap().len(), 1);
+                        }
+                    }
+                }
+            }
+        });
+        sender.join().unwrap();
+    }
+
     // Only this client resolves the example hostname to the fixture. Production
     // DNS and redirect validation remain in force outside this test.
     #[test]
