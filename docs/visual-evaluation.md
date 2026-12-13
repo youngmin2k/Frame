@@ -1,5 +1,30 @@
 # R7 · Đánh giá tìm ảnh trên máy
 
+## Bài thử bổ sung với tác phẩm bảo tàng
+
+Chốt phương pháp trước khi đo. Dùng [danh mục Open Access của The Met](https://github.com/metmuseum/openaccess/tree/183c7833db6b66300c20ea1c7768abe02540ec66) và nhãn chủ đề của bảo tàng. Kiểm tra cờ public domain ở cả danh mục và API của từng tác phẩm. Chọn sáu nhóm gồm vũ công, nội thất, mặt trăng, chim trên đồ sứ, thác nước và chân dung. Loại tác phẩm mang nhiều nhãn trong sáu nhóm. Đối chiếu thêm chất liệu qua phân loại của bảo tàng. Bộ này kiểm tra chủ thể và phong cách đa dạng hơn ảnh hoa, chưa có đánh giá mức hữu ích của từng kết quả do artist sử dụng Frame thực hiện.
+
+- Chia hai tập 90 tác phẩm theo tên tác giả chính, 15 mỗi nhóm. Mỗi tác giả tối đa hai tác phẩm trong một nhóm. Tác giả vô danh dùng mã tác phẩm để chia. Bỏ ảnh trùng nội dung, đảo thứ tự theo seed cố định. Không trộn thư viện hiệu chỉnh với thư viện đánh giá.
+- Giữ bốn cách truy vấn và thước đo ban đầu. Ngoài hai ngưỡng gốc, mỗi thuật toán có thêm một ngưỡng tính riêng từ tập hiệu chỉnh. Chọn khoảng cách ở vị trí thứ năm khi xếp tăng dần 90 khoảng cách tới ảnh gần nhất khác nhãn. Với điều kiện so sánh nhỏ hơn nghiêm ngặt, tối đa bốn trong 90 truy vấn hiệu chỉnh có gợi ý sai khi không còn nhãn đúng. Không chỉnh lại theo kết quả đánh giá.
+- Để tránh đạt tỷ lệ sai thấp chỉ bằng cách loại hầu hết ảnh, ngưỡng mới phải tìm được ít nhất một ảnh khác đúng nhãn trong top 10 cho ít nhất một nửa truy vấn cùng chủ đề và giữ tỷ lệ tìm nguồn sau lọc. Vẫn áp dụng yêu cầu tăng ít nhất 15 điểm P@10 và giới hạn 10% gợi ý sai. Mọi phép đo chỉ dùng cho QA, không tải model khi chạy Frame.
+
+### Kết quả trên tác phẩm The Met
+
+Chạy `python -B scripts/bench/art_search.py --download --model out/visual-eval/net.onnx --credits out/bench/met-credits-2.jsonl` ngày 13/12/2026. Cần các thư viện của bài thử Flowers. Có 180 SHA-256 khác nhau, mỗi nhóm đủ 15 tác phẩm mỗi tập. Dùng tên đầu trong cột Artist Display Name của CSV để chia. Tác phẩm vô danh và các tác phẩm có nhiều người đóng góp có thể có chung xưởng ở hai tập, ví dụ Meissen Manufactory. Không xem đây là thử nghiệm tổng quát hóa sang toàn bộ tác giả mới. Nguồn và quyền sử dụng theo [The Metropolitan Museum of Art Open Access](https://www.metmuseum.org/about-the-met/policies-and-documents/open-access), chỉ dùng tác phẩm đánh dấu public domain. Ảnh được thu nhỏ, crop và đổi màu trong RAM, không thêm ảnh hay model vào bộ cài.
+
+| 90 truy vấn đánh giá | Frame | MobileNetV2 |
+|---|---:|---:|
+| P@10 ảnh khác cùng nhãn, trước lọc | 26,78% | 50,78% |
+| P@10 bản sao / crop / đổi màu | 34,67 / 26,67 / 34,44% | 56,44 / 58,11 / 55,11% |
+| Tìm đúng ảnh nguồn sau crop, trước lọc | 78,89% | 98,89% |
+| Gợi ý khi thư viện không có cùng nhãn, ngưỡng gốc | 7,78% | 78,89% |
+| Khoảng cách đã hiệu chỉnh | 0,40788 | 0,19421 |
+| Gợi ý khi thư viện không có cùng nhãn, sau lọc | 2,22% | 2,22% |
+| Tìm thấy ít nhất một ảnh khác cùng nhãn, sau lọc | 2/90 | 8/90 |
+| Tìm đúng nguồn bản sao / crop / đổi màu, sau lọc | 100 / 4,44 / 100% | 100 / 78,89 / 95,56% |
+
+MobileNetV2 tăng 24 điểm P@10 trước lọc, nhưng sau lọc cả hai đều dưới mức 45/90. Lượt 10.000 ảnh có trung vị 10,05 ms, p95 11,17 ms, CPU 199,22 giây, private bytes tăng 61,35 MiB sau lượt hiệu chỉnh, chênh lệch hai nửa −0,03 MiB. Chạy cùng lúc với bài video, không dùng con số này để kết luận mức chậm so với lần chạy Flowers. Tiếp tục giữ model ngoài app. Các nhãn chủ đề của bảo tàng chưa thay thế đánh giá bằng mắt của artist về bố cục hay ánh sáng.
+
 ## Điều kiện thử, chốt trước lượt ảnh thật
 
 Chỉ thử trong QA. Không đưa trọng số vào bộ cài, tải tự động hay gửi ảnh của người dùng. Giữ tìm theo màu và bố cục. Mục tiêu của một chế độ bổ sung là tìm thêm reference cùng chủ đề.
