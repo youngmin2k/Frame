@@ -75,6 +75,36 @@ PROBE = r"""
       check(window.benchIndex.size === count, 'Rebuild kept old descriptors');
       result.rebuilt = samples - initial;
     }
+    if (count === 100) {
+      const choose = (id, value) => {
+        field(id).value = value;
+        field(id).dispatchEvent(new Event('change'));
+      };
+      const activeTitle = () => field('results').querySelector('[aria-selected=true] strong')?.textContent;
+      const favorite = () => field('star').getAttribute('aria-pressed') === 'true';
+      check(activeTitle() === 'study0.jpg', 'Wrong initial card');
+      if (name === 'cold') {
+        field('star').click();
+        await until(favorite, 'Favorite was not saved');
+        field('name').value = 'Landscape';
+        field('save').click();
+      }
+      const changed = name === 'replaced' || name === 'rebuild';
+      check(favorite() === !changed, 'Favorite followed a replaced file');
+      choose('collection','favorites');
+      await until(() => changed ? !activeTitle() : activeTitle() === 'study0.jpg', 'Favorite mismatch');
+      choose('collection','0');
+      await until(ready, 'Collection did not restore');
+      check(orientation.value === 'landscape', 'Saved filter is missing');
+      choose('match','near');
+      await until(() => activeTitle() && activeTitle() !== 'study0.jpg', 'No comparison result');
+      const target = activeTitle();
+      field('compare').click();
+      const titles = [...field('pair').querySelectorAll('article strong')].map(el => el.textContent);
+      check(titles.length === 2 && titles[0] === 'study0.jpg' && titles[1] === target, 'Compare target mismatch');
+      field('pair').close();
+      result.personal = true;
+    }
     libraryDialog.close();
     await tick();
     check(!errors.length, errors.join(' / '));
@@ -108,6 +138,11 @@ def write_board(path, start, length, replace_first=False):
         for i in range(start,start+length):
             asset = f"assets/{i:08d}-1234-4321-9012-987654321012/study{i}.jpg"
             data = run.jpeg(900001 if replace_first and not i else i,64,40)
+            if i in (1,2):
+                # Guarantee a visual match for each version of card zero.
+                # A JPEG comment keeps source hashes and Favorites distinct.
+                twin = run.jpeg(0 if i == 1 else 900001,64,40)
+                data = twin[:2] + b"\xff\xfe\x00\x06twin" + twin[2:]
             z.writestr(asset,data)
             assets.append(dict(type="image",path=asset,x=i*80,y=20,width=64,height=40))
         z.writestr("scene.json",json.dumps(dict(format="frame",version=1,packageVersion=1,

@@ -1,3 +1,5 @@
+#[cfg(test)]
+use crate::jobs::Jobs;
 use crate::{board_bundle, err, scene};
 use base64::{
     Engine,
@@ -13,12 +15,11 @@ use std::{
     path::{Path, PathBuf},
     time::UNIX_EPOCH,
 };
-#[cfg(test)]
-use crate::jobs::Jobs;
 
 const MAX_BOARDS: usize = 2_000;
 const MAX_REFERENCES: usize = 50_000;
 const MAX_IMAGE_BYTES: u64 = 24 * 1024 * 1024;
+const MAX_DECODED_BYTES: u64 = 96 * 1024 * 1024;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -357,10 +358,11 @@ impl Library {
             ));
             return Ok(result);
         }
-        let image = !hash_only && matches!(
-            entry.kind.as_str(),
-            "image" | "img" | "dataURL" | "filePath"
-        );
+        let image = !hash_only
+            && matches!(
+                entry.kind.as_str(),
+                "image" | "img" | "dataURL" | "filePath"
+            );
         let mut hash = Sha256::new();
         let mut sample = Vec::new();
         let mut consume = |input: &mut dyn Read, size: u64| -> Result<(), String> {
@@ -532,9 +534,14 @@ impl Library {
         let mut limits = image::Limits::default();
         limits.max_image_width = Some(16_384);
         limits.max_image_height = Some(16_384);
-        limits.max_alloc = Some(96 * 1024 * 1024);
+        limits.max_alloc = Some(MAX_DECODED_BYTES);
         reader.limits(limits);
         let mut decoder = reader.into_decoder().ok()?;
+        // Unlike ImageReader::decode, into_decoder doesn't reserve the output
+        // buffer. We need the decoder to read orientation before conversion.
+        if decoder.total_bytes() > MAX_DECODED_BYTES {
+            return None;
+        }
         let orientation = decoder.orientation().ok()?;
         let mut image = image::DynamicImage::from_decoder(decoder).ok()?;
         image.apply_orientation(orientation);
@@ -751,6 +758,103 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn linked_image_changes_are_detected_even_when_the_board_and_file_size_are_stable() {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = temp.path().join("linked");
+        fs::create_dir(&folder).unwrap();
+        let path = folder.join("study.frame");
+        let source = folder.join("photo.bmp");
+        let original = r#"{"elements":[{"type":"image","path":"photo.bmp"}]}"#;
+        fs::write(&path, original).unwrap();
+        let mut library = Library::new(temp.path());
+        library.set_root(&folder).unwrap();
+        let mut last = String::new();
+        for value in [10, 87] {
+            let pixels = image::RgbImage::from_pixel(24, 18, image::Rgb([value, 0, 1]));
+            pixels.save(&source).unwrap();
+            let scan = library.scan().unwrap();
+            assert_eq!(scan.updated, usize::from(last.is_empty()));
+            assert!(!scan.entries[0].packed);
+            let hash = library
+                .analyze_with_check(&path, 0, true, || Ok(()))
+                .unwrap();
+            let info = library.analyze(&path, 0).unwrap();
+            assert!(hash["sample"].is_null());
+            assert_eq!(hash["digest"], info["digest"]);
+            assert_ne!(hash["digest"], last);
+            last = hash["digest"].as_str().unwrap().to_owned();
+        }
+        fs::remove_file(&source).unwrap();
+        assert!(library.analyze(&path, 0).is_err());
+        assert_eq!(fs::read_to_string(path).unwrap(), original);
+    }
+
+    #[test]
+    fn decode_respects_both_dimension_limits() {
+        for long in [16_383, 16_384, 16_385] {
+            for (w, h) in [(long, 1), (1, long)] {
+                let mut bytes = Cursor::new(Vec::new());
+                image::DynamicImage::new_rgb8(w, h)
+                    .write_to(&mut bytes, image::ImageFormat::Png)
+                    .unwrap();
+                assert_eq!(
+                    Library::decode(bytes.into_inner()).is_some(),
+                    long <= 16_384
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "allocates a full-size 96 MiB test image"]
+    fn full_size_library_images_respect_input_and_output_limits() {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = temp.path().join("limits");
+        fs::create_dir(&folder).unwrap();
+        let path = folder.join("study.frame");
+        let source = folder.join("photo.bmp");
+        fs::write(
+            &path,
+            r#"{"elements":[{"type":"image","path":"photo.bmp"}]}"#,
+        )
+        .unwrap();
+        let mut library = Library::new(temp.path());
+        library.set_root(&folder).unwrap();
+        library.scan().unwrap();
+        for size in [MAX_IMAGE_BYTES - 1, MAX_IMAGE_BYTES, MAX_IMAGE_BYTES + 1] {
+            // A BMP can place the pixel array after an arbitrary header gap.
+            let mut bytes = Cursor::new(Vec::new());
+            image::DynamicImage::new_rgb8(2, 2)
+                .write_to(&mut bytes, image::ImageFormat::Bmp)
+                .unwrap();
+            let mut bytes = bytes.into_inner();
+            let offset = u32::from_le_bytes(bytes[10..14].try_into().unwrap());
+            let pixels = bytes.split_off(offset as usize);
+            let new_offset = size as usize - pixels.len();
+            bytes[2..6].copy_from_slice(&(size as u32).to_le_bytes());
+            bytes[10..14].copy_from_slice(&(new_offset as u32).to_le_bytes());
+            bytes.resize(new_offset, 0);
+            bytes.extend(pixels);
+            fs::write(&source, bytes).unwrap();
+            let info = library.analyze(&path, 0).unwrap();
+            assert_eq!(info["bytes"], size);
+            assert_eq!(info["sample"].is_string(), size <= MAX_IMAGE_BYTES);
+            assert_eq!(
+                library.thumbnail(&path, 0).unwrap().is_some(),
+                size <= MAX_IMAGE_BYTES
+            );
+        }
+        for width in [6143, 6144, 6145] {
+            let mut data = Cursor::new(Vec::new());
+            image::DynamicImage::new_rgba8(width, 4096)
+                .write_to(&mut data, image::ImageFormat::Png)
+                .unwrap();
+            let decoded = Library::decode(data.into_inner());
+            assert_eq!(decoded.is_some(), width <= 6144, "width {width}");
+        }
+    }
+
+    #[test]
     fn cancelled_scan_and_hash_are_isolated_and_retryable() {
         use std::cell::Cell;
         let tmp = tempfile::tempdir().unwrap();
@@ -828,7 +932,9 @@ mod tests {
         assert!(board.packaged && board.preview_paths.contains_key(&1));
         assert!(library.thumbnail(&path, 0).is_err());
         assert!(library.thumbnail(&path, 1).unwrap().is_some());
-        let hash = library.analyze_with_check(&path, 1, true, || Ok(())).unwrap();
+        let hash = library
+            .analyze_with_check(&path, 1, true, || Ok(()))
+            .unwrap();
         let full = library.analyze(&path, 1).unwrap();
         assert_eq!(hash["digest"], full["digest"]);
         assert!(hash["sample"].is_null() && full["sample"].is_string());
