@@ -14,7 +14,7 @@ Mục tiêu là mở board lớn nhanh hơn, chuyển tab và đóng media mà k
 | R4 | F08–F10 | Chia sẻ offline, đóng gói và sửa nguồn | Đã kiểm tra hai profile Windows, còn xác nhận trên máy khác |
 | R5 | F03, F16–F22 | Tách renderer và kiểm tra thao tác trên Windows | Đã tách bốn nhóm hành vi, còn QA bộ gõ và thao tác hệ thống |
 | R6 | F23–F26 | Lưu đặc trưng ảnh và cập nhật chỉ mục Library | Đã kiểm tra đến 50.000 thẻ và giới hạn giải mã trên Windows |
-| R7 | F27–F28 | Đánh giá tìm ảnh theo nội dung và model tùy chọn | Đã thử trên hình tổng hợp |
+| R7 | F27–F28 | Đánh giá tìm ảnh theo nội dung và model tùy chọn | [500 ảnh thật, chưa đạt điều kiện tích hợp](visual-evaluation.md) |
 | R8 | F11, F30 | PureRef và các giới hạn tài nguyên | Cần mẫu đối chiếu và kiểm tra thêm |
 | R9 | F15, F20, F29 | Kiểm tra tích hợp, máy khác và nền tảng | Một phần phụ thuộc môi trường |
 
