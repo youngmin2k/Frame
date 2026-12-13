@@ -1,5 +1,45 @@
 'use strict';
 
+// Show the original visible JPEGs while Rust verifies the entire archive.
+// This layer has no cards, file URLs, selection, history or saveable state.
+async function readBoardWithPreview(api, board, path, available) {
+  const read = preview => path ? api.openBoard(path, preview) : api.selectBoard(preview);
+  if (!api.watchBoardPreview || !available()) return read();
+  const request = { id: crypto.randomUUID(), width: board.clientWidth, height: board.clientHeight };
+  let active = true, layer, stop;
+  async function show({ images, scale }) {
+    if (!active || !available()) return;
+    const group = document.createElement('div');
+    group.className = 'opening-photos';
+    group.setAttribute('aria-hidden', 'true');
+    group.style.setProperty('--preview-scale', Math.min(1, scale));
+    const ready = images.map(({ x, y, width, height, jpeg }) => {
+      const img = document.createElement('img');
+      img.alt = '';
+      img.style.cssText = `left:${x}px;top:${y}px;width:${width}px;height:${height}px`;
+      img.src = 'data:image/jpeg;base64,' + jpeg;
+      group.append(img);
+      return img.decode();
+    });
+    await Promise.all(ready);
+    if (!active || layer || !available() || board.clientWidth !== request.width || board.clientHeight !== request.height) return;
+    layer = group;
+    board.inert = true;
+    board.append(layer);
+  }
+  try {
+    stop = await api.watchBoardPreview(request.id, data => { void show(data).catch(() => {}); }).catch(() => null);
+    return await read(stop ? request : undefined);
+  } finally {
+    active = false;
+    if (layer) {
+      layer.remove();
+      board.inert = false;
+    }
+    stop?.();
+  }
+}
+
 // Membership of a board is independent of whether an image is currently mounted.
 // In particular, search, OCR and exports must still work on parked images.
 function onBoard(item) {

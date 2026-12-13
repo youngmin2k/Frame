@@ -201,6 +201,12 @@ body.viewing-board #board-tabs { visibility: hidden; }
 .shape-grid .ui-btn { width: 100%; }
 #shape-empty { padding: var(--ui-space-2); color: var(--ui-fg-muted); }
 #world { position: absolute; inset: 0; transform-origin: 0 0; pointer-events: none; }
+.board:has(> .opening-photos) #empty { visibility: hidden; }
+.opening-photos { position: absolute; inset: 0; pointer-events: none; }
+.opening-photos img {
+  position: absolute; max-width: none; max-height: none; object-fit: contain;
+  border-radius: calc(var(--ui-radius-sm) * var(--preview-scale));
+}
 #section-layer { position: absolute; inset: 0; pointer-events: none; }
 #section-drop-outline {
   position: absolute; border: calc(1px / var(--scale)) dashed var(--ui-primary);

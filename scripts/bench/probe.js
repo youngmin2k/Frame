@@ -50,7 +50,7 @@
     await tick();
     const visibleReady = now() - start;
     const firstDecode = await first;
-    if (observer && visible.length && !paints.length) await delay(180);
+    if (observer && visible.length && !paints.some(p => p.identifier === 'reference')) await delay(180);
     if (observer) paints.push(...observer.takeRecords());
     observer?.disconnect();
     const timings = paints.filter(p => p.identifier === 'reference' && p.renderTime >= start).map(p => p.renderTime-start);

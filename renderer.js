@@ -4758,6 +4758,11 @@ async function canReplace(action) {
   return revision === savedRevision || api.confirmDiscard(action);
 }
 
+function readBoard(path) {
+  return readBoardWithPreview(api, board, path, () =>
+    !board.inert && !items.length && !boardPath && !gesture && revision === savedRevision);
+}
+
 async function open(path, reload = false) {
   if (!reload && path && boardTabs.focus(path)) return true;
   if (reload && !await canReplace('Reload board from disk')) return false;
@@ -4765,7 +4770,7 @@ async function open(path, reload = false) {
   toast(message, 0);
   let result;
   try {
-    result = path ? await api.openBoard(path) : await api.selectBoard();
+    result = await readBoard(path);
   } finally {
     if (element('toast').textContent === message) element('toast').hidden = true;
   }

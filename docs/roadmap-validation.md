@@ -1,5 +1,21 @@
 # Frame · Kiểm chứng thay đổi
 
+## R3 · Ảnh đầu tiên khi mở board
+
+Windows x64, WebView2 158, vùng canvas 1120 × 694. Chạy `python -B scripts/bench/open_stages.py --cases 10000 5000 1000 --repeat 3` trên bản thử `open-va01_x8f`. Mỗi lượt dùng profile Frame và WebView2 mới, mở lại cùng file trong cùng tiến trình. Không xóa cache của Windows. Mỗi ô thời gian ghi trung vị / chậm nhất, đơn vị ms.
+
+| JPEG | Ảnh đầu trên canvas trống | Ảnh khi mở lại | Ảnh trong scene hoàn chỉnh, lần đầu | Ảnh trong scene hoàn chỉnh, mở lại | Fit All đủ pixel | Pan p95 | Zoom p95 |
+|---|---|---|---|---|---|---|---|
+| 10.000 | 314 / 333 | 139 / 141 | 2.914 / 3.017 | 2.393 / 2.455 | 2.988 / 3.020 | 16,8 / 16,9 | 20 / 22,5 |
+| 5.000 | 342 / 350 | 72 / 95 | 1.414 / 1.442 | 520 / 1.095 | 783 / 1.430 | 16,8 / 16,8 | 16,8 / 16,8 |
+| 1.000 | 416 / 418 | 134 / 198 | 416 / 418 | 134 / 198 | Không dùng lớp chung | 16,8 / 16,8 | 16,8 / 16,9 |
+
+- Đo bằng Element Timing cho ảnh JPEG gốc. Ở 5.000 và 10.000 ảnh, kiểm tra 25 JPEG trong vùng nhìn có đúng kích thước pixel nguồn 320 × 180, và lớp xem trước được thu hồi. Kiểm tra vị trí hiển thị trên một ảnh chụp cửa sổ thử. Tổng cộng kiểm tra SHA-256, vị trí và thứ tự khi lưu lại 48.000 thẻ. Fit All đo sau khi mở lại, kiểm tra pixel giữa từng ảnh. Mốc 10.000 ảnh chưa đạt mục tiêu Fit All 2 giây.
+- Với 10.000 ảnh, trung vị đọc thư mục ZIP 37,3 ms, manifest và kiểm tra đường dẫn 21,1 ms, xem trước và giải nén 2.272 ms, tạo scene và cấp quyền 256,6 ms, chuyển đổi URL 3 ms, phần còn lại của cầu nối 67,9 ms, tạo thẻ 88,4 ms. Phần cầu nối là ước lượng gồm cả tuần tự hóa và điều phối. Đo độc lập từng giai đoạn. Thời gian xem trước trùng với giải nén.
+- Chỉ thử ưu tiên ảnh gốc trên canvas trống khi gói có ít nhất 1.024 tài nguyên, vùng nhìn chứa tối đa 40 JPEG chưa chỉnh, tổng tối đa 3 MiB và 12 triệu pixel. Đọc từ cùng tay cầm ZIP, kiểm tra đường dẫn, CRC và kích thước trước khi gửi. Giữ quy trình mở bình thường nếu có crop, blend, chỉnh ảnh, palette, Section, media khác trong vùng nhìn, lỗi giải mã hoặc vượt ngân sách. Không dùng đường dẫn tạm hay tạo thẻ để vẽ phần xem trước. Thời gian sẵn sàng chỉnh sửa còn phụ thuộc việc xác minh toàn bộ file.
+- Kiểm tra bổ sung `open-uzxhg3be` dùng lệnh mở thực tế rồi gọi Save và Save As khi chỉ có lớp xem trước. Số lệnh ghi gửi xuống backend bằng 0, sau mở có đủ 10.000 thẻ và lease. So lại SHA-256 bản lưu đủ 10.000 ảnh. Fit All ở lượt bổ sung này mất 3.035 ms. Toàn bộ 49 test JS và 118 test Rust đạt, gồm đường mở lỗi và kết quả giải mã đến muộn.
+- Đã loại thử nghiệm gom thư mục tạm. Một lượt đối chứng mất 2.984 ms tới ảnh đầu với cách cũ và 3.031 ms khi gom. Thử 8, 12 và 16 luồng ghi riêng trên cùng 10.000 JPEG lần lượt mất 2,23 / 2,26 / 2,23 giây. Giữ nguyên luồng ghi và cấu trúc gói.
+
 ## R2 · Đo bộ nhớ và hủy tác vụ
 
 ### Kết quả đến muộn

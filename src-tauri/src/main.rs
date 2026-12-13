@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod board_bundle;
+mod board_preview;
 mod board_protection;
 mod board_save;
 mod card_ocr;
@@ -281,7 +282,18 @@ fn board_items(
         .collect())
 }
 
-async fn open_board(app: &AppHandle, state: &Runtime, path: PathBuf) -> Result<Value, String> {
+fn opening_preview(app: &AppHandle, payload: &Value) -> Option<board_preview::Preview> {
+    let request = &payload["preview"];
+    let id = Uuid::parse_str(request["id"].as_str()?).ok()?;
+    let app = app.clone();
+    Some(board_preview::Preview {
+        width: request["width"].as_u64()?.min(16384) as u32,
+        height: request["height"].as_u64()?.min(16384) as u32,
+        send: Box::new(move |images| { let _ = app.emit_to("main", &format!("board-preview-{id}"), images); }),
+    })
+}
+
+async fn open_board(app: &AppHandle, state: &Runtime, path: PathBuf, payload: &Value) -> Result<Value, String> {
     if scene::extension(&path.to_string_lossy()) == "pur" {
         let cache = state.package_cache.clone();
         let (data, directory, skipped) =
@@ -300,11 +312,12 @@ async fn open_board(app: &AppHandle, state: &Runtime, path: PathBuf) -> Result<V
     let source = path.clone();
     let cache = state.package_cache.clone();
     let packages = state.packages.clone();
+    let preview = opening_preview(app, payload);
     let allowed = state.allowed.clone();
     let (data, handle, revision) =
         tauri::async_runtime::spawn_blocking(move || {
             let version = board_save::revision(&source)?.ok_or("Board not found.")?;
-            let (data, handle) = packages.open(&source, &cache, allowed)?;
+            let (data, handle) = packages.open_with_preview(&source, &cache, allowed, preview)?;
             let current = board_save::revision(&source);
             if !matches!(current, Ok(Some(ref token)) if token == &version) {
                 if let Some((id, _)) = handle { let _ = packages.release(id); }
@@ -1134,10 +1147,10 @@ async fn frame_request(
             .pick_file()
             .await
         {
-            Some(file) => open_board(app, state, file.path().to_path_buf()).await,
+            Some(file) => open_board(app, state, file.path().to_path_buf(), &payload).await,
             None => Ok(Value::Null),
         },
-        "open-board" => open_board(app, state, PathBuf::from(input(&payload, "path"))).await,
+        "open-board" => open_board(app, state, PathBuf::from(input(&payload, "path")), &payload).await,
         "release-board-media" => {
             let lease = Uuid::parse_str(input(&payload, "lease")).map_err(err)?;
             let packages = state.packages.clone();

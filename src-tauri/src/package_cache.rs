@@ -68,13 +68,24 @@ impl PackageCache {
         Ok(())
     }
 
-    // Serialize extraction only. Other commands can take I/O guards immediately
-    // while another board is opening on a blocking worker.
-    pub fn open(
+    #[cfg(test)]
+    pub(crate) fn open(
         &self,
         path: &Path,
         root: &Path,
         allowed: Allowed,
+    ) -> Result<(Value, Option<(Uuid, PathBuf)>), String> {
+        self.open_with_preview(path, root, allowed, None)
+    }
+
+    // Serialize extraction only. Other commands can take I/O guards immediately
+    // while another board is opening on a blocking worker.
+    pub fn open_with_preview(
+        &self,
+        path: &Path,
+        root: &Path,
+        allowed: Allowed,
+        preview: Option<crate::board_preview::Preview>,
     ) -> Result<(Value, Option<(Uuid, PathBuf)>), String> {
         let _opening = self.openings.lock().map_err(err)?;
         let prior = {
@@ -88,7 +99,7 @@ impl PackageCache {
                 .cloned()
         };
         let (data, extracted) =
-            board_bundle::open_reusing(path, root, None, prior.as_ref().map(|p| &p.files))?;
+            board_bundle::open_reusing(path, root, None, prior.as_ref().map(|p| &p.files), preview)?;
         let package = extracted.map(|files| {
             prior
                 .filter(|p| Arc::ptr_eq(&p.files, &files))

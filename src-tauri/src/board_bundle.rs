@@ -415,7 +415,7 @@ pub(crate) fn open_items(
     index: Option<usize>,
 ) -> Result<(Value, Option<PathBuf>), String> {
     // A Library insertion has its own lifetime, independent of the open board.
-    let (data, extracted) = open_reusing(path, cache, index, None)?;
+    let (data, extracted) = open_reusing(path, cache, index, None, None)?;
     let path = extracted
         .map(|entry| {
             Arc::into_inner(entry)
@@ -502,6 +502,7 @@ pub(crate) fn open_reusing(
     cache: &Path,
     index: Option<usize>,
     cached: Option<&Arc<Extracted>>,
+    preview: Option<crate::board_preview::Preview>,
 ) -> Result<(Value, Option<Arc<Extracted>>), String> {
     let mut options = File::options();
     options.read(true);
@@ -536,6 +537,9 @@ pub(crate) fn open_reusing(
                     .ok_or("A board item is missing its packaged path.")?,
             )?;
         }
+    }
+    if let Some(preview) = preview {
+        preview.show(&data, &mut zip);
     }
     if index.is_none()
         && let Some(previous) = cached
@@ -721,7 +725,7 @@ mod tests {
         let board = work.path().join("large.frame");
         let cache = tempfile::tempdir().unwrap();
         many_assets(&board, "assets/group/extra.png");
-        let (_, files) = open_reusing(&board, cache.path(), None, None).unwrap();
+        let (_, files) = open_reusing(&board, cache.path(), None, None, None).unwrap();
         let files = files.unwrap();
         for i in 0..160 {
             let file = files.path().join(format!("assets/group/{i}.png"));
