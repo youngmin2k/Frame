@@ -1,4 +1,5 @@
 """Windows-only 32 MP cutout comparison. Requires both verified optional models."""
+import argparse
 import hashlib
 import io
 import json
@@ -36,7 +37,6 @@ def fixtures(home):
         with Image.open(io.BytesIO(data)) as source:
             # Preserve proportions. Pad with edge colors instead of a blank frame.
             photo = source.convert("RGB")
-            photo.thumbnail(size)
             scale = min(size[0] / photo.width, size[1] / photo.height)
             photo = photo.resize((round(photo.width * scale), round(photo.height * scale)))
             dx, dy = size[0] - photo.width, size[1] - photo.height
@@ -119,11 +119,19 @@ def compare(home, binary, target, mode, tiles):
     if len(rows) != 4:
         raise RuntimeError(log)
     for _, name, ms, status in rows:
+        metrics = measure(home, name, target)
         print(json.dumps(dict(mode=mode, tiles=tiles, name=name, ms=float(ms), peakMiB=round(peak/2**20, 1),
-                              status=status, **measure(home, name, target))), flush=True)
+                              status=status, **metrics)), flush=True)
+        if not tiles and (status != "ok" or not metrics):
+            raise AssertionError(f"{mode} failed to recover {name}")
+        if not tiles and name == "soft" and (metrics["maskMAE"] > 10 or metrics["softPixels"] == 0):
+            raise AssertionError("Lost semi-transparent silhouette")
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--whole-only", action="store_true", help="Skip the experimental tile comparison")
+    args = parser.parse_args()
     cache = Path(os.environ["LOCALAPPDATA"]) / "studio.frame.reference/background-removal"
     with tempfile.TemporaryDirectory(dir=ROOT / "out/bench", prefix="cutout-") as tmp:
         home = Path(tmp)
@@ -135,7 +143,7 @@ def main():
         originals = {p: hashlib.sha256(p.read_bytes()).digest() for p in home.glob("*.png")}
         binary = build(home)
         for mode in ("fast", "detailed"):
-            for tiles in (0, 1):
+            for tiles in ((0,) if args.whole_only else (0, 1)):
                 compare(home, binary, target, mode, tiles)
                 for path, digest in originals.items():
                     if hashlib.sha256(path.read_bytes()).digest() != digest:

@@ -18,7 +18,13 @@ Thử nghiệm so một lần chạy toàn ảnh với bốn phần bằng nhau 
 | Detailed toàn ảnh | 17,91 / 13,98 | 7.143 | 0,175 / 0,008 | 57,83 |
 | Detailed chia bốn | 46,28 / 42,84 | 7.302 | 14,116 / 4,091 | 119,24 |
 
-Cả bốn cách đều không tìm được chủ thể của mẫu mà RGB giữ nguyên và hình dạng chỉ thể hiện qua alpha. Không triển khai cách chia này hoặc tăng trần 32 MP. Đỉnh private bytes không đại diện cho dung lượng cài đặt hoặc VRAM.
+Cả bốn cách ban đầu đều không tìm được chủ thể của mẫu mà RGB giữ nguyên và hình dạng chỉ thể hiện qua alpha. Không triển khai cách chia này hoặc tăng trần 32 MP. Đỉnh private bytes không đại diện cho dung lượng cài đặt hoặc VRAM.
+
+### Sửa đầu vào PNG có độ trong suốt
+
+Trước đây model chỉ thấy RGB nên có thể thấy cả màu ẩn, hoặc nhìn thấy một mặt phẳng màu duy nhất. Nay chỉ ở đầu vào model, Frame ghép từng pixel với nền trung tính tương phản trước khi thu nhỏ. Không tạo thêm ảnh RGBA toàn cỡ. Mặt nạ vẫn áp dụng lên ảnh gốc, không thể tăng độ đục của bất kỳ pixel nào. Ảnh đục hoàn toàn dùng nguyên phép thu nhỏ cũ.
+
+Chạy lại `python -B scripts/bench/cutout.py --whole-only` trên cả tám trường hợp. Hai model đều tìm được hình bán trong suốt 32 MP, Fast mất 2,06 giây và Detailed mất 13,93 giây. Sai số tuyệt đối trung bình trên viền lần lượt 7,19 và 3,67 trên thang 255, toàn mặt nạ là 0,254 và 0,129. SHA-256 đầu vào không đổi. Mẫu nền gần màu vẫn còn sai số viền 89,00 và 57,83. Đỉnh private bytes vẫn cao, 775 và 7.146 MiB. Qua 129/129 kiểm thử Rust gồm kiểm tra thay RGB ẩn, giữ nguồn và so đường xử lý ảnh đục.
 
 ## R9 · Tích hợp Windows tại dc3f707
 

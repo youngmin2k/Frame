@@ -437,6 +437,53 @@ fn unpack_runtime(wheel: NamedTempFile, runtime: &Path) -> Result<(), String> {
     Ok(())
 }
 
+// The models only see RGB. Hidden PNG colors must not bleed into the downsample
+// or erase an outline expressed entirely by alpha. Composite on read so the
+// original pixels remain available for the final mask without a second canvas.
+struct ModelView<'a> {
+    image: &'a RgbaImage,
+    matte: u16,
+}
+
+impl image::GenericImageView for ModelView<'_> {
+    type Pixel = image::Rgba<u8>;
+
+    fn dimensions(&self) -> (u32, u32) {
+        self.image.dimensions()
+    }
+
+    fn get_pixel(&self, x: u32, y: u32) -> Self::Pixel {
+        let mut pixel = *self.image.get_pixel(x, y);
+        let a = u16::from(pixel[3]);
+        if a < 255 {
+            let background = (255 - a) * self.matte + 127;
+            for channel in &mut pixel.0[..3] {
+                *channel = ((u16::from(*channel) * a + background) / 255) as u8;
+            }
+            pixel[3] = 255;
+        }
+        pixel
+    }
+}
+
+fn model_input(image: &RgbaImage, side: u32) -> RgbaImage {
+    if image.pixels().all(|pixel| pixel[3] == 255) {
+        return image::imageops::resize(image, side, side, FilterType::Triangle);
+    }
+    // Pick a contrasting neutral background from visible colors only.
+    let mut brightness = 0i64;
+    let stride = (image.as_raw().len() / 4 / 65_536).max(1);
+    for pixel in image.pixels().step_by(stride) {
+        let [r, g, b, a] = pixel.0.map(i64::from);
+        brightness += a * (r + 2 * g + b - 4 * 128);
+    }
+    let view = ModelView {
+        image,
+        matte: if brightness < 0 { 240 } else { 24 },
+    };
+    image::imageops::resize(&view, side, side, FilterType::Triangle)
+}
+
 fn segment(
     engine: &mut Engine,
     runtime: &Path,
@@ -481,7 +528,7 @@ fn segment(
         .ok_or("The background removal model is unavailable.")?;
     let side = mode.size();
     let area = side * side;
-    let resized = image::imageops::resize(&image, side as u32, side as u32, FilterType::Triangle);
+    let resized = model_input(&image, side as u32);
     let mut input = vec![0.0; area * 3];
     let mean = [0.485, 0.456, 0.406];
     let std = [0.229, 0.224, 0.225];
@@ -570,6 +617,37 @@ fn save_output(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn model_ignores_hidden_colors_and_preserves_source_alpha() {
+        for tone in [0, 24, 128, 240, 255] {
+            let image = RgbaImage::from_fn(4, 4, |x, _| {
+                image::Rgba([tone, tone, tone, [0, 0, 128, 255][x as usize]])
+            });
+            let mut other = image.clone();
+            for pixel in other.pixels_mut().filter(|p| p[3] == 0) {
+                pixel.0 = [255 - tone, 255, 0, 0];
+            }
+            let original = image.clone();
+            let input = model_input(&image, 4);
+            assert_eq!(input.get_pixel(3, 0)[0], tone);
+            assert!(input.get_pixel(0, 0)[0].abs_diff(tone) > 90);
+            assert_eq!(input.get_pixel(2, 0)[3], 255);
+            for size in [2, 4, 8] {
+                assert_eq!(model_input(&image, size), model_input(&other, size));
+            }
+            assert_eq!(image, original);
+        }
+    }
+
+    #[test]
+    fn opaque_model_input_keeps_previous_resampling() {
+        let image = RgbaImage::from_fn(32, 17, |x, y| image::Rgba([x as u8, y as u8, 123, 255]));
+        assert_eq!(
+            model_input(&image, 9),
+            image::imageops::resize(&image, 9, 9, FilterType::Triangle)
+        );
+    }
 
     #[test]
     #[ignore = "allocates full 32 MP images"]

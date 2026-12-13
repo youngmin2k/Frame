@@ -1,5 +1,9 @@
 # Windows native benchmark
 
+Run `python -B scripts/bench/cutout.py --whole-only` to check both optional models on four 32 MP inputs. Install both models through Frame first. The script verifies copies of the models and runtime, downloads two hash-pinned public photos from scikit-image, and generates two synthetic cases. It checks source hashes and transparent edges. Omit `--whole-only` to also compare four overlapping tiles. Allow at least 8 GiB of free memory for Detailed. The script removes its temporary checkout, masks and inputs on exit.
+
+Use `python -B scripts/bench/save_stages.py --repeat 3` to profile the large board. Each save writes two records in `save-timing.jsonl`. The first measures preparation, packaging, disk sync and verification. The second measures version capture and replacement. The probe times the existing operations, including full sync and verification. As with the main runner, use `events.jsonl` for end-to-end timings.
+
 Run `python -B scripts/bench/library_visual.py --count 100` for a cold analysis, board move, unchanged restart, source replacement and manual rebuild. Use `--count 10000` or `--count 50000` to time the first three phases on 100-card archives. All launches use separate processes and the same test WebView2 folder. The 64 × 40 JPEGs are synthetic. The probe counts analysis requests and samples independently of the seven visible thumbnails.
 
 Run `python -B scripts/bench/windows_interactions.py` after building the UI to exercise a custom shortcut, synthetic Vietnamese composition, note and website focus, and real Open/Save dialogs above a pinned test window. Requires Pillow. The script captures only the benchmark window at 520 × 440 and 1366 × 768. Inspect its eight PNGs for clipping. Both dialogs are cancelled after checking their owner and Z order. No path returned by either dialog can be used. The keyboard events and website transport are simulated.
