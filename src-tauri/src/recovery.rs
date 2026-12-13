@@ -9,7 +9,7 @@ use std::{
         Mutex,
         atomic::{AtomicBool, Ordering},
     },
-    time::{SystemTime, UNIX_EPOCH},
+    time::UNIX_EPOCH,
 };
 use tempfile::{Builder, NamedTempFile};
 use uuid::Uuid;
@@ -22,7 +22,7 @@ struct SourceFile {
     path: PathBuf,
     name: String,
     bytes: u64,
-    modified: Option<SystemTime>,
+    revision: String,
 }
 
 struct Retained {
@@ -55,12 +55,13 @@ fn layout(path: &Path) -> Result<Vec<SourceFile>, String> {
     board_bundle::media_layout(path)?
         .into_iter()
         .map(|(path, name)| {
-            let meta = fs::metadata(&path).map_err(err)?;
+            let file = File::open(&path).map_err(err)?;
+            let (revision, bytes) = crate::board_save::file_revision(&file)?;
             Ok(SourceFile {
                 path,
                 name,
-                bytes: meta.len(),
-                modified: meta.modified().ok(),
+                bytes,
+                revision,
             })
         })
         .collect()
@@ -143,6 +144,9 @@ impl Recovery {
             .and_then(Value::as_array_mut)
             .ok_or("Invalid board.")?;
         let mut used = HashSet::new();
+        // Do not advance the retained-media cache before the manifest commits.
+        // A failed write must leave subsequent retries on the last good draft.
+        let mut pending = HashMap::new();
         let mut paths = HashMap::<PathBuf, Option<String>>::new();
         for element in elements {
             if board_bundle::external_reference(element) {
@@ -162,9 +166,14 @@ impl Recovery {
                                     board_bundle::asset_name(&format!("{prefix}/{}", file.name))?;
                                 copy_file(&file.path, &self.current.join(name), file.bytes)?;
                             }
+                            if layout(&source)? != files {
+                                return Err(
+                                    "Media changed while creating recovery data. Try again.".into(),
+                                );
+                            }
                             let name =
                                 format!("{prefix}/{}", files.first().ok_or("Missing media.")?.name);
-                            cache.insert(
+                            pending.insert(
                                 source.clone(),
                                 Retained {
                                     directory: id,
@@ -175,7 +184,10 @@ impl Recovery {
                         }
                     }
                 }
-                let result = cache.get(&source).map(|asset| asset.name.clone());
+                let result = pending
+                    .get(&source)
+                    .or_else(|| cache.get(&source))
+                    .map(|asset| asset.name.clone());
                 paths.insert(source.clone(), result.clone());
                 result
             };
@@ -192,6 +204,7 @@ impl Recovery {
         .map_err(err)?;
         temp.as_file().sync_all().map_err(err)?;
         temp.persist(self.current.join(SNAPSHOT)).map_err(err)?;
+        cache.extend(pending);
         cache.retain(|source, _| used.contains(source));
         let live: HashSet<_> = cache
             .values()
@@ -316,6 +329,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn replaced_media_with_same_length_and_timestamp_refreshes_recovery() {
+        let root = tempfile::tempdir().unwrap();
+        let clip = root.path().join("clip.mp4");
+        fs::write(&clip, b"first").unwrap();
+        let timestamp = clip.metadata().unwrap().modified().unwrap();
+        let allowed = HashSet::from([clip.clone()]);
+        let board = json!({"elements":[{"type":"video","path":clip}]});
+        let writer = Recovery::new(root.path()).unwrap();
+        writer.write(board.clone(), "Draft", &allowed).unwrap();
+        fs::rename(&clip, root.path().join("original.mp4")).unwrap();
+        fs::write(&clip, b"other").unwrap();
+        File::options()
+            .write(true)
+            .open(&clip)
+            .unwrap()
+            .set_modified(timestamp)
+            .unwrap();
+        assert_eq!(timestamp, clip.metadata().unwrap().modified().unwrap());
+        writer.write(board, "Updated", &allowed).unwrap();
+        drop(writer);
+        fs::remove_file(&clip).unwrap();
+        let reader = Recovery::new(root.path()).unwrap();
+        let drafts = reader.list().unwrap();
+        let id = Uuid::parse_str(drafts[0]["id"].as_str().unwrap()).unwrap();
+        let (restored, dir) = reader.restore(id, root.path()).unwrap();
+        assert_eq!(
+            fs::read(dir.join(restored["elements"][0]["path"].as_str().unwrap())).unwrap(),
+            b"other"
+        );
+    }
+
+    #[test]
     fn failed_media_write_preserves_last_good_draft_and_allows_retry() {
         let profile = tempfile::tempdir().unwrap();
         let workspace = tempfile::tempdir().unwrap();
@@ -385,7 +430,9 @@ mod tests {
         let asset = saved["scene"]["elements"][0]["path"].as_str().unwrap();
         assert_eq!(fs::read(writer.current.join(asset)).unwrap(), bytes);
         let (board, copy) = board_bundle::open(&target, root).unwrap();
-        let media = copy.unwrap().join(board["elements"][0]["path"].as_str().unwrap());
+        let media = copy
+            .unwrap()
+            .join(board["elements"][0]["path"].as_str().unwrap());
         assert_eq!(fs::read(media).unwrap(), bytes);
     }
 

@@ -444,6 +444,7 @@
     const source = boardPath, lease = packageLease;
     const camera = { ...view };
     const x = original.x;
+    const refs = items.slice(0, 4).map(itemState);
     const first = historyState();
     original.x += 5;
     changed(first);
@@ -452,11 +453,22 @@
       await run('new');
       check(items.length === 0 && !undoStack.length && boardTabs.count === i + 1, 'New tab not empty');
       const before = historyState();
-      addItem({ ...itemState(original), x: i * 100 });
+      for (const [n, ref] of refs.entries()) {
+        addItem({ ...ref, x: i * 100 + (n % 2) * 240, y: n < 2 ? 20 : 280 });
+      }
       view.x = 35 * i;
       changed(before);
     }
     check(clip.media.paused && !clip.node.isConnected, 'Background decoder remained active');
+    await api.versions('storage-clear', source);
+    const verifyMixed = i => {
+      check(items.length === refs.length && items.every((item, n) =>
+        item.type === refs[n].type && item.path === refs[n].path && item.x === i * 100 + (n % 2) * 240),
+        'Media, order or geometry changed across tabs');
+      const saved = sceneSnapshot().elements[3];
+      check(JSON.stringify(saved.videoNotes) === JSON.stringify(refs[3].videoNotes) &&
+        JSON.stringify(saved.loopPairs) === JSON.stringify(refs[3].loopPairs), 'Video annotations changed');
+    };
     const closing = run('close');
     await until(() => element('close-boards').open, 'Missing multi-tab confirmation');
     element('close-boards').close('cancel');
@@ -464,11 +476,17 @@
     check(boardTabs.count === 5 && revision !== savedRevision, 'Cancelled window close lost tabs');
     for (let i = 4; i > 0; i--) {
       await run('switch-tab', i);
-      check(items.length === 1 && items[0].x === i * 100 && view.x === i * 35, 'Wrong tab or camera');
+      verifyMixed(i);
+      check(view.x === i * 35, 'Wrong tab camera');
+      await until(() => items[0].media.naturalWidth, 'Missing tab image ' + i);
+      await until(() => items[3].videoVisible, 'Tab video outside viewport ' + i);
+      setSelection([items[3]]);
+      await until(() => items[3].media.currentTime > 0 && !items[3].media.paused, 'Missing tab video ' + i);
+      setSelection([]);
       await run('undo');
       check(!items.length && revision === savedRevision, 'Undo crossed board boundaries');
       await run('redo');
-      check(items.length === 1 && items[0].x === i * 100, 'Redo crossed board boundaries');
+      verifyMixed(i);
       await run('undo');
       await run('close-tab');
     }
@@ -481,7 +499,7 @@
     check(items[0].x === x, 'Original history lost');
     await until(() => items[3].media.readyState >= 1 && items[0].media.naturalWidth, 'Original media not restored');
     setSelection([]);
-    await log('tabs', { count: 5, cancelClose: true, history: true, media: true });
+    await log('tabs', { count: 5, mixedCardsPerTab: refs.length, cacheCleared: true, cancelClose: true, history: true, media: true });
   }
 
   async function checkMixedBoard() {

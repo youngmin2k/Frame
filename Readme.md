@@ -35,6 +35,7 @@ Bộ ảnh trên canvas trống được tạo bằng [Supply UI Patterns](https
 - Trong bản chia sẻ, các tệp ảnh, video và audio trùng dữ liệu cùng định dạng sẽ dùng chung một bản lưu. Mọi thẻ vẫn giữ vị trí và ghi chú riêng. Các bản Frame cũ có thể hiển thị tên file chung của các thẻ trùng.
 - Mở **Prepare for sharing…** để kiểm tra dung lượng dự kiến, xem nguồn nào cần Internet và lưu tệp mới. **Check links** liên hệ trực tiếp nguồn công khai khi bạn yêu cầu. **Download originals** chỉ tải media trực tiếp tương thích, tối đa 512 MiB mỗi tệp. **Relink** thay nguồn tải cho các thẻ cùng liên kết trong bản sao, giữ link bài gốc. **Add previews** dùng hình đang tải được trên canvas. Với video, đây chỉ là ảnh tĩnh.
 - **Board Health** liệt kê tệp thiếu và texture FBX không có sẵn. Dùng **Relink in folder…** để tìm lại tệp. **Versions & storage** quản lý lịch sử trên máy, độc lập với bản sao gửi đi.
+- Khi chia sẻ, Frame có thể gộp dữ liệu trùng nhau và giữ tên riêng của từng thẻ. Frame 2.9.38 có thể hiện một tên chung và bỏ tên riêng khi lưu lại. Nếu cần chỉnh trên bản cũ, dùng **Save As** để giữ nguyên file nhận được.
 - Với PureRef, dùng **Save As → Legacy PureRef scene (.pur)** và nhúng ảnh trước khi nhập. Frame đọc bố cục ảnh nhúng 1.10 và 1.11, giữ crop chữ nhật, xoay, lật và thứ tự lớp trong giới hạn hỗ trợ. Ghi chú, nhóm và tệp liên kết ngoài không chuyển sang Frame. Lưu kết quả dưới dạng .frame.
 
 ## Trên canvas

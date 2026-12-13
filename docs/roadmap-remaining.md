@@ -8,7 +8,7 @@ Mục tiêu là mở board lớn nhanh hơn, chuyển tab và đóng media mà k
 
 | Đợt | Roadmap gốc | Phần còn lại | Trạng thái |
 |---|---|---|---|
-| R1 | F01–F07, F21–F22 | Bảo vệ dữ liệu qua nhiều cửa sổ, phiên và phiên bản | Cần kiểm tra bổ sung |
+| R1 | F01–F07, F21–F22 | Bảo vệ dữ liệu qua nhiều cửa sổ, phiên và phiên bản | [Đã kiểm tra trên Windows](roadmap-validation.md) |
 | R2 | F12, F14–F15 | Vòng đời video, bộ nhớ và hủy tác vụ | Đã có số đo ban đầu |
 | R3 | F02, F13 | Mở board lớn và hiển thị ảnh đầu | Đã xác định bước chiếm nhiều thời gian |
 | R4 | F08–F10 | Chia sẻ offline, đóng gói và sửa nguồn | Đã có chức năng, thiếu kiểm chứng đầu cuối |
@@ -24,9 +24,9 @@ Làm R1 trước các thay đổi đường mở và lưu. R2 và R3 đo riêng 
 
 ### R1 · Giữ nguyên dữ liệu người dùng
 
-- [ ] Dùng file tổng hợp và profile riêng. Kiểm tra hai tiến trình cùng lưu, Save As trùng đích, hủy giữa Save all, lỗi ghi giữa chừng và khôi phục sau khi tiến trình thử bị ngắt. Xác minh bản tốt gần nhất, trạng thái chưa lưu và khả năng lưu thành bản sao.
-- [ ] Dọn cache khi hai cửa sổ đang đọc, copy, export và lưu. Mở lại Versions, Recovery, bản ghim và năm tab hỗn hợp. Đối chiếu SHA-256, tên tài nguyên, hình học, layer, crop, Section, nhóm, loop, note và liên kết.
-- [ ] Mở bản sao bằng v2.9.38 rồi lưu lại và so với bản mới. Ghi rõ trường có thể mất như tên riêng của tài nguyên trùng. Thêm cảnh báo hoặc đường lưu bản sao nếu có nguy cơ mất dữ liệu. Tách lỗi mô phỏng khỏi thử ổ vật lý và cloud thật.
+- [x] Dùng file tổng hợp và profile riêng. Kiểm tra hai tiến trình cùng lưu, Save As trùng đích, hủy giữa Save all, lỗi ghi giữa chừng và khôi phục sau khi tiến trình thử bị ngắt. Xác minh bản tốt gần nhất, trạng thái chưa lưu và khả năng lưu thành bản sao.
+- [x] Dọn cache khi hai cửa sổ đang đọc, copy, export và lưu. Mở lại Versions, Recovery, bản ghim và năm tab hỗn hợp. Đối chiếu SHA-256, tên tài nguyên, hình học, layer, crop, Section, nhóm, loop, note và liên kết.
+- [x] Mở bản sao bằng v2.9.38 rồi lưu lại và so với bản mới. Ghi rõ trường có thể mất như tên riêng của tài nguyên trùng. Thêm cảnh báo hoặc đường lưu bản sao nếu có nguy cơ mất dữ liệu. Tách lỗi mô phỏng khỏi thử ổ vật lý và cloud thật.
 
 ### R2 · Bộ nhớ, video và tác vụ nền
 

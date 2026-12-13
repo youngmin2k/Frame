@@ -1,0 +1,239 @@
+//! Run the commit lock, cache leases and draft ownership in independent OS
+//! processes. Only the synthetic worker exits without running destructors.
+use super::*;
+use crate::{
+    package_cache::{Allowed, PackageCache},
+    recovery::Recovery,
+    versions::Versions,
+};
+use serde_json::json;
+use std::{
+    process::{Command, Stdio},
+    time::{Duration, Instant},
+};
+use uuid::Uuid;
+
+const WORKER: &str = "FRAME_TEST_SAVE_WORKER";
+const MEDIA: &[u8] = b"synthetic shared clip";
+
+#[cfg(windows)]
+#[test]
+fn lost_access_to_second_asset_keeps_previous_archive_and_allows_retry() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let file = root.join("board.frame");
+    let clip = root.join("clip.mp4");
+    let second = root.join("second.mp4");
+    fs::write(&clip, MEDIA).unwrap();
+    fs::write(&second, b"additional footage").unwrap();
+    let allowed = HashSet::from([clip.clone(), second.clone()]);
+    board_bundle::save(&file, scene(&clip, "old"), &allowed).unwrap();
+    let old = fs::read(&file).unwrap();
+    let version = revision(&file).unwrap();
+    let mut edited = scene(&clip, "new");
+    edited["elements"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"type":"video","path":second}));
+    let lock = File::options()
+        .read(true)
+        .share_mode(0)
+        .open(&second)
+        .unwrap();
+    let result = save(root, &file, version.as_deref(), edited.clone(), &allowed);
+    drop(lock);
+    // This error originates in write_asset, after the first asset was streamed.
+    assert!(
+        matches!(result, Err(e) if e.starts_with("Could not include ") && e.contains("second.mp4"))
+    );
+    assert_eq!(fs::read_dir(root).unwrap().count(), 3);
+    assert_eq!(fs::read(&file).unwrap(), old);
+    assert_eq!(revision(&file).unwrap(), version);
+    assert!(matches!(
+        save(root, &file, version.as_deref(), edited, &allowed).unwrap(),
+        Outcome::Saved(_, None)
+    ));
+    let (board, folder) = board_bundle::open(&file, root).unwrap();
+    assert_eq!(board["elements"][1]["path"], "new");
+    let path = board["elements"][2]["path"].as_str().unwrap();
+    assert_eq!(
+        fs::read(folder.unwrap().join(path)).unwrap(),
+        b"additional footage"
+    );
+}
+
+fn scene(path: &Path, label: &str) -> Value {
+    json!({"format":"frame", "version":1, "elements":[
+        {"type":"video","path":path,"loopPairs":[[1,3]],"videoNotes":[{"time":2,"text":"nhịp"}],
+         "sourceUrl":"https://example.org/post/123","x":-30,"y":90,"groupId":"g","sectionId":"s"},
+        {"type":"text","path":label}
+    ]})
+}
+
+fn check_copy(root: &Path, path: &Path, label: &str) {
+    let (mut data, folder) = board_bundle::open(path, root).unwrap();
+    let rel = &mut data["elements"][0]["path"];
+    let media = folder.unwrap().join(rel.as_str().unwrap());
+    assert_eq!(fs::read(&media).unwrap(), MEDIA);
+    assert_eq!(media.file_name().unwrap(), "clip.mp4");
+    *rel = json!(media);
+    data.as_object_mut().unwrap().remove("packageVersion");
+    assert_eq!(data, scene(&media, label));
+}
+
+fn worker(root: &Path, name: &str) {
+    assert!(matches!(name, "left" | "right" | "interrupted"));
+    let source = root.join("board.frame");
+    let target = root.join("target.frame");
+    let expected = revision(&target).unwrap();
+    let cache = PackageCache::default();
+    let allowed = Allowed::default();
+    let (data, lease) = cache.open(&source, root, allowed.clone()).unwrap();
+    let (id, dir) = lease.unwrap();
+    let path = dir.join(data["elements"][0]["path"].as_str().unwrap());
+    let permitted = HashSet::from([path.clone()]);
+    *allowed.lock().unwrap() = permitted.clone();
+    let draft = Recovery::new(root).unwrap();
+    let edited = scene(&path, name);
+    draft.write(edited.clone(), name, &permitted).unwrap();
+    let saving = cache.borrow_active().unwrap();
+    if name == "left" {
+        cache.pin(&path);
+    }
+    cache.clear_warm().unwrap();
+    cache.release(id).unwrap();
+    let staged = board_bundle::stage(&target, edited.clone(), &permitted).unwrap();
+    if name == "interrupted" {
+        // Simulate abrupt exit after staging, before replacement or draft cleanup.
+        std::process::exit(17);
+    }
+    fs::write(root.join(name), b"ready").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !root.join("go").exists() {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    match commit(root, &target, expected.as_deref(), staged).unwrap() {
+        Outcome::Saved(_, None) => (),
+        Outcome::Conflict => {
+            assert!(matches!(
+                save(root, &root.join("copy.frame"), None, edited, &permitted).unwrap(),
+                Outcome::Saved(_, None)
+            ));
+        }
+        Outcome::Saved(_, Some(message)) => panic!("{message}"),
+    }
+    draft.close().unwrap();
+    drop(saving);
+    if name == "left" {
+        assert_eq!(fs::read(&path).unwrap(), MEDIA);
+        assert!(allowed.lock().unwrap().contains(&path));
+    } else {
+        assert!(!dir.exists());
+    }
+}
+
+#[test]
+fn competing_windows_and_interrupted_save() {
+    if let Ok(name) = std::env::var(WORKER) {
+        let root = std::env::current_dir().unwrap();
+        assert!(root.join("synthetic-save-test").is_file());
+        return worker(&root, &name);
+    }
+    for overwrite in [false, true] {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path();
+        fs::write(root.join("synthetic-save-test"), b"").unwrap();
+        let source = root.join("board.frame");
+        let target = root.join("target.frame");
+        let media = root.join("clip.mp4");
+        fs::write(&media, MEDIA).unwrap();
+        board_bundle::save(
+            &source,
+            scene(&media, "initial"),
+            &HashSet::from([media.clone()]),
+        )
+        .unwrap();
+        fs::remove_file(media).unwrap();
+        let original = fs::read(&source).unwrap();
+        let spawn = |name: &str| {
+            Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "board_save::process_tests::competing_windows_and_interrupted_save",
+                    "--nocapture",
+                ])
+                .env(WORKER, name)
+                .current_dir(root)
+                .stdout(Stdio::null())
+                .spawn()
+                .unwrap()
+        };
+        let observer = Recovery::new(root).unwrap();
+        if overwrite {
+            fs::copy(&source, &target).unwrap();
+            assert_eq!(spawn("interrupted").wait().unwrap().code(), Some(17));
+            assert_eq!(fs::read(&target).unwrap(), original);
+            let drafts = observer.list().unwrap();
+            assert_eq!(drafts.len(), 1);
+            let id = Uuid::parse_str(drafts[0]["id"].as_str().unwrap()).unwrap();
+            let (data, dir) = observer.restore(id, root).unwrap();
+            assert_eq!(data["elements"][1]["path"], "interrupted");
+            assert_eq!(
+                fs::read(dir.join(data["elements"][0]["path"].as_str().unwrap())).unwrap(),
+                MEDIA
+            );
+            observer.discard(id).unwrap();
+        }
+        let mut children = ["left", "right"].map(spawn);
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while !root.join("left").exists() || !root.join("right").exists() {
+            assert!(Instant::now() < deadline);
+            assert!(children.iter_mut().all(|c| c.try_wait().unwrap().is_none()));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(observer.list().unwrap().is_empty());
+        fs::write(root.join("go"), b"").unwrap();
+        for child in &mut children {
+            assert!(child.wait().unwrap().success());
+        }
+        let data = board_bundle::manifest(&target).unwrap().0;
+        let winner = data["elements"][1]["path"].as_str().unwrap();
+        let loser = match winner {
+            "left" => "right",
+            "right" => "left",
+            _ => panic!("neither writer won"),
+        };
+        check_copy(root, &target, winner);
+        check_copy(root, &root.join("copy.frame"), loser);
+        assert_eq!(fs::read(&source).unwrap(), original);
+        assert!(observer.list().unwrap().is_empty());
+        let mut versions = Versions::open(root).unwrap();
+        let list = versions
+            .info(&target, "version-list", &Value::Null)
+            .unwrap();
+        assert_eq!(
+            list["versions"].as_array().unwrap().len(),
+            usize::from(overwrite)
+        );
+        if overwrite {
+            let id = list["versions"][0]["id"].as_str().unwrap();
+            versions
+                .info(&target, "version-pin", &json!({"id":id,"pinned":true}))
+                .unwrap();
+            drop(versions);
+            let mut reopened = Versions::open(root).unwrap();
+            let list = reopened
+                .info(&target, "version-list", &Value::Null)
+                .unwrap();
+            assert_eq!(list["versions"][0]["pinned"], true);
+            let (data, dir) = reopened.restore(&target, id, root).unwrap();
+            assert_eq!(data["elements"][1]["path"], "initial");
+            assert_eq!(
+                fs::read(dir.join(data["elements"][0]["path"].as_str().unwrap())).unwrap(),
+                MEDIA
+            );
+        }
+    }
+}

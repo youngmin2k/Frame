@@ -64,13 +64,14 @@ pub fn revision(path: &Path) -> Result<Option<String>, String> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("Cannot check the board on disk: {e}")),
     };
+    file_revision(&file).map(|(revision, _)| Some(revision))
+}
+
+pub(crate) fn file_revision(file: &File) -> Result<(String, u64), String> {
     let meta = file.metadata().map_err(err)?;
     let modified = meta.modified().map_err(err)?;
-    Ok(Some(format!(
-        "{}:{}:{modified:?}",
-        identity(&file)?,
-        meta.len()
-    )))
+    let size = meta.len();
+    Ok((format!("{}:{size}:{modified:?}", identity(file)?), size))
 }
 
 pub fn check_space(required: u64, available: Option<u64>) -> Result<(), String> {
@@ -184,6 +185,10 @@ fn commit(
     let current = revision(target)?.ok_or("Could not verify the saved board. Save a copy.")?;
     Ok(Outcome::Saved(current, warning))
 }
+
+#[cfg(test)]
+#[path = "board_save_process_tests.rs"]
+mod process_tests;
 
 #[cfg(test)]
 mod tests {

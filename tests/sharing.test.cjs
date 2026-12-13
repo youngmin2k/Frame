@@ -8,6 +8,18 @@ const { createSharePlan, attachShareOriginal, shareCounts } = vm.runInNewContext
   source + '\n;({createSharePlan, attachShareOriginal, shareCounts})', { structuredClone, URL });
 const link = card => card.sourceUrl || card.path;
 
+test('sharing warns about old filenames only for aliases or matching candidates', () => {
+  const warn = vm.runInNewContext(source + '\n;mayShareFilenames');
+  const a = { type: 'image', path: 'C:\\refs\\bird.JPG' };
+  const b = { type: 'image', path: 'D:/shots/still.jpg' };
+  const local = [a, b].map(({path}) => ({path, bytes: 500}));
+  assert.equal(warn([a, b], local), true);
+  assert.equal(warn([a, a], local), false);
+  assert.equal(warn([a, {...b, type: 'file'}], local), false);
+  assert.equal(warn([a, b], [local[0], {...local[1], bytes: 499}]), false);
+  assert.equal(warn([{...a, assetLabel:'bird-copy.JPG'}], []), true);
+});
+
 test('sharing preserves the current scene, per-card metadata, source links and layer order', () => {
   const scene = { sections: [{ name: 'Motion' }], elements: [
     { type: 'text', path: 'https://example.org/plain-text' },

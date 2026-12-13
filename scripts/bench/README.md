@@ -1,5 +1,9 @@
 # Windows native benchmark
 
+Run `python -B scripts/bench/windows_pair.py` after building the UI to start two Tauri windows against the same synthetic source, profile, storage root and save target. The test uses independent WebView2 data folders. It replaces only the final Windows clipboard write with a file sink for each worker. This tests the serialization, media lifetime and access after idle cleanup without changing the user's clipboard.
+
+For a cross-version check, build the UI and run `python -B scripts/bench/compatibility.py` on Windows with the v2.9.38 commit available locally. The script uses a Git archive of the pinned commit and that revision's isolation harness. It builds two benchmark binaries with separate profiles. It sends eight synthetic cards through the current build, v2.9.38 and the current build again, checking media hashes and scene data after each save. The older build is expected to drop the separate filename on a shared asset. No installed Frame profile or original board is used.
+
 The 100 case also creates two synthetic legacy scenes. It checks original bytes, detached saves, history preview and Library queries. The mixed case switches between five board tabs. These extra probes run after the initial navigation measurements.
 
 For video durability, use `python -B scripts/bench/run.py --cases 1080p --soak-minutes 60` and then `python -B scripts/bench/soak_report.py out/bench/run-...` with the exact printed directory. Run again with 480 minutes for the overnight test. Each cycle starts players, checks release, closes the scene and waits before reopening. This exercises repeated setup and teardown rather than continuous playback. The report aggregates all cycles. System GPU and VRAM include other processes. CPU seconds are sampled cumulative totals of live processes. Keep the desktop awake, visible and unlocked for valid timings.

@@ -48,6 +48,22 @@ function shareCounts(plan) {
   return { online, preview, embedded: plan.copy.elements.length - online - preview };
 }
 
+// A size match is only a candidate. The native save still verifies equal
+// payloads by SHA-256 before storing them under a shared filename.
+function mayShareFilenames(cards, local) {
+  if (cards.some(card => card.assetLabel)) return true;
+  const sizes = new Map(local.map(file => [file.path, file.bytes]));
+  const names = new Map();
+  for (const { type, path } of cards) {
+    if (!sizes.has(path) || !['image', 'audio', 'video'].includes(type)) continue;
+    const name = path.split(/[\\/]/).pop();
+    const key = [type, sizes.get(path), name.split('.').pop().toLowerCase()].join('/');
+    if (names.has(key) && names.get(key) !== name) return true;
+    names.set(key, name);
+  }
+  return false;
+}
+
 async function captureSharePreview(item) {
   // Only use already loaded pixels. Do not spin up a browser or a decoder
   // for every embedded player in a large selection.
@@ -161,8 +177,14 @@ function createSharingPanel(dialog, { api, getItems, getPath, snapshot, sourceLi
     const { online, preview } = shareCounts(plan);
     if (plan.missing) status('Relink missing files in Board Health before saving a copy', true);
     else if (plan.textures) status(plan.textures + ' missing FBX textures · affected surfaces will appear gray', true);
-    else if (online || preview) status('Some originals still need an internet connection');
-    else status('All cards have local content. Your working board stays unchanged.');
+    else {
+      const availability = online || preview ? 'Some originals still need an internet connection' :
+        'All cards have local content';
+      const hint = mayShareFilenames(plan.copy.elements, report.local || []) ?
+        'Older versions may show one filename for identical files. Edit a copy to keep the original names.' :
+        'Your working board stays unchanged.';
+      status(availability + '. ' + hint);
+    }
   }
 
   async function work(plan, mode, row) {
