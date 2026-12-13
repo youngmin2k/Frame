@@ -11,6 +11,12 @@
 
 - **Vẽ.** Tách `drawing.js` sau khi kiểm tra nét ở zoom 12,5%, 100% và 400%, nhận diện hình cũ, hình bo góc chỉ có fill, bỏ qua thẻ ẩn khi tẩy. Tổng cộng 70 ca JS qua. Chạy native `--cases 100 mixed` (`run-7bfv4et3`) vẽ hình chữ nhật bo góc, đối chiếu RGBA 139/92/246/255 tại tâm, quét tẩy qua Path2D và Undo hai lần. Snapshot sau cùng khớp trước khi vẽ. Xác minh 228 thẻ, thời gian lưu 23,2 và 30,6 ms. Bài thử gọi hàm xử lý trực tiếp trong WebView2.
 
+### Cửa sổ và điều khiển
+
+- `python -B scripts/bench/windows_interactions.py`, `interaction-qysoq0x5`, Windows WebView2 158, DPI 100%. Chụp lại bằng PrintWindow sau khi phát hiện BitBlt chỉ lấy nền. Xem tám ảnh thật gồm Home, một ảnh được chọn, Find và Keyboard shortcuts ở 520 × 440 và 1366 × 768. Không thấy nút bị cắt hoặc đè nhau. Ở 520 px, Crop và Adjust thu về icon, Actions vẫn có nhãn, danh sách phím tắt cuộn riêng. Chưa thử màn hình DPI khác. Không đổi giao diện.
+- Lặp hai lần ghim thật và mở cả Open board lẫn Save board. Kiểm tra HWND thuộc đúng tiến trình, Frame là cửa sổ cha bị vô hiệu hóa, dialog nằm trước cửa sổ cha theo thứ tự Z. Đóng bằng WM_CLOSE và kiểm tra pin vẫn bật. Trong bản thử, kể cả lỡ chọn file cũng không đọc hoặc ghi đường dẫn trả về.
+- Phím tắt Pen tùy chỉnh Ctrl+Alt+K hoạt động trên canvas, không kích hoạt khi gõ note hoặc tương tác website. Dùng CompositionEvent và KeyboardEvent để thử chuỗi “Phối cảnh ánh sáng – đường phố”, Enter lúc đang ghép chữ và Ctrl+Enter khi nhập xong. Website dùng bộ điều khiển thật với phiên mạng giả, kiểm tra Escape trả focus. Chưa thay cho bộ gõ Windows thật, website ngoài, trình chiếu theo Section, phím nóng toàn hệ thống và bấm khay thật.
+
 ## R4 · Bản chia sẻ
 
 - Chạy `python -B scripts/bench/share_offline.py --large` trên Windows, thư mục thử `offline-wgjt04vi`. Hai tiến trình Tauri dùng profile riêng. Tải JPEG qua máy chủ HTTP kiểm thử, đóng máy chủ, chuyển profile, cache WebView2 và dữ liệu tạm cũ ra khỏi vị trí gốc. Thay đường mở nguồn bằng bản chia sẻ và buộc HTTP bên ngoài ứng dụng của WebView2 đi qua proxy cục bộ không phục vụ. Không thay cấu hình mạng Windows. Chưa thử gửi sang máy vật lý khác hoặc rút mạng của cả hệ điều hành.
