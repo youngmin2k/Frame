@@ -1,7 +1,7 @@
 // Appended only to a private copy of renderer.js, so this exercises its real handlers.
 ;(async function benchmarkFrame() {
   const invoke = (action, payload = {}) => window.__TAURI__.core.invoke('frame_request', { action, payload });
-  const { name, dir, count, fitAll, soakMinutes, overlay, lifetime, quality } = await invoke('bench-options');
+  const { name, dir, count, fitAll, soakMinutes, overlay, lifetime, quality, limits } = await invoke('bench-options');
   const log = (stage, fields = {}) => invoke('bench-log', { stage, at: Date.now(), ...fields });
   const now = () => performance.now();
   const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -388,6 +388,98 @@
       inspect();
     }
     await log('legacy', {purgif:true,frame:true});
+  }
+
+  async function checkLargeExports() {
+    const dialog = element('selection-export-dialog');
+    const padding = element('selection-export-padding');
+    const submit = element('selection-export-submit');
+    const fit = element('selection-export-fit');
+    const error = element('selection-export-error');
+    const original = api.exportImage;
+    const before = JSON.stringify(sceneSnapshot());
+    const oldRevision = revision;
+    const blobs = [];
+    const encoded = [];
+    const open = (width, height) => {
+      selectionExporter.open([items[0]], {left:0, top:0, right:width-8, bottom:height-8}, 1, '#111');
+      padding.value = 4;
+      padding.dispatchEvent(new Event('input', {bubbles:true}));
+    };
+    try {
+      // The real exporter renders and encodes. Intercept only the disk dialog.
+      api.exportImage = async blob => { blobs.push(blob); return 'mock-output.png'; };
+      for (const [w,h] of [[16383,128],[16384,128],[16385,128],[7999,8000],[8000,8000],[8001,8000]]) {
+        const over = w > 16384 || w*h > 64000000;
+        open(w,h);
+        check(submit.disabled === over && !fit.checked && element('selection-export-limit').hidden === !over,
+          'Incorrect export preflight at ' + w);
+        if (over) {
+          check(error.textContent.includes('64 MP') && !error.hidden, 'Export warning missing');
+          fit.click();
+        }
+        check(!submit.disabled && padding.value === '4', 'Fit changed margins');
+        const size = fitRaster(w-8,h-8,64000000,4);
+        submit.click();
+        await until(() => !dialog.open || !error.hidden, 'PNG encoding hung', 45000);
+        check(!dialog.open && blobs.length === 1, 'Failed to export at ' + w + ': ' + error.textContent);
+        const blob = blobs.pop();
+        const bytes = new DataView(await blob.slice(0,24).arrayBuffer());
+        const width = bytes.getUint32(16), height = bytes.getUint32(20);
+        check(bytes.getUint32(0) === 0x89504e47 && width === size.width && height === size.height &&
+          width <= 16384 && width*height <= 64000000 && (!over ? width === w && height === h : fit.checked),
+          'Incorrect encoded PNG bounds');
+        encoded.push({w,h,width,height,bytes:blob.size});
+        await tick();
+      }
+      open(8000,8000);
+      submit.click();
+      dialog.close();
+      await tick();
+      await delay(250);
+      check(!blobs.length && revision === oldRevision && before === JSON.stringify(sceneSnapshot()),
+        'Export cancelled too late or changed source');
+      await log('largeExports', { encoded, cancelled:true });
+    } finally {
+      api.exportImage = original;
+      if (dialog.open) dialog.close();
+    }
+  }
+
+  async function checkPinterestSections() {
+    const original = api.importPinterestBoard;
+    const url = 'https://www.pinterest.com/framefixture/studies/';
+    const source = items[0];
+    const initial = items.length, sections = organization.getData().sections.length;
+    const results = [];
+    try {
+      for (const total of [499,500,501]) {
+        const pins = Array.from({length:total}, (_,i) => ({
+          type:'image', name:'Study ' + i, width:320, height:180, path:source.path, src:source.src,
+          sourceUrl:'https://www.pinterest.com/pin/' + (100000 + i) + '/',
+        }));
+        api.importPinterestBoard = async () => ({name:'Study board', pins, total, limit:500});
+        const previous = revision;
+        await importPinterestSection(url, boardCenter(), () => false);
+        check(items.length === initial && revision === previous, 'Late Pinterest import changed the scene');
+        await importPinterestSection(url);
+        const section = organization.getData().sections.at(-1);
+        const expected = Math.min(500,total);
+        const message = element('toast').textContent;
+        check(section?.name === 'Study board' && items.length === initial + expected &&
+          organization.members(section.id).length === expected, 'Pinterest section count failed');
+        check(message.includes('Imported ' + expected + ' pins') && message.includes('500 pin limit') === (total >= 500) &&
+          message.includes('1 outside this feed') === (total > 500), 'Pinterest message mismatch');
+        const snapshot = revision;
+        await importPinterestSection(url);
+        check(items.length === initial + expected && revision === snapshot &&
+          element('toast').textContent.includes('already on this board'), 'Pinterest retry duplicated content');
+        await run('undo');
+        check(items.length === initial && organization.getData().sections.length === sections, 'Pinterest undo failed');
+        results.push({total,expected,message});
+      }
+      await log('pinSections', {results, cancelled:true, retry:true, undo:true});
+    } finally { api.importPinterestBoard = original; }
   }
 
   async function checkLimits() {
@@ -975,6 +1067,12 @@
       return;
     }
     await openSource();
+    if (limits) {
+      await checkLargeExports();
+      await checkPinterestSections();
+      clearBoard();
+      await openSource();
+    }
     await checkScope();
     if (soakMinutes) {
       const start = now();

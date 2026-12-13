@@ -1,5 +1,7 @@
 # Windows native benchmark
 
+Run `python -B scripts/bench/run.py --cases 100 --limits --timeout 360` for the separate resource checks. Allow at least 2 GiB for WebView2. The real exporter encodes six PNG blobs and checks output dimensions before the file dialog. The Pinterest test substitutes local photos and a simulated feed for the network, then exercises actual section creation, late cancellation, retry and undo. These tests do not contact Pinterest.
+
 Run `python -B scripts/bench/cutout.py --whole-only` to check both optional models on four 32 MP inputs. Install both models through Frame first. The script verifies copies of the models and runtime, downloads two hash-pinned public photos from scikit-image, and generates two synthetic cases. It checks source hashes and transparent edges. Omit `--whole-only` to also compare four overlapping tiles. Allow at least 8 GiB of free memory for Detailed. The script removes its temporary checkout, masks and inputs on exit.
 
 Use `python -B scripts/bench/save_stages.py --repeat 3` to profile the large board. Each save writes two records in `save-timing.jsonl`. The first measures preparation, packaging, disk sync and verification. The second measures version capture and replacement. The probe times the existing operations, including full sync and verification. As with the main runner, use `events.jsonl` for end-to-end timings.

@@ -675,6 +675,42 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "writes PNGs at the 160 MiB file limit"]
+    fn accepts_only_png_inputs_within_the_byte_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("input.png");
+        // Valid private ancillary chunks let us test byte limits independently
+        // from pixel limits. Never allocate a full 160 MiB input buffer.
+        let padding = vec![0u8; 4 * 1024 * 1024];
+        let make = |mut extra: u64| {
+            let mut writer = png::Encoder::new(BufWriter::new(File::create(&path).unwrap()), 1, 1)
+                .write_header()
+                .unwrap();
+            while extra > 0 {
+                let data = (extra - 12).min(padding.len() as u64);
+                writer
+                    .write_chunk(png::chunk::ChunkType(*b"frAm"), &padding[..data as usize])
+                    .unwrap();
+                extra -= data + 12;
+            }
+            writer.write_image_data(&[128]).unwrap();
+            writer.finish().unwrap();
+            fs::metadata(&path).unwrap().len()
+        };
+        let overhead = make(0);
+        for size in MAX_INPUT_BYTES - 1..=MAX_INPUT_BYTES + 1 {
+            assert_eq!(make(size - overhead), size);
+            let result = decode_image(&path);
+            if size > MAX_INPUT_BYTES {
+                assert!(result.err().unwrap().contains("160 MB"));
+            } else {
+                assert_eq!(result.unwrap().0.dimensions(), (1, 1));
+            }
+            assert_eq!(fs::metadata(&path).unwrap().len(), size);
+        }
+    }
+
+    #[test]
     fn clean_install_reports_optional_downloads_without_creating_a_cache() {
         let profile = tempfile::tempdir().unwrap();
         for (mode, model_bytes) in [(Mode::Fast, 4_574_861), (Mode::Detailed, 114_538_221)] {

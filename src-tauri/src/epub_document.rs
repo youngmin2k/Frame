@@ -1037,6 +1037,56 @@ mod tests {
     }
 
     #[test]
+    fn resource_limits_count_uncompressed_bytes() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("compressed.epub");
+        let mut book = ZipWriter::new(File::create(&path).unwrap());
+        let options =
+            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        let limits = [MAX_MARKUP_BYTES, MAX_STYLESHEET_BYTES, MAX_IMAGE_BYTES];
+        for limit in limits {
+            for size in limit - 1..=limit + 1 {
+                book.start_file(size.to_string(), options).unwrap();
+                std::io::copy(&mut std::io::repeat(b'a').take(size), &mut book).unwrap();
+            }
+        }
+        let file = book.finish().unwrap();
+        assert!(file.metadata().unwrap().len() < MAX_STYLESHEET_BYTES);
+        drop(file);
+        let mut archive = ZipArchive::new(File::open(&path).unwrap()).unwrap();
+        for limit in limits {
+            for size in limit - 1..=limit + 1 {
+                let bytes = entry(&mut archive, &size.to_string(), limit);
+                assert_eq!(
+                    bytes.map(|b| b.len() as u64),
+                    (size <= limit).then_some(size)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn embedded_image_budget_stops_without_charging_rejected_images() {
+        let directory = tempdir().unwrap();
+        let path = directory.path().join("book.epub");
+        fixture(&path, false);
+        let mut archive = ZipArchive::new(File::open(path).unwrap()).unwrap();
+        let bytes = entry(&mut archive, "OPS/art.png", MAX_IMAGE_BYTES).unwrap();
+        let cost = bytes.len().div_ceil(3) * 4 + 32;
+        for budget in cost - 1..=cost + 1 {
+            let mut preview = Preview::new(&mut archive, "OPS/chapters/two.xhtml", false);
+            let used = MAX_EMBEDDED_BYTES - budget;
+            preview.embedded_bytes = used;
+            let accepted = preview.image("OPS/art.png").is_some();
+            assert_eq!(accepted, budget >= cost);
+            assert_eq!(
+                preview.embedded_bytes,
+                if accepted { used + cost } else { used }
+            );
+        }
+    }
+
+    #[test]
     #[ignore = "writes a 384 MiB archive and 24001 ZIP entries"]
     fn reads_actual_epubs_near_archive_limits() {
         let dir = tempdir().unwrap();

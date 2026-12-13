@@ -49,6 +49,10 @@ Ngày 13/12/2026, i7-14700KF, RTX 4070 SUPER, Windows x64, WebView2 158, canvas 
 
 ## R8 · Kiểm tra sát giới hạn bằng dữ liệu thực truyền
 
+- Bổ sung `--cases 100 --limits --timeout 360` trên ứng dụng 26c32b1 (`run-4nfvbtxv`). WebView2 vẽ và mã hóa sáu PNG. Kiểm tra chữ ký và kích thước trong header trước hộp thoại lưu. Với lề 4 px, đầu ra ở 16.383/16.384/16.385 × 128 px lần lượt rộng 16.383/16.384/16.384 px. Với 7.999/8.000/8.001 × 8.000 px, đầu ra rộng 7.999/8.000/8.000 px. Chỉ giảm sau xác nhận, giữ lề. Đóng ngay khi bấm xuất không gửi blob cho hộp thoại lưu, scene và revision giữ nguyên. Đỉnh private bytes 1.748,8 MiB, có phiên đo video riêng cùng chạy.
+- Thử cả đường đọc dữ liệu Pinterest trong Rust và đường tạo Section trong WebView2. Dùng feed mô phỏng và ảnh local, không đo giới hạn do máy chủ thực trả về. 499/500/501 Pin cho 499/500/500 thẻ, đúng tên Section. Trường hợp cuối báo một mục ngoài feed. Hủy trước khi chèn, thử lại không đổi revision và Undo xóa đúng một Section. Qua kiểm tra OCR Windows nhận diện FRAME, xác nhận kích thước ảnh tách nền, xuất thu nhỏ và SHA-256 của 100 thẻ sau khi lưu.
+- 133/133 kiểm thử Rust kể cả bài tùy chọn. PNG có chunk phụ hợp lệ tại 160 MiB trừ một byte, đúng và cộng một byte. EPUB thử riêng tài nguyên sau giải nén ở 192 KiB CSS, 2 MiB markup, 3 MiB ảnh và ngân sách nhúng 9 MiB, mỗi mốc có cả hai phía cách một byte. Các kiểm tra tài nguyên bên trong dùng bộ đọc ZIP và bộ tính ngân sách, không yêu cầu WebView2 vẽ tài liệu quá hạn mức.
+
 Windows, `cargo test --offline --locked --manifest-path src-tauri/Cargo.toml -- --include-ignored --test-threads=2` đạt 127/127. Các bài tốn dung lượng chạy khi có `--include-ignored`, dùng thư mục tạm riêng tự hủy.
 
 - Đọc một EPUB hai chương tại 23.999, 24.000, 24.001 mục ZIP. Thử riêng ở 384 MiB trừ một byte, đúng hạn mức và cộng một byte. Đọc được hai trường hợp đầu trong từng nhóm, trường hợp cuối báo đúng nguyên nhân. Lượt đầu tạo mẫu sai 548 byte do ghi lại thư mục ZIP. Đã thay bằng điều chỉnh riêng độ dài comment và xác minh kích thước thực trước khi gọi bộ đọc.

@@ -504,6 +504,28 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn board_limit_counts_unique_pins_and_retains_feed_total() {
+        for total in [499, 500, 501] {
+            let mut pins: Vec<_> = (0..total)
+                .map(|i| json!({"id": (100_000 + i).to_string()}))
+                .collect();
+            pins.insert(1, pins[0].clone());
+            let payload = json!({"data":{
+                "board":{"url":"/qa/study/","pin_count":total}, "pins":pins
+            }});
+            let board = widget_board(&payload, "qa", "study").unwrap();
+            assert_eq!(board.total, total);
+            assert_eq!(board.pins.len(), total.min(500));
+            for (i, pin) in board.pins.iter().enumerate() {
+                assert_eq!(
+                    pin.media.path,
+                    canonical_url(&(100_000 + i).to_string()).as_str()
+                );
+            }
+        }
+    }
+
+    #[test]
     fn reads_public_board_pins_in_feed_order_and_preserves_pin_urls() {
         let first = "123456789012345678";
         let mut pins: Vec<_> = (0..505).map(|offset| json!({
