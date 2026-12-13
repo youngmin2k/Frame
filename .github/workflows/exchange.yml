@@ -1,0 +1,95 @@
+name: Frame board exchange
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+env:
+  ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+  CARGO_TERM_COLOR: never
+  # Test data integrity and webview behavior, not release performance.
+  CARGO_PROFILE_RELEASE_OPT_LEVEL: "0"
+  PYTHONUTF8: "1"
+
+jobs:
+  sender:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    outputs:
+      digest: ${{ steps.send.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/exchange-setup
+      - name: Create synthetic share
+        id: send
+        run: python -B scripts/bench/exchange.py send
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-board
+          path: out/bench/export.frame
+          if-no-files-found: error
+          retention-days: 1
+
+  linux:
+    needs: sender
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    outputs:
+      digest: ${{ steps.edit.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install GTK and WebKit dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev xvfb xauth dbus-x11
+      - uses: ./.github/actions/exchange-setup
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-board
+          path: out/bench
+      - name: Open, edit, undo, redo, save and reopen with WebKitGTK
+        id: edit
+        env:
+          FRAME_EXCHANGE_SHA: ${{ needs.sender.outputs.digest }}
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          WEBKIT_DISABLE_DMABUF_RENDERER: "1"
+        run: dbus-run-session -- xvfb-run -a python -B scripts/bench/exchange.py edit
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-board
+          path: out/bench/edited.frame
+          if-no-files-found: error
+          retention-days: 1
+
+  receiver:
+    needs: [sender, linux]
+    if: ${{ !cancelled() && needs.sender.result == 'success' }}
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/exchange-setup
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-board
+          path: out/bench
+      - name: Open share on a separate Windows runner
+        env:
+          FRAME_EXCHANGE_SHA: ${{ needs.sender.outputs.digest }}
+        run: python -B scripts/bench/exchange.py recipient
+      - uses: actions/download-artifact@v4
+        if: needs.linux.result == 'success'
+        with:
+          name: linux-board
+          path: out/bench
+      - name: Reopen Linux copy on Windows
+        if: needs.linux.result == 'success'
+        env:
+          FRAME_EXCHANGE_SHA: ${{ needs.linux.outputs.digest }}
+        run: python -B scripts/bench/exchange.py return

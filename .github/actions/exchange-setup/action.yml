@@ -1,0 +1,19 @@
+name: Set up Frame exchange tests
+description: Build the frontend and install dependencies for isolated board handoffs
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 24
+        cache: npm
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.11"
+    - uses: dtolnay/rust-toolchain@stable
+    - run: python -m pip install numpy==2.4.6 pillow==12.1.0 imageio-ffmpeg==0.6.0
+      shell: bash
+    - run: npm ci
+      shell: bash
+    - run: npm run build:ui
+      shell: bash

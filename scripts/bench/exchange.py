@@ -1,0 +1,116 @@
+"""Exchange a synthetic share across isolated Windows and Linux test runners."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import tempfile
+from zipfile import ZipFile
+
+import run
+import share_offline as share
+
+
+EDIT = """
+;(async () => {
+  const invoke = (action, payload = {}) => window.__TAURI__.core.invoke('frame_request', {action, payload});
+  const check = (condition, message) => { if (!condition) throw Error(message); };
+  try {
+    const {dir} = await invoke('bench-options');
+    const result = await api.openBoard(dir + '/source.frame');
+    loadBoard(result);
+    check(!result.scene.skipped && items.length === 6, 'Missing references');
+    const [image,,,clip] = items;
+    await image.media.decode();
+    check(image.x === 20 && clip.videoNotes.length && rangeOf(clip).join() === '5,85', 'Input mismatch');
+    const before = historyState();
+    image.x += 42;
+    renderItem(image);
+    changed(before);
+    await run('undo');
+    check(items[0].x === 20, 'Undo failed');
+    await run('redo');
+    check(items[0].x === 62, 'Redo failed');
+    const scene = sceneSnapshot();
+    scene.elements[0].imageView = {crop:{x:.125,y:0,w:.75,h:1}};
+    const id = crypto.randomUUID(), groupId = crypto.randomUUID();
+    scene.sections = [{id, name:'Ánh sáng', collapsed:true, box:{x:20,y:410,width:500,height:180}}];
+    for (const [x,path] of [[40,'Đèn vàng'],[260,'Đường phố']]) {
+      scene.elements.push({type:'text',path,x,y:430,width:180,height:100,groupId,sectionId:id,noteFill:'#ffe813'});
+    }
+    const saved = await api.saveBoard(dir+'/saved.frame', scene, false);
+    check(saved.diskRevision && !saved.conflict, 'Save failed');
+    loadBoard(await api.openBoard(saved.filePath));
+    check(items.length === 8 && items[6].path === 'Đèn vàng' && items[7].node.hidden &&
+      items[0].imageView?.crop?.w === .75 && items[0].x === 62, 'Reopened copy lost edits');
+    await invoke('bench-log',{stage:'done',role:'edit',agent:navigator.userAgent,cards:items.length});
+  } catch (error) {
+    await invoke('bench-log',{stage:'error',message:String(error),stack:error.stack});
+  } finally { await invoke('bench-exit'); }
+})();
+"""
+
+
+def signatures(path):
+    with ZipFile(path) as z:
+        if len(z.infolist()) != 8 or any(i.compress_type or i.file_size > 64 * 1024**2 for i in z.infolist()):
+            raise RuntimeError("Unexpected test archive")
+        media = {n: hashlib.sha256(z.read(n)).hexdigest() for n in z.namelist() if n.startswith("assets/")}
+        cards = json.loads(z.read("scene.json"))["elements"][:6]
+        return sorted(media.values()), [(c["type"], media[c["path"]]) for c in cards]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("role", choices=("send", "recipient", "edit", "return"))
+    args = parser.parse_args()
+    if os.name != "nt" and args.role != "edit":
+        parser.error("Only the editor is platform independent")
+    parent = run.ROOT / "out/bench"
+    parent.mkdir(parents=True, exist_ok=True)
+    if parent.resolve() != parent:
+        raise RuntimeError("Expected local benchmark folder")
+    home = Path(tempfile.mkdtemp(prefix="offline-", dir=parent))
+    print("Output:", home, flush=True)
+    if args.role == "edit":
+        run.prepare(home)
+        js = home / "out/ui/renderer.js"
+        js.write_text(run.replace_once(js.read_text(encoding="utf8"),
+                                       (run.HERE/"probe.js").read_text(encoding="utf8"), EDIT), encoding="utf8")
+    else:
+        share.instrument(home)
+    run.build(home)
+    if args.role == "send":
+        saved = share.send(home)
+    else:
+        source = home / "source.frame"
+        incoming = parent / ("edited.frame" if args.role == "return" else "export.frame")
+        if incoming.resolve() != incoming or not incoming.is_file():
+            raise RuntimeError("Missing synthetic share")
+        shutil.copyfile(incoming, source)
+        digest = share.board_digest(source)
+        if digest.hex() != os.environ["FRAME_EXCHANGE_SHA"]:
+            raise RuntimeError("Unexpected handoff digest")
+        before = signatures(source)
+        share.execute(home, args.role, 0)
+        if share.board_digest(source) != digest:
+            raise RuntimeError("Source modified")
+        if args.role != "edit":
+            print("Received", digest.hex(), "in a clean profile with", len(before[0]), "assets")
+            return
+        saved = home / "saved.frame"
+        if signatures(saved) != before:
+            raise RuntimeError("Source media, sidecars or layer order changed")
+    name = "export.frame" if args.role == "send" else "edited.frame"
+    with saved.open("rb") as data, (parent/name).open("xb") as out:
+        shutil.copyfileobj(data, out)
+    digest = share.board_digest(saved).hex()
+    print(name, digest)
+    if "GITHUB_OUTPUT" in os.environ:
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf8") as file:
+            print("digest=" + digest, file=file)
+
+
+if __name__ == "__main__":
+    main()

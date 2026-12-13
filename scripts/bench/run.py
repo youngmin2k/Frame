@@ -33,7 +33,9 @@ STARTUP = '''fn main() {
         assert_eq!(PathBuf::from(std::env::var_os(key).unwrap()), root.join(folder));
     }
     assert_eq!(std::env::temp_dir(), root.join("temp"));
+    #[cfg(windows)]
     let (startup_board, previous_version) = (None, None);
+    #[cfg(windows)]
 '''
 
 GUARD = '''    match action.as_str() {
@@ -72,6 +74,7 @@ ACTIONS = '''        "bench-library" => {
             settings["dir"] = json!(std::env::current_dir().map_err(err)?);
             Ok(settings)
         }
+        #[cfg(windows)]
         "bench-overlay" => {
             use windows_sys::Win32::UI::WindowsAndMessaging::*;
             let h = window.hwnd().map_err(err)?.0;
@@ -171,8 +174,8 @@ def prepare(home, lifetime=False):
 
 def build(home):
     env = os.environ.copy()
-    local = Path(os.environ["LOCALAPPDATA"]) / "FrameBuild"
-    if (local / "cargo/bin/cargo.exe").is_file():
+    local = Path(os.environ.get("LOCALAPPDATA", "")) / "FrameBuild"
+    if os.name == "nt" and (local / "cargo/bin/cargo.exe").is_file():
         env.setdefault("CARGO_HOME", str(local / "cargo"))
         env.setdefault("RUSTUP_HOME", str(local / "rustup"))
         env["PATH"] = str(local / "cargo/bin") + os.pathsep + env["PATH"]
@@ -183,7 +186,9 @@ def build(home):
     subprocess.run([cargo, "build", "--release", "--locked", "--bin", "frame-bench",
                     "--manifest-path", home / "src-tauri/Cargo.toml", "--target-dir", target],
                    env=env, cwd=home, check=True)
-    shutil.copy2(target / "release/frame-bench.exe", home / "frame-bench.exe")
+    executable = "frame-bench.exe" if os.name == "nt" else "frame-bench"
+    # Keep the fixed private launch name checked by STARTUP on both systems.
+    shutil.copy2(target / "release" / executable, home / "frame-bench.exe")
 
 
 def memory_groups(group, sizes):

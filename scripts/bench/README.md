@@ -1,5 +1,13 @@
 # Windows native benchmark
 
+## Exchange between clean machines
+
+Use the manual **Frame board exchange** workflow on the intended commit. It builds instrumented copies with release optimizations disabled. The Windows sender serves one synthetic image on loopback and uploads only the detached board. A Linux editor under Xvfb opens the board in WebKitGTK, moves an image, exercises Undo and Redo, adds a crop and grouped notes, then saves and reopens a copy. A separate Windows runner checks the original share even if Linux failed, and also checks the edited copy if available. The Windows recipient points external browser traffic at an unused loopback port. This is an application-level test, not a network outage.
+
+To reproduce locally, build the UI first. Run `python -B scripts/bench/exchange.py send` on Windows. Transfer only `out/bench/export.frame` into the same relative directory on the test machine. Set `FRAME_EXCHANGE_SHA` to the sender's printed SHA-256 and use the `recipient` role on Windows or `edit` on Linux. Transfer `edited.frame` back and set the variable to its new digest before running `return` on Windows. Outputs use exclusive creation. Keep unrelated boards out of this directory. The GitHub artifacts expire after one day.
+
+## Local tests
+
 Run `python -B scripts/bench/run.py --cases 100 --limits --timeout 360` for the separate resource checks. Allow at least 2 GiB for WebView2. The real exporter encodes six PNG blobs and checks output dimensions before the file dialog. The Pinterest test substitutes local photos and a simulated feed for the network, then exercises actual section creation, late cancellation, retry and undo. These tests do not contact Pinterest.
 
 Run `python -B scripts/bench/cutout.py --whole-only` to check both optional models on four 32 MP inputs. Install both models through Frame first. The script verifies copies of the models and runtime, downloads two hash-pinned public photos from scikit-image, and generates two synthetic cases. It checks source hashes and transparent edges. Omit `--whole-only` to also compare four overlapping tiles. Allow at least 8 GiB of free memory for Detailed. The script removes its temporary checkout, masks and inputs on exit.

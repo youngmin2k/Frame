@@ -45,7 +45,7 @@ PROBE = """
       return;
     }
     const sender = role === 'sender';
-    check(!loaded.scene.skipped && items.length === (sender ? 5 : 6), 'Wrong card count');
+    check(!loaded.scene.skipped && items.length === (sender ? 5 : role === 'return' ? 8 : 6), 'Wrong card count');
     const [image,pdf,model,clip,alias,remote] = items;
     await image.media.decode();
     const source = 'https://example.org/post/original';
@@ -82,7 +82,16 @@ PROBE = """
       setSelection([clip]);
       await until(() => clip.media.currentTime > .4 && !clip.media.paused, 'Video did not play');
       setSelection([]);
-      check(items.every(item => item.path.includes('board-') && !/^https?:/.test(item.path)), 'External source');
+      check(items.slice(0,6).every(item => item.path.includes('board-') && !/^https?:/.test(item.path)), 'External source');
+      if (role === 'return') {
+        const [a,b] = items.slice(6);
+        const section = organization.getData().sections.find(s => s.id === a.sectionId);
+        check(a.path === 'Đèn vàng' && a.noteFill?.toLowerCase() === '#ffe813' && b.path === 'Đường phố' &&
+          a.groupId && a.groupId === b.groupId && a.sectionId === b.sectionId &&
+          section?.collapsed && section.name === 'Ánh sáng' && a.node.hidden && b.node.hidden,
+          'Missing group, section or note after exchange');
+        check(image.imageView?.crop?.w === .75 && image.x === 62, 'Geometry lost on return');
+      }
     }
     await invoke('bench-log',{stage:'done',role,cards:items.length});
     clearBoard();
@@ -152,8 +161,12 @@ def execute(home, role, port):
     offset = log.stat().st_size if log.exists() else 0
     env = dict(os.environ, FRAME_BENCH_ID=home.name, SHARE_PORT=str(port),
                FRAME_BENCH_SETTINGS=json.dumps(dict(role=role, port=port)),
-               TEMP=str(home / "temp"), TMP=str(home / "temp"), WEBVIEW2_USER_DATA_FOLDER=str(home / "webview"))
-    if role == "recipient":
+               TEMP=str(home / "temp"), TMP=str(home / "temp"), TMPDIR=str(home / "temp"),
+               WEBVIEW2_USER_DATA_FOLDER=str(home / "webview"))
+    if os.name != "nt":
+        env.update(XDG_CACHE_HOME=str(home/"cache"), XDG_CONFIG_HOME=str(home/"config"),
+                   XDG_DATA_HOME=str(home/"data"))
+    if role in ("recipient", "return"):
         env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = (
             '--disable-background-networking --proxy-server="http://127.0.0.1:9" '
             '--proxy-bypass-list="asset.localhost;tauri.localhost;localhost;127.0.0.1"')
@@ -231,20 +244,7 @@ def large_shares(home):
     source.unlink()
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--large", action="store_true", help="Measure three detached 640-card shares")
-    args = parser.parse_args()
-    if args.large and not psutil:
-        parser.error("Install psutil for process memory sampling")
-    parent = ROOT / "out/bench"
-    parent.mkdir(parents=True, exist_ok=True)
-    if os.name != "nt" or parent.resolve() != parent:
-        raise RuntimeError("Windows and a local benchmark folder required")
-    home = Path(tempfile.mkdtemp(prefix="offline-", dir=parent))
-    print("Output:", home, flush=True)
-    instrument(home)
-    build(home)
+def send(home):
     source = fixture(home)
     original = source.read_bytes()
     sent = jpeg(20001)
@@ -270,7 +270,6 @@ def main():
     if source.read_bytes() != original:
         raise RuntimeError("Sender changed original")
     saved = home / "saved.frame"
-    digest = hashlib.sha256(saved.read_bytes()).digest()
     with ZipFile(source) as before, ZipFile(saved) as after:
         def assets(archive):
             return [archive.read(name) for name in archive.namelist() if name.startswith("assets/")]
@@ -279,6 +278,26 @@ def main():
             raise RuntimeError("Missing sidecar, duplicate payload, or changed bytes")
         print(dict(beforeBytes=sum(map(len, old)) + len(sent), afterBytes=sum(map(len, new)),
                    archive=saved.stat().st_size), flush=True)
+    return saved
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--large", action="store_true", help="Measure three detached 640-card shares")
+    args = parser.parse_args()
+    if args.large and not psutil:
+        parser.error("Install psutil for process memory sampling")
+    parent = ROOT / "out/bench"
+    parent.mkdir(parents=True, exist_ok=True)
+    if os.name != "nt" or parent.resolve() != parent:
+        raise RuntimeError("Windows and a local benchmark folder required")
+    home = Path(tempfile.mkdtemp(prefix="offline-", dir=parent))
+    print("Output:", home, flush=True)
+    instrument(home)
+    build(home)
+    saved = send(home)
+    source = home / "source.frame"
+    digest = board_digest(saved)
     for name in ("profile", "temp", "webview"):
         (home / name).rename(home / ("sender-" + name))
     saved.replace(source)
