@@ -327,7 +327,7 @@ impl Library {
 
     #[cfg(test)]
     pub(crate) fn analyze(&self, board: &Path, index: usize) -> Result<Value, String> {
-        self.analyze_with_check(board, index, || Ok(()))
+        self.analyze_with_check(board, index, false, || Ok(()))
     }
 
     // Hash source bytes, never the offline poster. Limit decoding independently.
@@ -335,6 +335,7 @@ impl Library {
         &self,
         board: &Path,
         index: usize,
+        hash_only: bool,
         check: impl Fn() -> Result<(), String>,
     ) -> Result<Value, String> {
         check()?;
@@ -356,7 +357,7 @@ impl Library {
             ));
             return Ok(result);
         }
-        let image = matches!(
+        let image = !hash_only && matches!(
             entry.kind.as_str(),
             "image" | "img" | "dataURL" | "filePath"
         );
@@ -790,7 +791,7 @@ mod tests {
         assert_eq!(restarted.scan().unwrap().updated, 0);
         calls.set(0);
         assert!(hash.check().is_ok());
-        let result = restarted.analyze_with_check(&board, 0, || {
+        let result = restarted.analyze_with_check(&board, 0, false, || {
             calls.set(calls.get() + 1);
             if calls.get() == 4 {
                 jobs.cancel(hash.id)?;
@@ -827,6 +828,10 @@ mod tests {
         assert!(board.packaged && board.preview_paths.contains_key(&1));
         assert!(library.thumbnail(&path, 0).is_err());
         assert!(library.thumbnail(&path, 1).unwrap().is_some());
+        let hash = library.analyze_with_check(&path, 1, true, || Ok(())).unwrap();
+        let full = library.analyze(&path, 1).unwrap();
+        assert_eq!(hash["digest"], full["digest"]);
+        assert!(hash["sample"].is_null() && full["sample"].is_string());
         fs::write(&path, r#"{"elements":[]}"#).unwrap();
         assert!(library.thumbnail(&path, 1).is_err());
         assert!(library.scan().unwrap().entries.is_empty());

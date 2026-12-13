@@ -1199,8 +1199,9 @@ async fn frame_request(
                 }).await.map_err(err)?
             } else if action == "library-analyze" {
                 let job = state.jobs.start(&payload)?;
+                let hash_only = payload["hashOnly"] == true;
                 tauri::async_runtime::spawn_blocking(move || {
-                    library.lock().map_err(err)?.analyze_with_check(&path, index, || job.check())
+                    library.lock().map_err(err)?.analyze_with_check(&path, index, hash_only, || job.check())
                 }).await.map_err(err)?
             } else if action == "library-reference" {
                 let cache = state.package_cache.clone();

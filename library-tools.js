@@ -9,6 +9,10 @@ function createLibraryTools({ api, dialog, field, thumbnail, search, selected, a
     try { return new URL(entry.source).hostname.replace(/^www\./, ''); } catch { return 'Local'; }
   };
   const cache = new Map();
+  const visualIndex = createLibraryVisualIndex();
+  let reuseDigests = false;
+  let preparation;
+  const prepareIndex = () => preparation ??= visualIndex.prepare(all());
   let analysis;
   let favorites = new Set(), saved = [], generation = 0, progress = '', anchor, mode, previous, starring;
   try {
@@ -36,13 +40,16 @@ function createLibraryTools({ api, dialog, field, thumbnail, search, selected, a
     generation++;
     mode = anchor = previous = null;
     progress = '';
+    void visualIndex.flush();
   }
   function updateOptions() {
     reset();
+    preparation = undefined;
+    reuseDigests = visualIndex.size > 0;
     const rows = all();
     for (const row of rows) {
       row.domain = domain(row.entry);
-      row.entry.info = cache.get(row.entry.key);
+      row.entry.info = cache.get(row.entry.key) || visualIndex.get(row.entry);
     }
     const options = {
       kind: rows.map(({entry}) => entry.kind),
@@ -63,11 +70,38 @@ function createLibraryTools({ api, dialog, field, thumbnail, search, selected, a
 
   async function analyze(entry, signal) {
     if (entry.info) return entry.info;
+    const image = entry.media && entry.kind === 'image';
+    if (image) {
+      await prepareIndex();
+      if (signal?.aborted) return;
+      const stored = visualIndex.get(entry);
+      if (stored) return entry.info = stored;
+      // A linked image can change independently of its board. Check its
+      // content on every new scan, even when the path and file size match.
+      // For a repacked board the revision changes for every card. Avoid a
+      // second decode of unchanged assets, then link the new revision.
+      if ((!entry.packed || reuseDigests) && visualIndex.size) {
+        const source = await api.libraryAnalyze(entry, signal, true);
+        if (signal?.aborted) return;
+        const prior = visualIndex.byDigest(source.digest);
+        if (prior) {
+          if (entry.packed) await visualIndex.remember(entry, prior);
+          if (!signal?.aborted) return entry.info = prior;
+          return;
+        }
+      }
+    }
     const info = await api.libraryAnalyze(entry, signal);
     if (signal?.aborted) return;
     if (info.sample) {
       Object.assign(info, FrameVisual.descriptor(Uint8Array.from(atob(info.sample), c => c.charCodeAt(0))));
       delete info.sample;
+      if (image) {
+        await visualIndex.remember(entry, info);
+        if (signal?.aborted) return;
+        const indexed = visualIndex.byDigest(info.digest);
+        if (indexed) return entry.info = indexed;
+      }
     }
     if (entry.key && entry.packed) {
       if (cache.size >= 50000) cache.delete(cache.keys().next().value);
@@ -82,7 +116,14 @@ function createLibraryTools({ api, dialog, field, thumbnail, search, selected, a
     const job = ++generation;
     progress = '';
     const needAll = collection.value === 'favorites' && favorites.size || mode === 'exact';
-    if (!needAll && !visual.active() && mode !== 'near') return;
+    const needed = needAll || visual.active() || mode === 'near';
+    if (!needed && !favorites.size) return;
+    await prepareIndex();
+    if (job !== generation || !dialog.open) return;
+    reuseDigests ||= visualIndex.size > 0;
+    for (const {entry} of all()) entry.info ??= visualIndex.get(entry);
+    search(true);
+    if (!needed) return;
     const queue = all().map(row => row.entry).filter(entry =>
       !entry.info && (needAll || entry.media && entry.kind === 'image'));
     if (!queue.length) return;
@@ -107,6 +148,8 @@ function createLibraryTools({ api, dialog, field, thumbnail, search, selected, a
         search(true);
       }
     }
+    await visualIndex.flush();
+    if (!valid()) return;
     progress = failed ? failed + ' unavailable' : '';
     search(true);
   }
@@ -176,10 +219,7 @@ function createLibraryTools({ api, dialog, field, thumbnail, search, selected, a
     field('filter').setAttribute('aria-expanded', String(!panel.hidden));
   });
   field('apply').addEventListener('click', () => { field('filter').click(); input.focus(); });
-  field('rebuild').addEventListener('click', () => {
-    cache.clear();
-    void scan(false, true);
-  });
+  field('rebuild').addEventListener('click', () => void scan(false, true));
   field('reset').addEventListener('click', clear);
   scopeFields.forEach(k => field(k).addEventListener('change', changed));
   input.addEventListener('input', () => { if (saved[collection.value]) collections(); });
@@ -216,6 +256,7 @@ function createLibraryTools({ api, dialog, field, thumbnail, search, selected, a
     render();
     try {
       await analyze(entry, controller.signal);
+      await visualIndex.flush();
       if (controller.signal.aborted) return;
       const id = key(entry);
       if (!id) throw Error('Could not identify this reference.');
@@ -271,5 +312,11 @@ function createLibraryTools({ api, dialog, field, thumbnail, search, selected, a
     }));
     pair.showModal();
   });
-  return { apply, render, updateOptions, reset, get progress() { return progress; } };
+  return { apply, render, updateOptions, reset, get progress() { return progress; },
+    async clearIndex() {
+      cache.clear();
+      for (const {entry} of all()) delete entry.info;
+      await visualIndex.clear();
+    },
+  };
 }

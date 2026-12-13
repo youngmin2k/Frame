@@ -1,5 +1,20 @@
 # Frame · Kiểm chứng thay đổi
 
+## R6 · Lưu chỉ mục hình ảnh Library
+
+- Lưu đặc trưng tìm kiếm khi dùng lọc ảnh, Favorites hoặc Similar, theo SHA-256. Chỉ mục IndexedDB phiên bản 1 có tối đa 50.000 khóa phiên bản thẻ và 50.000 bản ghi nội dung, tối đa 6 màu và 112 giá trị cạnh mỗi ảnh. Không lưu ảnh gốc, đường dẫn, ghi chú hoặc URL vào chỉ mục này. Nút Rebuild index xóa và tạo lại theo nhu cầu. Nếu không truy cập được IndexedDB, vẫn tìm được trong phiên. Ảnh ngoài gói phải đọc lại để đối chiếu hash, vì file gốc có thể được sửa độc lập. Không thay cấu trúc .frame.
+- Windows WebView2 158, `python -B scripts/bench/library_visual.py --count N`, mỗi lượt mở dùng tiến trình mới, cùng profile thử, JPEG tổng hợp 64 × 40, 100 ảnh mỗi board. Không xóa cache hệ điều hành. Số liệu tính bằng ms, bộ nhớ là private bytes đỉnh của nhóm tiến trình. Cột mở hàng đo từ lúc mở hộp thoại sau lượt quét đo riêng đến hai nhịp vẽ khi 7 kết quả đã có, gồm quét lại. Cột lọc bao gồm thời gian dựng hoặc nạp đặc trưng, lọc hướng ngang và hai nhịp vẽ. Truy vấn chữ là trung vị 9 lần trên metadata trong RAM. Không cộng các cột thành thời gian mở ứng dụng.
+
+| Thẻ và lượt | Quét | Lập chỉ mục chữ JS | Truy vấn chữ | Mở hàng | Lọc ảnh | Đỉnh MiB |
+|---|---:|---:|---:|---:|---:|---:|
+| 10.000 lần đầu | 654,5 | 6,5 | 0,3 | 116,3 | 17.483,2 | 394,4 |
+| 10.000 mở lại | 70,4 | 6,4 | 0,3 | 101,1 | 149,4 | 295,5 |
+| 50.000 lần đầu | 2.794,4 | 33,3 | 0,8 | 409,6 | 105.134,5 | 629,0 |
+| 50.000 mở lại | 352,5 | 32 | 0,9 | 385,5 | 582,9 | 530,1 |
+
+- `visual-66ylusi8` đo 10.000 trước điều chỉnh ở giới hạn. `visual-g2zsqwk4` bắt lỗi chỉ còn 49.901 khóa đang dùng sau khi đổi tên ở giới hạn 50.000. Đã sửa để loại khóa cũ trước khi thay, giữ đặc trưng còn dùng. Chạy lại `visual-pxrtkb8k` đủ 50.000 thẻ. Đổi tên và chuyển thư mục một board làm Windows đổi revision. Đọc hash 100 ảnh, giải mã lại 0, bộ lọc mất 833 ms. Khi mở tiếp, cả 10.000 và 50.000 đều không hash hay giải mã lại cho chỉ mục. Vẫn cần vẽ thumbnail kết quả. Thư mục IndexedDB tại lần mở lại tương ứng khoảng 11,6 và 53,1 MB, phụ thuộc việc thu gom đĩa của WebView2.
+- `visual-d6bbjazi` thay một ảnh trong gói 100 thẻ, chỉ giải mã lại đúng 1, đổi digest của thẻ đầu. Khi yêu cầu dựng lại, tạo đủ 100 đặc trưng và SHA-256 gói không đổi. `run-dwxa710h` xác minh Favorites, so sánh, lọc, tương đồng, Undo sau xóa, 5 tab và SHA-256 228 thẻ. 73 kiểm thử JS và 120 kiểm thử Rust qua. Còn kiểm tra thêm liên kết ngoài bị thay và ngưỡng giải mã bằng file thật.
+
 ## R5 · Tách mã theo hành vi
 
 - **File và phiên tab.** Trước khi tách, 8 ca lưu, mở, khôi phục và 2 ca Save all qua. Thêm ca từ chối mở tab sau khi nhận gói cho Recovery và Versions, cả hai tái hiện việc không trả lease. Hai ca khác tái hiện nguồn Library thay đổi khi đang lưu và chỉnh sửa bị ghi đè lúc chờ Reload. Sau sửa, cả 61 kiểm thử JS qua. `board-files.js` quản lý các thao tác file, renderer giữ việc dựng thẻ, hiển thị hộp thoại và cập nhật trạng thái phiên. Khôi phục thiếu thẻ vẫn giữ snapshot cũ.
@@ -114,7 +129,7 @@ Windows, 27 lần chạy cô lập bằng `--full --fit-all --repeat 3 --timeout
 
 ## F23–F28 · Library và tìm ảnh
 
-- Windows native, hai lượt với 2 board × 100 ảnh, Favorites theo nội dung, SHA-256, so sánh, Similar image, lưu bộ lọc và Find theo hướng. Test Rust khởi động lại, đổi tên, sao chép, ngắt thư mục giả lập, ngoài thư mục cho phép và tạo lại chỉ mục. Ảnh cũ trong tệp, thẻ đã đổi nguồn và ảnh offline có kết quả khác nhau. Chỉ mục metadata tối đa 64 MiB trên đĩa, có thể dựng lại. Phải quét tên file và so revision khi mở Library. Các đặc trưng ảnh nằm trong RAM trong phiên.
+- Windows native, hai lượt với 2 board × 100 ảnh, Favorites theo nội dung, SHA-256, so sánh, Similar image, lưu bộ lọc và Find theo hướng. Test Rust khởi động lại, đổi tên, sao chép, ngắt thư mục giả lập, ngoài thư mục cho phép và tạo lại chỉ mục. Ảnh cũ trong tệp, thẻ đã đổi nguồn và ảnh offline có kết quả khác nhau. Chỉ mục metadata tối đa 64 MiB trên đĩa, có thể dựng lại. Phải quét tên file và so revision khi mở Library. Tại thời điểm đo cũ, các đặc trưng ảnh chỉ nằm trong RAM trong phiên. Xem kết quả mới ở R6.
 - Hai lượt truy vấn hai từ trên metadata tổng hợp trong WebView2, mỗi lượt lấy trung vị 9 lần. 10.000 mục mất 7,7–7,8 ms dựng chỉ mục JS và 0,5 ms truy vấn. 50.000 mục mất 35,2–56 ms và 2,1–2,3 ms tương ứng. Hiện 7 hàng tính cả mở hộp thoại và hai nhịp vẽ mất 18,8–39,6 ms. Không tính quét ổ, OCR, giải mã hoặc hash vào thời gian tìm. Đã kiểm tra ảnh chụp renderer ở 800 × 675, 520 × 440 và 375 × 650. Bộ lọc thay thế danh sách ở cửa sổ nhỏ.
 - Chạy `python scripts/bench/similarity.py` trên 132 hình học tổng hợp 12 nhãn có bản sao, đổi màu, crop và thay bố cục. Tỷ lệ đúng trong 10 kết quả đầu 31,97% với thuật toán hiện tại, 92,88% với vector trước lớp phân loại của [MobileNetV2-12](https://github.com/onnx/models/tree/main/validated/vision/classification/mobilenet) (Apache 2.0, 13.964.571 byte, SHA-256 cố định trong script). Khoảng 0,08 ms tạo đặc trưng JS từ mẫu đã thu nhỏ, 4,07 ms tiền xử lý và suy luận CPU hai luồng trên ONNX Runtime 1.23.2. Hai khoảng thời gian có phạm vi khác nhau.
 - Kết quả tổng hợp chỉ dùng để sàng lọc. Chưa có bộ ảnh do artist gán nhãn hay số đo sử dụng RAM dài hạn của model nên model chỉ chạy trong QA, không đi vào app hoặc bộ cài. Đánh giá lại bằng `--manifest labels.json --model mobilenetv2-12.onnx` với Python 3.11, NumPy, Pillow, ONNX 1.19.1, ONNX Runtime 1.23.2 và Node. Manifest là mảng đối tượng `file` và `label` cục bộ.

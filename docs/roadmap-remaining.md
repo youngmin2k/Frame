@@ -13,7 +13,7 @@ Mục tiêu là mở board lớn nhanh hơn, chuyển tab và đóng media mà k
 | R3 | F02, F13 | Mở board lớn và hiển thị ảnh đầu | Đạt trên máy Windows thử nghiệm, Fit All 10.000 ảnh tối đa 1,77 giây sau tối ưu |
 | R4 | F08–F10 | Chia sẻ offline, đóng gói và sửa nguồn | Đã kiểm tra hai profile Windows, còn xác nhận trên máy khác |
 | R5 | F03, F16–F22 | Tách renderer và kiểm tra thao tác trên Windows | Đã tách bốn nhóm hành vi, còn QA bộ gõ và thao tác hệ thống |
-| R6 | F23–F26 | Lưu đặc trưng ảnh và cập nhật chỉ mục Library | Đặc trưng ảnh hiện chỉ nằm trong RAM |
+| R6 | F23–F26 | Lưu đặc trưng ảnh và cập nhật chỉ mục Library | Đã lưu và đo trên 50.000 thẻ, còn bổ sung kiểm tra giới hạn và liên kết ngoài |
 | R7 | F27–F28 | Đánh giá tìm ảnh theo nội dung và model tùy chọn | Đã thử trên hình tổng hợp |
 | R8 | F11, F30 | PureRef và các giới hạn tài nguyên | Cần mẫu đối chiếu và kiểm tra thêm |
 | R9 | F15, F20, F29 | Kiểm tra tích hợp, máy khác và nền tảng | Một phần phụ thuộc môi trường |
@@ -57,7 +57,7 @@ Ba lần mở 10.000 JPEG trên bản trước cho trung vị 2.509,6 ms ở bac
 
 ### R6 · Library
 
-- [ ] Lưu đặc trưng ảnh cục bộ có phiên bản thuật toán, khóa theo nội dung và nhận biết nguồn thay đổi. Hạn chế dung lượng, cho dọn và dựng lại. Không ghi chỉ mục cá nhân vào file gửi.
+- [x] Lưu đặc trưng ảnh cục bộ có phiên bản thuật toán, khóa theo nội dung và nhận biết nguồn thay đổi. Hạn chế dung lượng, cho dọn và dựng lại. Không ghi chỉ mục cá nhân vào file gửi.
 - [ ] Mở lại Library không giải mã lại ảnh hợp lệ đã lập chỉ mục. Thử đổi tên, di chuyển, mất ổ, thay nguồn, Undo và dựng lại. Không để Favorite, Compare hay Smart Collection trỏ nhầm thẻ.
 - [ ] Đo riêng quét ổ, dựng chỉ mục, truy vấn, vẽ và bộ nhớ với 10.000 và 50.000 mục. Kiểm tra ngưỡng 2.000 board và 50.000 mục, bộ lọc màu gần đúng, ảnh trong suốt và trường hợp vượt giới hạn giải mã.
 

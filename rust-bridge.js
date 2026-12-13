@@ -93,7 +93,7 @@
     chooseLibraryFolder: signal => libraryRequest('library-folder', {}, signal),
     onLibraryProgress: callback => event.listen('frame-library-progress', ({ payload }) => callback(...payload)),
     scanLibrary: (rebuild = false, signal) => libraryRequest('library-scan', { rebuild }, signal),
-    libraryAnalyze: ({ board, index }, signal) => libraryRequest('library-analyze', { board, index }, signal),
+    libraryAnalyze: ({ board, index }, signal, hashOnly = false) => libraryRequest('library-analyze', { board, index, hashOnly }, signal),
     libraryThumbnail: ({ board, index }) => request('library-thumbnail', { board, index }),
     libraryOcr: ({ board, index }) => request('library-ocr', { board, index }),
     libraryReference: ({ board, index }) => call('library-reference', { board, index }),

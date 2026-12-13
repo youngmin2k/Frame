@@ -180,6 +180,8 @@ function createLibraryDialog(dialog, { api, setIcon, goTo, add, notify }) {
     refreshTimer = undefined;
     render();
     try {
+      if (rebuild) await tools?.clearIndex();
+      if (controller.signal.aborted) return;
       const result = await (pick ? api.chooseLibraryFolder(controller.signal) : api.scanLibrary(rebuild, controller.signal));
       if (!result || !dialog.open || controller.signal.aborted) return;
       directory = result.root;
