@@ -11,7 +11,7 @@ Mục tiêu là mở board lớn nhanh hơn, chuyển tab và đóng media mà k
 | R1 | F01–F07, F21–F22 | Bảo vệ dữ liệu qua nhiều cửa sổ, phiên và phiên bản | [Đã kiểm tra trên Windows](roadmap-validation.md) |
 | R2 | F12, F14–F15 | Vòng đời video, bộ nhớ và hủy tác vụ | Đang kiểm tra bộ nhớ và hủy theo tác vụ |
 | R3 | F02, F13 | Mở board lớn và hiển thị ảnh đầu | Đạt trên máy Windows thử nghiệm, Fit All 10.000 ảnh tối đa 1,77 giây sau tối ưu |
-| R4 | F08–F10 | Chia sẻ offline, đóng gói và sửa nguồn | Đã có chức năng, thiếu kiểm chứng đầu cuối |
+| R4 | F08–F10 | Chia sẻ offline, đóng gói và sửa nguồn | Đã kiểm tra hai profile Windows, còn xác nhận trên máy khác |
 | R5 | F03, F16–F22 | Tách renderer và kiểm tra thao tác trên Windows | Mới tách một phần |
 | R6 | F23–F26 | Lưu đặc trưng ảnh và cập nhật chỉ mục Library | Đặc trưng ảnh hiện chỉ nằm trong RAM |
 | R7 | F27–F28 | Đánh giá tìm ảnh theo nội dung và model tùy chọn | Đã thử trên hình tổng hợp |
@@ -45,9 +45,9 @@ Ba lần mở 10.000 JPEG trên bản trước cho trung vị 2.509,6 ms ở bac
 
 ### R4 · Bản chia sẻ dùng được offline
 
-- [ ] Kiểm tra link trực tiếp, chuyển hướng, hết hạn, bắt đăng nhập, mất mạng giữa lúc tải và thử lại. Giữ URL bài gốc, đánh dấu rõ nội dung đã nhúng, poster, thiếu nguồn và còn cần mạng. Đối chiếu số thẻ và dung lượng trước và sau khi gộp.
+- [x] Kiểm tra link trực tiếp, chuyển hướng, hết hạn, bắt đăng nhập, mất mạng giữa lúc tải và thử lại. Giữ URL bài gốc, đánh dấu rõ nội dung đã nhúng, poster, thiếu nguồn và còn cần mạng. Đối chiếu số thẻ và dung lượng trước và sau khi gộp.
 - [ ] Mở bản chia sẻ ở profile sạch không có đường dẫn gốc, cache cũ hoặc truy cập mạng trong môi trường thử. Kiểm tra PDF, video, ảnh, 3D và texture, ghi rõ hỗ trợ tệp phụ và phụ đề. Với nguồn không thể đóng gói, liệt kê đúng từng thẻ. Kiểm chứng lại trên máy khác khi có.
-- [ ] Đo ba lượt ghi board lớn, đỉnh RAM, đĩa tạm, dung lượng lịch sử và phần dữ liệu trùng. Hủy không làm đổi bản gốc hoặc để lại tệp tải dở. Không nén khi người dùng chưa chọn.
+- [x] Đo ba lượt ghi board lớn, đỉnh RAM, đĩa tạm, dung lượng lịch sử và phần dữ liệu trùng. Hủy không làm đổi bản gốc hoặc để lại tệp tải dở. Không nén khi người dùng chưa chọn.
 
 ### R5 · Kiến trúc và thao tác
 

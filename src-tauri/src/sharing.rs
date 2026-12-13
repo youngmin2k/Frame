@@ -1,9 +1,10 @@
 //! Explicit, cookie-free checks and bounded downloads for a disposable share copy.
 use crate::{Runtime, board_save, err, input, remote_document, scene};
+use futures_util::future::{AbortHandle, Abortable};
 use reqwest::{Response, Url, header};
 use serde_json::{Value, json};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     io::Write,
     path::PathBuf,
     sync::{
@@ -28,7 +29,6 @@ pub(crate) fn coalesce(
     allowed: &HashSet<PathBuf>,
 ) -> Result<Vec<(PathBuf, String)>, String> {
     use sha2::Digest;
-    use std::collections::HashMap;
     use std::io::Read;
     let elements = data["elements"]
         .as_array_mut()
@@ -107,6 +107,52 @@ pub struct Batch {
     dir: TempDir,
     closed: AtomicBool,
     files: Mutex<HashSet<PathBuf>>,
+    transfers: Mutex<HashMap<Uuid, AbortHandle>>,
+}
+
+impl Batch {
+    fn new(dir: TempDir) -> Self {
+        Self {
+            dir,
+            closed: false.into(),
+            files: Mutex::default(),
+            transfers: Mutex::default(),
+        }
+    }
+
+    // Wake pending HTTP reads too. Waiting for the next chunk keeps the
+    // temporary file and the batch alive when the server stops sending.
+    fn cancel(&self, allowed: &crate::package_cache::Allowed) -> Result<(), String> {
+        self.closed.store(true, Ordering::Release);
+        let transfers = std::mem::take(&mut *self.transfers.lock().map_err(err)?);
+        for (_, handle) in transfers {
+            handle.abort();
+        }
+        let files = self.files.lock().map_err(err)?;
+        let mut allowed = allowed.lock().map_err(err)?;
+        for path in files.iter() {
+            allowed.remove(path);
+        }
+        Ok(())
+    }
+
+    async fn run<T>(&self, work: impl Future<Output = Result<T, String>>) -> Result<T, String> {
+        let id = Uuid::new_v4();
+        let (handle, registration) = AbortHandle::new_pair();
+        {
+            let mut running = self.transfers.lock().map_err(err)?;
+            if self.closed.load(Ordering::Acquire) {
+                return Err("Sharing closed".into());
+            }
+            running.insert(id, handle);
+        }
+        let result = Abortable::new(work, registration).await;
+        self.transfers.lock().map_err(err)?.remove(&id);
+        if self.closed.load(Ordering::Acquire) {
+            return Err("Sharing closed".into());
+        }
+        result.map_err(|_| "Sharing closed")?
+    }
 }
 
 pub fn create(state: &Runtime) -> Result<Value, String> {
@@ -114,11 +160,7 @@ pub fn create(state: &Runtime) -> Result<Value, String> {
         .prefix("sharing-")
         .tempdir_in(&state.package_cache)
         .map_err(err)?;
-    let batch = Batch {
-        dir,
-        closed: false.into(),
-        files: Mutex::default(),
-    };
+    let batch = Batch::new(dir);
     let id = Uuid::new_v4();
     state
         .share_batches
@@ -130,12 +172,7 @@ pub fn create(state: &Runtime) -> Result<Value, String> {
 
 pub fn close(state: &Runtime, id: Uuid) -> Result<Value, String> {
     if let Some(batch) = state.share_batches.lock().map_err(err)?.remove(&id) {
-        batch.closed.store(true, Ordering::Release);
-        let files = batch.files.lock().map_err(err)?;
-        let mut allowed = state.allowed.lock().map_err(err)?;
-        for path in files.iter() {
-            allowed.remove(path);
-        }
+        batch.cancel(&state.allowed)?;
     }
     Ok(Value::Null)
 }
@@ -150,13 +187,16 @@ fn status(code: u16) -> &'static str {
     }
 }
 
-async fn request(state: &Runtime, mut url: Url, download: bool) -> Result<Response, String> {
+async fn request(
+    client: &reqwest::Client,
+    mut url: Url,
+    download: bool,
+) -> Result<Response, String> {
     for _ in 0..5 {
         if !remote_document::public_url(&url) {
             return Err("Not a public link".into());
         }
-        let mut response = state
-            .public_link_client
+        let mut response = client
             .get(url.clone())
             .timeout(Duration::from_secs(if download { 120 } else { 10 }));
         if !download {
@@ -230,11 +270,15 @@ pub async fn source(state: &Runtime, payload: &Value) -> Result<Value, String> {
         .get(&id)
         .cloned()
         .ok_or("Sharing closed")?;
-    let response = request(state, url, download).await?;
-    if !download {
-        return Ok(json!({"status":status(response.status().as_u16())}));
-    }
-    receive(&batch, &state.allowed, response, input(payload, "kind")).await
+    batch
+        .run(async {
+            let response = request(&state.public_link_client, url, download).await?;
+            if !download {
+                return Ok(json!({"status":status(response.status().as_u16())}));
+            }
+            receive(&batch, &state.allowed, response, input(payload, "kind")).await
+        })
+        .await
 }
 
 async fn receive(
@@ -303,6 +347,141 @@ async fn receive(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Only this client resolves the example hostname to the fixture. Production
+    // DNS and redirect validation remain in force outside this test.
+    #[test]
+    fn redirects_restrictions_dropped_connections_and_retries_are_isolated() {
+        use std::io::{BufRead, BufReader};
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = server.local_addr().unwrap();
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .resolve("media.example.org", address)
+            .build()
+            .unwrap();
+        let png = b"\x89PNG\r\n\x1a\nsynthetic";
+        let thread = std::thread::spawn(move || {
+            for expected in [
+                "/login",
+                "/expired",
+                "/private",
+                "/interrupted",
+                "/retry",
+                "/direct",
+            ] {
+                let (mut socket, _) = server.accept().unwrap();
+                socket
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                let mut lines = BufReader::new(&socket).lines().map(Result::unwrap);
+                let first = lines.next().unwrap();
+                assert_eq!(first.split_whitespace().nth(1), Some(expected));
+                let headers: Vec<_> = lines
+                    .take_while(|s| !s.is_empty())
+                    .map(|s| s.to_lowercase())
+                    .collect();
+                assert!(!headers.iter().any(|s| s.starts_with("cookie:")));
+                let probe = matches!(expected, "/login" | "/expired");
+                assert_eq!(headers.iter().any(|s| s == "range: bytes=0-0"), probe);
+                let status = match expected {
+                    "/login" => "401 Unauthorized",
+                    "/expired" => "410 Gone",
+                    "/private" => "302 Found\r\nLocation: http://127.0.0.1/blocked",
+                    "/retry" => "302 Found\r\nLocation: /direct",
+                    _ => "200 OK",
+                };
+                let length = if status.starts_with("200") {
+                    png.len()
+                } else {
+                    0
+                };
+                write!(socket, "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Type: image/png\r\nContent-Length: {length}\r\n\r\n").unwrap();
+                if length > 0 {
+                    let body = if expected == "/interrupted" {
+                        &png[..8]
+                    } else {
+                        png.as_slice()
+                    };
+                    socket.write_all(body).unwrap();
+                }
+            }
+        });
+        let batch = Batch::new(tempfile::tempdir().unwrap());
+        let allowed = crate::package_cache::Allowed::default();
+        tauri::async_runtime::block_on(async {
+            let link = |path: &str| {
+                Url::parse(&format!(
+                    "http://media.example.org:{}{path}",
+                    address.port()
+                ))
+                .unwrap()
+            };
+            for (path, expected) in [("/login", "Access restricted"), ("/expired", "Not found")] {
+                let response = request(&client, link(path), false).await.unwrap();
+                assert_eq!(status(response.status().as_u16()), expected);
+            }
+            assert_eq!(
+                request(&client, link("/private"), true).await.unwrap_err(),
+                "Not a public link"
+            );
+            let broken = request(&client, link("/interrupted"), true).await.unwrap();
+            assert!(
+                batch
+                    .run(receive(&batch, &allowed, broken, "image"))
+                    .await
+                    .is_err()
+            );
+            assert!(batch.transfers.lock().unwrap().is_empty());
+            assert_eq!(batch.dir.path().read_dir().unwrap().count(), 0);
+            assert!(allowed.lock().unwrap().is_empty());
+            let retry = request(&client, link("/retry"), true).await.unwrap();
+            let result = batch
+                .run(receive(&batch, &allowed, retry, "image"))
+                .await
+                .unwrap();
+            assert_eq!(
+                std::fs::read(result["path"].as_str().unwrap()).unwrap(),
+                png
+            );
+            assert_eq!(allowed.lock().unwrap().len(), 1);
+        });
+        thread.join().unwrap();
+        batch.cancel(&allowed).unwrap();
+        assert!(allowed.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn close_wakes_suspended_transfers_and_removes_partial_downloads() {
+        use futures_util::FutureExt;
+        let batch = Batch::new(tempfile::tempdir().unwrap());
+        let allowed = crate::package_cache::Allowed::default();
+        let waiting = || {
+            batch
+                .run(async {
+                    let mut file = NamedTempFile::new_in(batch.dir.path()).unwrap();
+                    file.write_all(b"partial").unwrap();
+                    std::future::pending::<Result<(), String>>().await
+                })
+                .boxed()
+        };
+        let mut first = waiting();
+        let mut second = waiting();
+        assert!(first.as_mut().now_or_never().is_none());
+        assert!(second.as_mut().now_or_never().is_none());
+        assert_eq!(batch.dir.path().read_dir().unwrap().count(), 2);
+        batch.cancel(&allowed).unwrap();
+        for transfer in [first, second, waiting()] {
+            assert_eq!(
+                transfer.now_or_never().unwrap().unwrap_err(),
+                "Sharing closed"
+            );
+        }
+        assert!(batch.transfers.lock().unwrap().is_empty());
+        assert_eq!(batch.dir.path().read_dir().unwrap().count(), 0);
+    }
+
     #[test]
     fn streams_share_copy_without_trusting_mime_or_leaving_partial_files() {
         let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
@@ -328,11 +507,7 @@ mod tests {
                 inbound.respond(response).unwrap();
             }
         });
-        let batch = Batch {
-            dir: tempfile::tempdir().unwrap(),
-            closed: false.into(),
-            files: Mutex::default(),
-        };
+        let batch = Batch::new(tempfile::tempdir().unwrap());
         let allowed = crate::package_cache::Allowed::default();
         let client = reqwest::Client::builder().no_proxy().build().unwrap();
         let transfer = || {

@@ -1,5 +1,12 @@
 # Frame · Kiểm chứng thay đổi
 
+## R4 · Bản chia sẻ
+
+- Chạy `python -B scripts/bench/share_offline.py --large` trên Windows, thư mục thử `offline-wgjt04vi`. Hai tiến trình Tauri dùng profile riêng. Tải JPEG qua máy chủ HTTP kiểm thử, đóng máy chủ, chuyển profile, cache WebView2 và dữ liệu tạm cũ ra khỏi vị trí gốc. Thay đường mở nguồn bằng bản chia sẻ và buộc HTTP bên ngoài ứng dụng của WebView2 đi qua proxy cục bộ không phục vụ. Không thay cấu hình mạng Windows. Chưa thử gửi sang máy vật lý khác hoặc rút mạng của cả hệ điều hành.
+- Bản nhận có đủ 6 thẻ. Mở ảnh tải về được, giữ URL bài gốc, hai ảnh trùng dùng một file và có tên riêng. PDF lật được trang 2. Video phát, giữ ghi chú và khoảng lặp. OBJ orbit được, ghi nhận yêu cầu tải MTL và PNG, kiểm tra byte cả hai trong gói. Không nhúng texture ngoài web, không tự tìm phụ đề SRT/VTT cạnh video. GLTF/GLB/FBX có đường xử lý tài nguyên riêng, chưa kiểm tra lại tất cả bằng bản nhận này. Dữ liệu nguồn trước khi gộp 13.052.335 byte, sau gộp 13.012.337 byte, file có manifest 13.015.269 byte.
+- Ba lượt lưu bản chia sẻ 640 thẻ mất 1.213 / 2.874 / 3.100 ms, private đỉnh theo nhóm tiến trình 436,9 / 453,5 / 414,3 MiB. Thư mục media đang mở 1.071.999.874 byte. Tệp đóng gói tạm tối đa quan sát được 878.346.606 byte, lấy mẫu mỗi 100 ms. Lịch sử của bản sao mới 0 byte. Từ 1.071.999.823 byte nguồn còn 878.112.448 byte media trong 625 file, giảm 193.887.375 byte nhờ gộp 15 bản trùng của video. Kiểm tra từng tên, SHA-256 và ZIP Stored, không chuyển mã. Bản nguồn không đổi. Phép đo có phiên kiểm tra video khác đang chạy.
+- Kiểm thử HTTP cục bộ có chuyển hướng tương đối đến ảnh gốc, từ chối chuyển vào mạng riêng, 401, 410, ngắt khi chưa đủ dữ liệu và thử lại. Kiểm tra không gửi cookie, phân biệt nội dung giả và phản hồi chỉ có một phần. Hủy đánh thức cả tác vụ đang đợi mạng. Hai lượt tải mô phỏng đang treo được hủy cùng lúc, không để lại tệp dở. Kiểm thử JS kiểm tra riêng trạng thái nhúng, preview, online và URL từng thẻ. Đường dẫn có kiểm soát của bản thử thay hộp thoại chọn đích. Đây không phải phép đo độ tin cậy của nhà cung cấp web thật.
+
 ## R3 · Ảnh đầu tiên khi mở board
 
 ### Sau điều chỉnh Fit All
