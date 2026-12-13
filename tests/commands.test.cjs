@@ -27,3 +27,40 @@ test('view-only commands do not expose board changes', () => {
     assert.ok(!canUseWhenLocked(key), key);
   }
 });
+
+test('presentation uses selected sections once, excluding unrelated and hidden cards', () => {
+  const make = runInNewContext(code + '\n;createCanvasViewer', {
+    document: { body: { classList: { add() {}, remove() {} } } },
+    window: { addEventListener() {} },
+  });
+  const label = {};
+  const overlay = { querySelector: key => key === 'output' ? label : { addEventListener() {} },
+    addEventListener() {}, focus() {}, showModal() {}, close() {} };
+  const loose = { node: {} }, inside = { sectionId: 'a', node: {} };
+  const section = { id: 'a', width: 234 };
+  const slides = [];
+  const selection = new Set();
+  const boxes = [section];
+  const viewer = make({ overlay, camera: {}, getCards: () => [loose, inside],
+    selection: () => selection, getSections: () => boxes, showBox: ([box]) => slides.push(box),
+    draw() {} });
+  const expect = (first, count) => {
+    viewer.start('presentation');
+    assert.equal(slides.pop(), first);
+    assert.equal(label.textContent, '1 / ' + count);
+    viewer.stop();
+  };
+  inside.node.hidden = true;
+  expect(section, 1);
+  inside.node.hidden = false;
+  selection.add(inside);
+  expect(section, 1);
+  selection.add(loose);
+  expect(section, 2);
+  boxes.push({ id: 'b' });
+  expect(section, 3);
+  boxes.length = 0;
+  expect(loose, 2);
+  selection.clear();
+  expect(loose, 2);
+});

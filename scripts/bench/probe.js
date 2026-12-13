@@ -151,6 +151,9 @@
     setSelection([videos[0]]);
     await until(() => playing(videos[0]), 'Selected video did not play');
     await delay(650);
+    const quality = () => videos.map(v => v.media.getVideoPlaybackQuality());
+    const initial = quality();
+    const budgets = globalThis.__benchVideoBudget = [];
     setSelection(videos);
     const start = now();
     for (const item of selected) {
@@ -159,8 +162,9 @@
     }
     await until(() => videos.every(playing), 'Some selected videos did not play');
     const groupMs = now() - start;
-    const quality = () => videos.map(v => v.media.getVideoPlaybackQuality());
     const first = quality();
+    delete globalThis.__benchVideoBudget;
+    const startup = key => first.reduce((sum, q, i) => sum + q[key] - initial[i][key], 0);
     await delay(2500);
     const last = quality();
     const delta = key => last.reduce((sum, q, i) => sum + q[key] - first[i][key], 0);
@@ -175,7 +179,8 @@
     view.x = 0;
     renderView();
     await until(() => videos.every(v => v.media.readyState >= 1), 'Video reload failed');
-    await log('video', { groupMs, total, dropped: delta('droppedVideoFrames') });
+    await log('video', { groupMs, total, dropped: delta('droppedVideoFrames'),
+      startupTotal: startup('totalVideoFrames'), startupDropped: startup('droppedVideoFrames'), budgets });
     if (lifetime) await checkVideoControls(videos);
   }
 
@@ -484,10 +489,33 @@
       width: bounds.right - bounds.left + 10, height: bounds.bottom - bounds.top + 10 },
       { name: 'Two cards', members: pair });
     const id = pair[0].sectionId;
+    const presentSection = async () => {
+      const camera = { ...view }, savedRevision = revision;
+      const box = organization.sectionDisplayBox(id);
+      await run('presentation');
+      check(viewer.active && element('canvas-viewer').querySelector('output').value === '1 / 1',
+        'Presentation included unrelated cards or repeated section members');
+      const center = boardCenter();
+      check(Math.abs(view.x + (box.x + box.width / 2) * view.scale - center.x) < .01 &&
+        Math.abs(view.y + (box.y + box.height / 2) * view.scale - center.y) < .01, 'Wrong section center');
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      check(!viewer.active && sameCamera(camera, view) && revision === savedRevision &&
+        selectedSections.has(id), 'Section presentation changed canvas');
+    };
+    await presentSection();
+    const original = { ...view };
+    zoom(.1);
+    const distant = { ...view };
     organization.setCollapsed(id, true);
     check(pair.every(item => item.node.hidden), 'Section collapse failed');
+    check(!sameCamera(view, distant), 'Did not zoom to section cover');
+    await presentSection();
     organization.setCollapsed(id, false);
     check(pair.every(item => !item.node.hidden), 'Section expand failed');
+    check(sameCamera(view, distant), 'Presentation lost the camera from before collapse');
+    Object.assign(view, original);
+    renderView();
+    await log('section-view', { collapsed: true, expanded: true, restored: true });
     await run('undo');
     await run('undo');
     await run('undo');

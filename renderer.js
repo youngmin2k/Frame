@@ -235,7 +235,10 @@ element('window-opacity').hidden = !api.setOverlay;
 const viewer = createCanvasViewer({
   overlay: element('canvas-viewer'), camera: view, getCards: () => items, selection: () => selected,
   getViews: () => organization.getData().savedViews,
-  getSections: () => [...selectedSections].map(organization.sectionDisplayBox).filter(Boolean),
+  getSections: () => [...selectedSections].map(id => {
+    const box = organization.sectionDisplayBox(id);
+    return box && { id, ...box };
+  }).filter(Boolean),
   showBox: fit, draw: renderView, notify: toast,
 });
 board.addEventListener('pointermove', event => { peekPointer = { clientX: event.clientX, clientY: event.clientY }; });
@@ -2694,7 +2697,7 @@ shelf.addEventListener('keydown', event => {
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 function renderView() {
   imageViewport.cameraChanged();
-  if (sectionFocus && !sameCamera(view, sectionFocus.focused)) sectionFocus = undefined;
+  if (sectionFocus && !viewer.active && !sameCamera(view, sectionFocus.focused)) sectionFocus = undefined;
   if (adjustCamera && !sameCamera(view, adjustCamera.revealed)) adjustCamera = undefined;
   if (videoNoteMenu.matches(':popover-open')) videoNoteMenu.hidePopover();
   if (shapePicker.matches(':popover-open')) shapePicker.hidePopover();

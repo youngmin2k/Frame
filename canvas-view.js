@@ -105,10 +105,12 @@ function createCanvasViewer({ overlay, camera, getCards, selection, getViews, ge
     if (session) return;
     const peek = mode === 'peek', views = mode === 'present-views';
     const selected = selection();
-    const cards = getCards().filter(card => !card.node.hidden && (!selected.size || selected.has(card)));
     const boxes = getSections();
+    const sectionIds = new Set(boxes.map(box => box.id));
+    const cards = getCards().filter(card => !card.node.hidden && !sectionIds.has(card.sectionId) &&
+      (selected.has(card) || (!selected.size && !boxes.length)));
     const slides = views ? getViews() : peek ? [target || (selected.size && cards[0]) || boxes[0]].filter(Boolean) :
-      boxes.length && !cards.length ? boxes : cards;
+      boxes.length ? [...boxes, ...cards] : cards;
     if (!slides.length) { notify(views ? 'Save a view first' : 'No visible cards to show'); return; }
     session = { slides, peek, views, code, center, focus: document.activeElement, before: { ...camera } };
     document.body.classList.add('viewing-board');

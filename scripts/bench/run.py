@@ -123,6 +123,12 @@ def prepare(home, lifetime=False):
                  "board-history.js", "image-viewport.js", "image-overview.js", "background-work.js"):
         if (home / "out/ui" / name).read_bytes() != (ROOT / name).read_bytes():
             raise RuntimeError("Run npm run build:ui before benchmarking: " + name)
+    media = home / "out/ui/media-lifecycle.js"
+    branch = "if (conserveVideo || now < videoPressureUntil)"
+    media.write_text(replace_once(media.read_text(encoding="utf8"), branch,
+        """globalThis.__benchVideoBudget?.push({ at: now, late, sampled, frames, dropped, conserveVideo,
+      heap: heap ? heap.usedJSHeapSize / heap.jsHeapSizeLimit : null, slowdownMs: Math.max(0, videoPressureUntil - now) });
+    """ + branch), encoding="utf8")
     renderer = home / "out/ui/renderer.js"
     instrumented = replace_once(renderer.read_text(encoding="utf8"), "item.media = media;\n  if (item.type === 'image') {",
         "item.media = media;\n  if (item.type === 'image') {\n    media.setAttribute('elementtiming', 'reference');")
