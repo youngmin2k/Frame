@@ -927,7 +927,8 @@
       do {
         await videoTest();
         clearBoard();
-        check(!items.length && !nativeVideoReleases.size && !marqueeVideoQueue.size, 'Video state leaked');
+        const {releaseQueue, queuedStarts} = mediaLifecycle.resourceCounts();
+        check(!items.length && !releaseQueue && !queuedStarts, 'Video state leaked');
         await log('cycle', { cycles: ++cycles, elapsed: now() - start });
         const remaining = soakMinutes * 60000 - (now() - start);
         if (remaining <= 0) break;

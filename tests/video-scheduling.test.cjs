@@ -18,8 +18,8 @@ const source = [
   fragment('function sameSelection(', 'function moveSelectionLayer('),
   fragment('function layoutKey(', 'function groupedReferences('),
   fragment('function removeAutoLayout(', 'function autoLayoutCardBox('),
-  fragment('function usesVideoCanvas(', 'function failVideoCanvas('),
-  fragment('function setPlayback(', 'let linkRequest'),
+  fs.readFileSync(path.join(__dirname, '../media-lifecycle.js'), 'utf8'),
+  'Object.assign(globalThis, createMediaLifecycle({ board, api }));',
   'function mountNative(item, media) {',
   fragment("media.addEventListener('loadedmetadata'", 'const clearStill ='),
   'let frameCallback;',
@@ -57,7 +57,10 @@ function harness() {
     noteColorPreview: null, refreshNotePickers: noop, orbitItem: null, adjustOpen: false,
     renderSelectionFrame: noop, refreshShelfOptions: noop, refreshStatus: noop,
     historyState: noop, changed: noop,
-    api: { webVideoCanvas: true }, items: [], selected: new Set(), loopItem: null,
+    api: { webVideoCanvas: true,
+      onVideoCanvasFrame(fn) { ctx.frame = fn; }, onVideoCanvasStatus(fn) { ctx.status = fn; } },
+    view: { scale: 1 }, devicePixelRatio: 1, Blob,
+    items: [], selected: new Set(), loopItem: null,
     boardCenter: () => center, worldPoint: p => p, isVideo: item => item?.type === 'video' || item?.type === 'webvideo',
     setTimeout: later, clearTimeout: key => timers.delete(key),
     requestAnimationFrame: fn => later(fn, 16), cancelAnimationFrame: key => timers.delete(key),
@@ -96,6 +99,32 @@ function harness() {
   }
   return { ctx, timers, advance, center, starts, card, hide };
 }
+
+test('a late web video bitmap is closed without painting after removal', async () => {
+  const { ctx, card, timers } = harness();
+  const closed = [];
+  let finish, released = 0, paints = 0;
+  ctx.api.startVideoCanvas = () => Promise.resolve();
+  ctx.api.controlVideoCanvas = () => Promise.resolve();
+  ctx.api.closeVideoCanvas = async id => { closed.push(id); };
+  ctx.createImageBitmap = () => new Promise(resolve => { finish = resolve; });
+  const item = card(1, { type: 'webvideo', videoHovered: true, videoHoverReady: true });
+  item.media.getContext = () => ({ drawImage() { paints++; } });
+  ctx.syncVideoPlayback(item);
+  const id = item.canvasPlayerId;
+  assert.ok(id);
+  const pending = ctx.frame(id, new Uint8Array());
+  ctx.removeReference(item);
+  finish({ width: 50, height: 40, close() { released++; } });
+  await pending;
+  ctx.status(id, { state: 'error' });
+  assert.equal(item.videoFailed, undefined);
+  assert.equal(item.decodingFrame, false);
+  assert.deepEqual(closed, [id]);
+  assert.equal(released, 1);
+  assert.equal(paints, 0);
+  assert.equal(timers.size, 0);
+});
 
 test('marquee starts the nearest pair every 120ms, preserves ties and follows a moved camera', () => {
   const { card, ctx, starts, center, advance, timers } = harness();

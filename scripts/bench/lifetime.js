@@ -52,9 +52,7 @@ const benchLifetime = (() => {
       detachedSources: media.filter(v => !v.isConnected && (v.hasAttribute('src') || v.srcObject)).length,
       decoded: media.filter(v => v.readyState >= 2).length,
       playing: media.filter(v => !v.paused).length,
-      stills: nativeVideoStills.size, releaseQueue: nativeVideoReleases.size,
-      queuedStarts: marqueeVideoQueue.size, webPlayers: webVideoItems.size,
-      idleStarts: idleVideoQueue.size + idleVideoSlots.size, parked: parkedVideoPlayers.size,
+      ...mediaLifecycle.resourceCounts(),
       heapBytes: performance.memory?.usedJSHeapSize,
     };
   };
