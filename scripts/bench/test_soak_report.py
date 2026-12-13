@@ -3,7 +3,26 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from soak_report import idle_memory, report, startup_metrics
+from soak_report import idle_memory, preceding_gpu_load, report, startup_metrics
+
+
+class PreviousLoadTests(unittest.TestCase):
+    def test_bucket_by_previous_idle_load_not_playback_and_keep_unmatched(self):
+        events = [dict(at=i*60000, groupMs=100*i, dropped=i, total=100) for i in range(5)]
+        cycles = [dict(at=e["at"]+1000) for e in events]
+        usage = [dict(at=t, systemGpuPercent=load) for t, load in
+                 [(30999, 99), (31000, 22), (46000, 36), (46001, 99), (60000, 85),
+                  (95000, 30), (155000, 60), (240000, 1)]]
+        result = preceding_gpu_load(events, cycles, usage)
+        self.assertEqual(result["unmatched"], 2)
+        for i, key in enumerate(("below30", "30to59", "atLeast60"), 1):
+            row = result["groups"][key]
+            self.assertEqual(row["cycles"], 1)
+            self.assertEqual(row["groupMs"]["median"], 100*i)
+            self.assertEqual(row["dropPercent"], i)
+
+    def test_missing_gpu_or_wall_clock_is_not_low_load(self):
+        self.assertIsNone(preceding_gpu_load([], [], [dict(at=1), dict(systemGpuPercent=0)]))
 
 
 class StartupTests(unittest.TestCase):

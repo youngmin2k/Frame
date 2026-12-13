@@ -8,6 +8,8 @@ To reproduce locally, build the UI first. Run `python -B scripts/bench/exchange.
 
 ## Local tests
 
+The video soak report groups playback measurements by system GPU usage during the preceding idle period. It takes the median of available samples 30–45 seconds after closing the previous board, before starting the next one. The first cycle and cycles without a matching sample are counted as unmatched. Older recordings without GPU measurements or wall-clock timestamps return no breakdown. These exploratory bands (below 30%, 30% to below 60%, 60% and above) describe concurrent system load. They cannot identify the program using the GPU or explain why a frame dropped.
+
 Run `python -B scripts/bench/run.py --cases 100 --limits --timeout 360` for the separate resource checks. Allow at least 2 GiB for WebView2. The real exporter encodes six PNG blobs and checks output dimensions before the file dialog. The Pinterest test substitutes local photos and a simulated feed for the network, then exercises actual section creation, late cancellation, retry and undo. These tests do not contact Pinterest.
 
 Run `python -B scripts/bench/cutout.py --whole-only` to check both optional models on four 32 MP inputs. Install both models through Frame first. The script verifies copies of the models and runtime, downloads two hash-pinned public photos from scikit-image, and generates two synthetic cases. It checks source hashes and transparent edges. Omit `--whole-only` to also compare four overlapping tiles. Allow at least 8 GiB of free memory for Detailed. The script removes its temporary checkout, masks and inputs on exit.
