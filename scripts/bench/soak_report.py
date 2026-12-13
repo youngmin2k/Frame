@@ -26,7 +26,7 @@ def idle_memory(cycles, usage):
     ends = [(c["at"] if matched else c["elapsed"]) / 1000 for c in cycles]
     if ends != sorted(ends):
         raise ValueError("Cycle clock moved backwards")
-    hours = {}
+    hours, windows = {}, {}
     for sample in usage:
         at = sample["at"] / 1000 if matched else sample["elapsed"]
         index = bisect_right(ends, at) - 1
@@ -34,6 +34,7 @@ def idle_memory(cycles, usage):
             elapsed = cycles[index]["elapsed"] / 1000 + (at - ends[index])
             hour = max(1, math.ceil(elapsed / 3600))
             hours.setdefault(hour, []).append(sample)
+            windows.setdefault(max(1, math.ceil(elapsed / 600)), []).append(sample)
     rows = []
     for hour, samples in sorted(hours.items()):
         roles = sorted({role for s in samples for role in s.get("groupsMiB", {})})
@@ -46,7 +47,17 @@ def idle_memory(cycles, usage):
     delta = None
     if len(rows) >= 2:
         delta = round(rows[-1]["privateMiB"]["median"] - rows[0]["privateMiB"]["median"], 2)
-    return {"clock": "wall" if matched else "approximate", "hours": rows, "deltaMiB": delta}
+    ten_minutes = []
+    for window, samples in sorted(windows.items()):
+        roles = sorted({role for s in samples for role in s.get("groupsMiB", {})})
+        ten_minutes.append({
+            "endingMinute": window * 10, "samples": len(samples),
+            "privateMiB": round(median(s["privateMiB"] for s in samples), 2),
+            "groupsMiB": {role: round(median(s["groupsMiB"][role] for s in samples
+                                            if role in s.get("groupsMiB", {})), 2) for role in roles},
+        })
+    return {"clock": "wall" if matched else "approximate", "hours": rows,
+            "deltaMiB": delta, "tenMinuteMedians": ten_minutes}
 
 
 def report(root):

@@ -50,6 +50,15 @@ Windows x64, WebView2 158, vùng canvas 1120 × 694. Chạy `python -B scripts/b
 
 ## R2 · Đo bộ nhớ và hủy tác vụ
 
+### Đối chứng 60 phút và bản tách media
+
+- `3dff2c0`, Windows WebView2 158, `run-w4mw6vjz`, `--cases 1080p --soak-minutes 60 --timeout 300`. Đủ 62 chu kỳ phát 16 clip, bỏ chọn, cuộn khỏi màn hình, nạp lại, đóng và nghỉ. Có cả sự kiện soak và done. Khởi động nhóm trung vị 699 ms, p95 1.514,8 ms, chậm nhất 1.531,1 ms. Rơi 58/74.750 khung (0,0776%). Bài 8 giờ trước đó có trung vị 755,2 ms, p95 1.522,2 ms và chậm nhất 1.542,1 ms. Thời gian chạy và hoạt động đồng thời khác nhau.
+- 94 mẫu private bytes sau khi đóng 30–45 giây, trung vị 815,35 MiB. Theo từng khoảng 10 phút là 791,4 / 814,35 / 813,45 / 823,9 / 826,8 / 815,05 MiB. Đầu đến cuối tăng 23,65 MiB. Tiến trình GPU WebView2 từ 404,94 lên 425,70 MiB, renderer 307,21 lên 310,88 MiB, native 10,21 lên 14,19 MiB. Đây là trung vị riêng từng chuỗi, không cộng các trung vị. Đỉnh cả cây lấy mẫu dày hơn là 1.197,4 MiB. Số liệu GPU ở đây không phải VRAM. Phần tăng không đều và giảm trong khoảng cuối. Không đủ để quy toàn bộ cho cache, hay giải thích hết 50,2 MiB trong bài cũ.
+- Có tải khác trong một số khoảng. Thử Rust sau chu kỳ 5 và 50, thử offline sau 10 và 13, build và QA R4–R5 sau 16, 24–25, 28, 30, 33, 35, 37, 39, 41–42. Có hai nhóm video cùng chạy ở chu kỳ 29. Không loại các mẫu đó.
+- Bài `run-5q2vvigh` trước tách cho thấy sau lần đóng thứ ba (khoảng 1,5 giây), private bytes gần nhất ở board 100 ảnh là 272,1 MiB, 5.000 ảnh 459,6 MiB, 1080p 997,0 MiB và 4K 1.068,6 MiB. Ban đầu các cửa sổ trống khoảng 209–224 MiB. Bộ đếm đang phát, nguồn còn gắn sau khi tháo, media có dữ liệu giải mã, bitmap, URL và hàng đợi của ứng dụng đã về 0. Một WebGL chung được giữ ở board hỗn hợp. Bộ đếm không bao quát decoder phần cứng hoặc cache nội bộ của WebView2.
+- Sau khi tách, chạy riêng `run-ylxsw0hb`, `--cases 1080p 4k --lifetime-cycles 3`. 16 clip Full HD khởi động 675 / 648,5 / 1.519,3 ms, rơi 2/3.626 khung, đỉnh 1.183,4 MiB. 4 clip 4K mất 123,4 / 123,6 / 125,8 ms, rơi 2/927 khung, đỉnh 1.177,5 MiB. Cả 60 lượt kiểm tra hover, mute, pause, seek 80% và loop đều đạt. Bộ đếm sau cả sáu lần đóng về 0. Vẫn có lượt chậm trên 1,5 giây ngay cả khi chạy riêng. Cần ghi tín hiệu làm hàng đợi chậm lại trước khi chỉnh thuật toán.
+
+
 ### Kết quả đến muộn
 
 - Chạy Windows Tauri với WebView2 158, viewport 1120 × 694. Trong bản thử, giữ kết quả PDF và OBJ đã đọc, giả lập phản hồi thumbnail, phát video thật rồi thay thẻ giữ nguyên ID hoặc chuyển sang tab mới. Sau khi trả kết quả, scene không đổi, model cũ được giải phóng đúng một lần, PDF không xuất hiện trong cache của tab mới và nguồn video cũ đã ngắt.
