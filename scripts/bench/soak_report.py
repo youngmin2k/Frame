@@ -19,6 +19,37 @@ def metrics(values):
             "max": round(values[-1], 2)}
 
 
+def startup_metrics(events):
+    # Distinguish a short backoff from a sustained one, and keep earlier
+    # recordings without scheduler instrumentation out of the comparison.
+    groups = {name: [] for name in ("normal", "brief", "held", "saver")}
+    dropped = total = 0
+    for event in events:
+        budgets = event.get("budgets")
+        if not budgets or "startupTotal" not in event or "startupDropped" not in event:
+            continue
+        if any(b["conserveVideo"] for b in budgets):
+            group = "saver"
+        elif any(b["slowdownMs"] > 0 for b in budgets):
+            group = "held"
+        elif any(b.get("highDropRate") for b in budgets):
+            group = "brief"
+        else:
+            group = "normal"
+        groups[group].append(event["groupMs"])
+        dropped += event["startupDropped"]
+        total += event["startupTotal"]
+    count = sum(map(len, groups.values()))
+    if not count:
+        return None
+    return {
+        "cycles": count, "dropped": dropped, "total": total,
+        "dropPercent": round(100*dropped/total, 4) if total else None,
+        "groups": {name: {"cycles": len(times), "groupMs": metrics(times)}
+                   for name, times in groups.items()},
+    }
+
+
 def idle_memory(cycles, usage):
     # Early recordings used two independent elapsed clocks. Keep that comparison
     # reproducible, but align new samples with the renderer's Date.now() stamps.
@@ -75,6 +106,7 @@ def report(root):
         "completed": completed, "last": events[-1]["stage"],
         "minutes": round(finish[-1]["elapsed"]/60000 if finish else length/60, 2),
         "cycles": len(cycles), "groupMs": metrics([e["groupMs"] for e in timing]),
+        "startup": startup_metrics(timing),
         "idle": idle_memory(cycles, usage),
         "dropped": dropped, "total": total, "dropPercent": round(dropped*100/total, 4) if total else None,
         "cpuSeconds": usage[-1]["cpuSeconds"], "samples": len(usage),

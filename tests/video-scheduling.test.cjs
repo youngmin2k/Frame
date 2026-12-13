@@ -179,6 +179,37 @@ test('pressure slows startup and recovers without skipping any selected video', 
   assert.equal(ctx.videoStartBudget(60).starts, 1);
 });
 
+test('isolated startup drops slow one batch, repeated drops or high pressure hold the slowdown', () => {
+  const { ctx, card, advance } = harness();
+  const item = card(0, { playing: true });
+  ctx.selected.add(item);
+  let totalVideoFrames = 0, droppedVideoFrames = 0;
+  item.media.getVideoPlaybackQuality = () => ({ totalVideoFrames, droppedVideoFrames });
+  const batch = (ms, frames, drops, late = 0) => {
+    advance(ms);
+    totalVideoFrames += frames;
+    droppedVideoFrames += drops;
+    const { starts, interval } = ctx.videoStartBudget(late);
+    return [starts, interval];
+  };
+  batch(0, 0, 0);
+  assert.deepEqual(batch(120, 12, 1), [1, 195]);
+  assert.deepEqual(batch(195, 48, 1), [2, 120]);
+  assert.deepEqual(batch(120, 24, 2), [1, 195]);
+  assert.deepEqual(batch(195, 48, 0), [1, 195]);
+  assert.deepEqual(batch(720, 48, 0), [2, 75]);
+  assert.deepEqual(batch(75, 12, 2), [1, 195]);
+  assert.deepEqual(batch(195, 48, 0), [2, 75]);
+  assert.deepEqual(batch(905, 10, 2), [1, 195]);
+  assert.deepEqual(batch(195, 48, 0), [1, 195]);
+  assert.deepEqual(batch(905, 48, 0, 49), [1, 195]);
+  assert.deepEqual(batch(195, 48, 0), [1, 195]);
+  ctx.performance.memory = { usedJSHeapSize: 83, jsHeapSizeLimit: 100 };
+  assert.deepEqual(batch(905, 48, 0), [1, 195]);
+  delete ctx.performance.memory;
+  assert.deepEqual(batch(195, 48, 0), [1, 195]);
+});
+
 test('hidden windows cancel scheduled work and restart visible marquee videos on return', () => {
   const { ctx, hide, card, timers, starts, advance } = harness();
   const group = [0, 1, 2, 3].map(x => card(x, { marqueePlayback: true, localVideo: false }));

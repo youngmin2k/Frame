@@ -2,7 +2,10 @@
 
 ## R8 · Đối chiếu PureRef
 
-- Đã kiểm tra [giấy phép MIT của LazyRef](https://github.com/achrllrogia45/LazyRef/blob/e59ff1fb63a7ad3b4c6d52b0ab2de540e957b654/LICENSE), tài liệu định dạng và mẫu kiểm thử tại cùng commit. Lưu mẫu 1.10 nhỏ cùng giấy phép trong mã kiểm thử. `cargo test --offline --locked --manifest-path src-tauri/Cargo.toml pur_import::` xác nhận PNG 64 × 48 giữ nguyên 157 byte, đặt tại (0, 0) với kích thước 1.000 × 750, nguồn .pur không thay đổi. Bản 1.11 hiện chỉ có mẫu tổng hợp. Tài liệu [PureRef](https://www.pureref.com/handbook/saveload/) cảnh báo lưu Legacy có thể bỏ nhóm và nét vẽ.
+- Đã chạy thêm [kiểm thử năm file ngoài repo](../src-tauri/src/pur_test_data/README.md) bằng `external_pureref_interop -- --ignored`. Hai file của mnmly ghi phiên bản ứng dụng **1.11.1** trong định dạng **1.10**. Board thứ nhất có một ảnh ở (34,5, −221,5) và một note được báo bỏ qua. Board thứ hai giữ đúng thứ tự lớp của năm ảnh từ hai PNG, ba ảnh tham chiếu lại dữ liệu cũ. So khớp từng byte. Tên mẫu có “rot-90” nhưng ma trận không cho thấy góc xoay này. Kiểm tra 90°, crop một nửa và liên kết ngoài vẫn dựa trên dữ liệu tổng hợp.
+- Ba mẫu 2.1.3 có note, nhóm hoặc nét vẽ từ Vacyyyy đều dừng với hướng dẫn Legacy, không tạo board thiếu thẻ hoặc để lại thư mục ảnh. Kiểm tra lại năm file đầu vào sau đọc, không có thay đổi. Không phân phối các mẫu này. Chưa kiểm chứng nhóm lồng nhau bằng file thật.
+
+- Đã kiểm tra [giấy phép MIT của LazyRef](https://github.com/achrllrogia45/LazyRef/blob/e59ff1fb63a7ad3b4c6d52b0ab2de540e957b654/LICENSE), tài liệu định dạng và mẫu kiểm thử tại cùng commit. Lưu mẫu 1.10 nhỏ cùng giấy phép trong mã kiểm thử. `cargo test --offline --locked --manifest-path src-tauri/Cargo.toml pur_import::` xác nhận PNG 64 × 48 giữ nguyên 157 byte, đặt tại (0, 0) với kích thước 1.000 × 750, nguồn .pur không thay đổi. Phiên bản định dạng 1.11 được thử riêng bằng mẫu tổng hợp. Tài liệu [PureRef](https://www.pureref.com/handbook/saveload/) cảnh báo lưu Legacy có thể bỏ nhóm và nét vẽ.
 - Đối chiếu riêng mẫu 2.1.3 của LazyRef và board 2.1.4 mới tạo bằng [CLI chính thức](https://www.pureref.com/handbook/automation/) trên Windows với hai bản sao icon Frame. Cả hai có trường phiên bản định dạng 2.1. Đối chiếu checksum, đọc dữ liệu tạm trong bộ nhớ và xác nhận thứ tự cột khác nhau. Mẫu 2.1.3 có một ảnh trùng PNG trong mẫu 1.10. Mẫu 2.1.4 có hai thẻ dùng chung một PNG trùng SHA-256 icon, tâm (0, 0) và (512, 0), thứ tự lớp 1 và 2. Chưa có bằng chứng cho 2.0, nhóm lồng nhau, hình vẽ hoặc ảnh liên kết trong 2.x.
 - Bổ sung bộ đọc chỉ đọc cho trường hợp PNG nhúng đơn giản trên 2.1.3 và 2.1.4. Dựng lại database trong RAM với SQLite đóng gói, kiểm tra checksum theo định dạng, giữ đường dẫn ngoài ở trạng thái không truy cập. Giới hạn 128 MiB database, 8 MiB thumbnail, 32 MiB mỗi hàng, tối đa 8.192 thẻ và 64 MP mỗi ảnh, cạnh tối đa 16.384 px. Từ chối toàn bộ nếu gặp nội dung chưa hỗ trợ. Phiên bản Release Windows x64 tăng từ 29.445.120 lên 31.696.384 byte.
 - `run-8scnjtwo` thử mở qua WebView2 cả 1.10 và 2.1.3, lưu bản sao .frame, mở lại và kiểm tra kích thước ảnh gốc cùng vị trí. Sau khi siết kiểm tra cấu trúc, chạy lại với cả hai file trên và board 2.1.4 tự tạo. Hai thẻ giữ x = −128 và 384, y = −128, 256 × 256, gói chỉ chứa một PNG giống từng byte với `src-tauri/icons/icon.png`. Kiểm tra SHA-256 100 thẻ gốc và đối chiếu file .pur trước/sau. WebView2 giữ khóa lúc dọn thư mục tạm, đã dọn sau khi khóa được nhả. File 2.1.4 cục bộ không đưa vào Git. Mẫu MIT 1.10 và 2.1.3 chạy lại tự động trong case 100. Qua 137 kiểm thử Rust, 74 JS, build UI và native.
@@ -68,6 +71,24 @@ Windows, `cargo test --offline --locked --manifest-path src-tauri/Cargo.toml -- 
 
 ## R2 · Tách số đo khởi động nhóm
 
+### Điều chỉnh nhịp khởi động 16 video 1080p
+
+Hai lần chạy `python -B scripts/bench/run.py --cases 1080p --soak-minutes 60 --timeout 300` trên Windows, WebView2 158. Cả hai kết thúc với 62 chu kỳ và có đủ dấu mốc đóng board. Dùng `python -B scripts/bench/soak_report.py out/bench/run-…` để tổng hợp. Có công việc phát triển, kiểm thử và đánh giá model CPU chạy đồng thời ở một số đoạn. Đây là hai lượt trên cùng máy, chưa phải thí nghiệm cô lập.
+
+| Chỉ số | Trước · run-rslozgtm | Sau · run-j83ralv6 |
+|---|---:|---:|
+| Khởi động nhóm, trung vị / p95 / tối đa (ms) | 733,15 / 1.507,6 / 1.534,8 | 717,4 / 933,2 / 941,9 |
+| Giảm nhịp một đợt / giữ 900 ms | 0 / 16 | 12 / 0 |
+| Khung rơi lúc khởi động | 495/22.323 (2,22%) | 493/18.865 (2,61%) |
+| Khung rơi sau khởi động | 59/74.875 (0,079%) | 63/74.806 (0,084%) |
+| Private MiB khi nghỉ, trung vị từng 10 phút | 783,15 / 824,4 / 824,1 / 843,3 / 845,4 / 820,15 | 783,4 / 796,85 / 803,55 / 819,95 / 807,8 / 820,0 |
+
+Trước sửa, cả 16 lần chậm đều trùng với 1–2 khung rơi trên 12–24 khung quan sát. Lịch mới vẫn giảm nhịp ngay. Chỉ giữ 900 ms khi lặp lại, mất nhiều khung, bộ nhớ JS cao hoặc bộ hẹn giờ trễ. Giữ nguyên chế độ tiết kiệm. p95 giảm 38,1%. Số khung rơi trung bình lúc khởi động mỗi chu kỳ là 7,98 và 7,95. Tỷ lệ rơi tăng trong cửa sổ khởi động ngắn hơn, chưa có bằng chứng giúp giảm rơi khung. Bộ nhớ nghỉ tăng 36,6 MiB giữa khoảng đầu và cuối trên bản mới, cần đối chiếu dài hơn.
+
+`run-uq6b0qit` trên lịch mới qua bốn chu kỳ mỗi cấu hình, 80 lượt hover, tắt tiếng, pause, tua và quay lại đầu loop. Đóng sạch cả tám lượt. 1080p mất 666,3–732,2 ms, rơi 25/1.138 khung lúc khởi động và 5/4.835 khi phát, đỉnh 1.178,4 MiB. 4 video 4K mất 122,8–134,9 ms, tương ứng 5/144 và 4/1.237, đỉnh 1.222,9 MiB. Loại lượt dở `run-1wozy70k`. Qua 75 kiểm thử JS, 6 Python, 132 Rust mặc định và 6 Rust chạy riêng. Build UI và Tauri release cục bộ thành công.
+
+### Trước khi điều chỉnh
+
 - `run-sotum_v3` chạy `--cases 4k 1080p --lifetime-cycles 8 --timeout 300` trên mã ứng dụng bd24501. Lượt trước dừng giữa chừng khi thử 4K được loại khỏi tổng. Chỉ bản benchmark ghi mẫu quyết định giảm nhịp phát và bộ đếm lúc bắt đầu chọn nhóm vào events.jsonl. Chưa thay đổi lịch phát.
 - 4 video 4K khởi động nhóm trung vị 130,2 ms, chậm nhất 148,4 ms, rơi 10/295 khung lúc khởi động và 18/2.476 khung trong 2,5 giây sau đó. 16 video 1080p tương ứng 683,3 ms, 709,6 ms, 61/2.274 và 7/9.616. Đỉnh private bytes lần lượt 1.209,2 và 1.174,6 MiB. Có chạy kiểm thử Rust cùng lúc trong một phần lượt 1080p. Không so tốc độ trực tiếp với đợt chạy riêng.
 - 160 lượt hover, tắt tiếng mặc định, dừng, tua tới 80% và kiểm tra quay lại mốc 5% sau 85%. Đã kiểm tra bộ đếm sau cả 16 lần đóng. Không bắt được lần tự giảm nhịp nào trong mẫu này, chưa kết luận nguyên nhân các lượt trên 1,5 giây trước đó.
@@ -108,6 +129,8 @@ Windows, `cargo test --offline --locked --manifest-path src-tauri/Cargo.toml -- 
 - `run-cc5r062_` chạy `--cases 100 mixed --overlay` trên Windows. Khi chọn Section rồi nhấn Shift+P, mỗi Section chiếm một slide, kể cả khi đã thu gọn. Trước khi sửa, kiểm thử bắt được thẻ ngoài vùng chọn khi toàn bộ thành viên bị ẩn. Đã xác minh cả hai trạng thái trên WebView2, đúng tâm và số slide, Escape giữ lựa chọn và revision, mở rộng trả đúng camera trước khi thu gọn. SHA-256 khớp 228 thẻ. Kiểm thử JS còn xác minh hai Section kèm thẻ lẻ. Bấm Shift+P sau khi chỉ chọn từng thẻ vẫn trình chiếu từng thẻ.
 
 ## R4 · Bản chia sẻ
+
+- Bốn tiến trình độc lập trên một máy Windows, WebView2 158, chạy các vai trò `send`, `recipient`, `edit`, `return` trong `scripts/bench/exchange.py`. Gói 13.015.269 byte mở đủ 6 thẻ, lưu bản sao 13.015.914 byte và mở lại đủ 8 thẻ. Ảnh di chuyển từ x = 20 đến 62, Undo và Redo đúng, giữ crop 75%, hai note tiếng Việt chung nhóm và màu nền trong Section thu gọn. So SHA-256 cho bảy tài nguyên và từng đường dẫn theo thứ tự thẻ. Đã đối chiếu PDF, loop, note video, OBJ, MTL, texture, tên ảnh trùng và URL gốc. Đây là đối chứng cục bộ cho quy trình chuyển máy.
 
 - Chạy `python -B scripts/bench/share_offline.py --large` trên Windows, thư mục thử `offline-wgjt04vi`. Hai tiến trình Tauri dùng profile riêng. Tải JPEG qua máy chủ HTTP kiểm thử, đóng máy chủ, chuyển profile, cache WebView2 và dữ liệu tạm cũ ra khỏi vị trí gốc. Thay đường mở nguồn bằng bản chia sẻ và buộc HTTP bên ngoài ứng dụng của WebView2 đi qua proxy cục bộ không phục vụ. Không thay cấu hình mạng Windows. Chưa thử gửi sang máy vật lý khác hoặc rút mạng của cả hệ điều hành.
 - Bản nhận có đủ 6 thẻ. Mở ảnh tải về được, giữ URL bài gốc, hai ảnh trùng dùng một file và có tên riêng. PDF lật được trang 2. Video phát, giữ ghi chú và khoảng lặp. OBJ orbit được, ghi nhận yêu cầu tải MTL và PNG, kiểm tra byte cả hai trong gói. Không nhúng texture ngoài web, không tự tìm phụ đề SRT/VTT cạnh video. GLTF/GLB/FBX có đường xử lý tài nguyên riêng, chưa kiểm tra lại tất cả bằng bản nhận này. Dữ liệu nguồn trước khi gộp 13.052.335 byte, sau gộp 13.012.337 byte, file có manifest 13.015.269 byte.

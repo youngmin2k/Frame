@@ -129,9 +129,9 @@ def prepare(home, lifetime=False):
         if (home / "out/ui" / name).read_bytes() != (ROOT / name).read_bytes():
             raise RuntimeError("Run npm run build:ui before benchmarking: " + name)
     media = home / "out/ui/media-lifecycle.js"
-    branch = "if (conserveVideo || now < videoPressureUntil)"
+    branch = "if (conserveVideo || now < videoPressureUntil || highDropRate)"
     media.write_text(replace_once(media.read_text(encoding="utf8"), branch,
-        """globalThis.__benchVideoBudget?.push({ at: now, late, sampled, frames, dropped, conserveVideo,
+        """globalThis.__benchVideoBudget?.push({ at: now, late, sampled, frames, dropped, conserveVideo, highDropRate,
       heap: heap ? heap.usedJSHeapSize / heap.jsHeapSizeLimit : null, slowdownMs: Math.max(0, videoPressureUntil - now) });
     """ + branch), encoding="utf8")
     renderer = home / "out/ui/renderer.js"

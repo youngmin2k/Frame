@@ -422,6 +422,82 @@ pub fn import(path: &Path, cache: &Path) -> Result<(Value, PathBuf, Omissions)> 
 mod tests {
     use super::*;
 
+    // These external interoperability samples are not distributed with Frame.
+    // See pur_test_data/README.md for revisions and opt-in instructions.
+    #[test]
+    #[ignore = "requires external PureRef samples in FRAME_PUR_SAMPLES"]
+    fn external_pureref_interop() {
+        use sha2::{Digest, Sha256};
+        let inputs = PathBuf::from(std::env::var_os("FRAME_PUR_SAMPLES").unwrap());
+        let scratch = tempfile::tempdir().unwrap();
+        let read = |name: &str, digest: &str| {
+            let path = inputs.join(format!("{name}.pur"));
+            assert!(std::fs::metadata(&path).unwrap().len() < 65536);
+            let bytes = std::fs::read(&path).unwrap();
+            let actual: String = Sha256::digest(&bytes)
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
+            assert_eq!(actual, digest);
+            let result = import(&path, scratch.path());
+            assert_eq!(std::fs::read(path).unwrap(), bytes);
+            (bytes, result)
+        };
+        let (bytes, result) = read(
+            "test-scene-note",
+            "d997774e0f15544b0d077d66f9b269af56d70a77f5cb22a62ce2492eb6c6576c",
+        );
+        // The application writes version 1.11.1 in a format 1.10 container.
+        assert_eq!(&bytes[28..40], b"\x001\x00.\x001\x001\x00.\x001");
+        let (scene, _, skipped) = result.unwrap();
+        assert_eq!(skipped.notes, 1);
+        assert_eq!(skipped.unresolved + skipped.transforms, 0);
+        let cards = scene["elements"].as_array().unwrap();
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0]["x"], 34.5);
+        assert_eq!(cards[0]["y"], -221.5);
+        let (bytes, result) = read(
+            "test-scene-rot-90-2item",
+            "2243315d93836a9b14624150138891bb15e7362623163201de3cb6a266a27699",
+        );
+        let (scene, _, skipped) = result.unwrap();
+        assert_eq!(skipped.notes + skipped.unresolved + skipped.transforms, 0);
+        let cards = scene["elements"].as_array().unwrap();
+        assert_eq!(cards.len(), 5);
+        // Expected x centers in paint order, not serialization order.
+        for (card, (x, start)) in cards.iter().zip([
+            (-6.1847, 224),
+            (-3.5013, 224),
+            (1.5343, 314),
+            (2.6645, 314),
+            (5.6284, 314),
+        ]) {
+            let center = card["x"].as_f64().unwrap() + card["width"].as_f64().unwrap() / 2.;
+            assert!((center - x).abs() < 0.0001);
+            let png = std::fs::read(card["path"].as_str().unwrap()).unwrap();
+            assert_eq!(png, &bytes[start..start + 90]);
+        }
+        for (name, digest) in [
+            (
+                "20-note",
+                "699c3feeadcf6421d542f0f1dde8eb8d1393e7a990ea678e60fa153c2a31ba3a",
+            ),
+            (
+                "21-group",
+                "ca1b69555b415d093c01be5c3b7ac32d690d3602d1b9851bee57f4d7274f0f4d",
+            ),
+            (
+                "22-drawing",
+                "3cf19a167500d046873cf4f67ecedde47ff501a21e4997c566f65dcd2a15cd45",
+            ),
+        ] {
+            let before = std::fs::read_dir(scratch.path()).unwrap().count();
+            let (_, result) = read(name, digest);
+            assert_eq!(result.err().as_deref(), Some(LEGACY), "{name}");
+            assert_eq!(std::fs::read_dir(scratch.path()).unwrap().count(), before);
+        }
+    }
+
     #[test]
     fn imports_external_legacy_redbar_without_modifying_scene_or_png() {
         // Independent PureRef 1.10 fixture and transform measurements. See

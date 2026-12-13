@@ -3,7 +3,31 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from soak_report import idle_memory, report
+from soak_report import idle_memory, report, startup_metrics
+
+
+class StartupTests(unittest.TestCase):
+    def test_groups_count_cycles_not_scheduler_ticks(self):
+        normal = dict(conserveVideo=False, slowdownMs=0)
+        brief = dict(normal, highDropRate=True)
+        held = dict(normal, slowdownMs=900)
+        saver = dict(held, conserveVideo=True)
+
+        def event(ms, samples):
+            return dict(groupMs=ms, budgets=samples, startupDropped=2, startupTotal=50,
+                        dropped=0, total=900)
+
+        result = startup_metrics([event(710, [normal]), event(880, [brief, normal]),
+                                  event(1500, [brief, held, held]), event(1800, [saver, held]),
+                                  dict(groupMs=300)])
+        self.assertEqual(result["cycles"], 4)
+        self.assertEqual(result["dropPercent"], 4)
+        for group, expected in zip(("normal", "brief", "held", "saver"), (710, 880, 1500, 1800)):
+            self.assertEqual(result["groups"][group]["cycles"], 1)
+            self.assertEqual(result["groups"][group]["groupMs"]["median"], expected)
+
+    def test_old_logs_do_not_claim_zero_drops(self):
+        self.assertIsNone(startup_metrics([dict(groupMs=1500, dropped=0, total=1200)]))
 
 
 class IdleMemoryTests(unittest.TestCase):

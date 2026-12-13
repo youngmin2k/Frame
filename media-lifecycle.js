@@ -26,6 +26,7 @@ function createMediaLifecycle({ board, api }) {
   let conserveVideo = globalThis.localStorage?.getItem('frame.conserveVideo') === '1';
   const videoQualitySamples = new WeakMap();
   let videoPressureUntil = 0;
+  let watchDropsUntil = 0;
 
   // Only sample during startup. Slow the queue instead of dropping selected clips.
   function videoStartBudget(late) {
@@ -43,9 +44,16 @@ function createMediaLifecycle({ board, api }) {
       if (++sampled === 12) break;
     }
     const heap = performance.memory;
-    if (late > 48 || frames >= 10 && dropped / frames > .08 ||
-        heap && heap.usedJSHeapSize > heap.jsHeapSizeLimit * .82) videoPressureUntil = now + 900;
-    if (conserveVideo || now < videoPressureUntil) return { starts: 1, interval: 195 };
+    const highDropRate = frames >= 10 && dropped / frames > .08;
+    // One dropped frame out of twelve can be a transient decoder start.
+    // Ease off immediately, but sample again next batch before holding for
+    // 900 ms unless drops are severe, the UI stalls or memory is tight.
+    const sustained = highDropRate && (dropped >= 3 || dropped / frames >= .2 || now < watchDropsUntil);
+    if (late > 48 || sustained || heap && heap.usedJSHeapSize > heap.jsHeapSizeLimit * .82) {
+      videoPressureUntil = now + 900;
+    }
+    if (highDropRate) watchDropsUntil = now + 900;
+    if (conserveVideo || now < videoPressureUntil || highDropRate) return { starts: 1, interval: 195 };
     return { starts: 2, interval: frames >= 8 && dropped === 0 ? 75 : 120 };
   }
   let closingIdlePreviews = 0;
