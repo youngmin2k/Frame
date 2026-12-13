@@ -1,6 +1,10 @@
 # Frame · Khả năng chuyển nền tảng
 
-Mốc kiểm tra tháng 12/2026. Bản đã kiểm chứng dùng Windows x64, Tauri và WebView2. Máy thử không có Linux, WSL hoặc macOS. Bài Node mô phỏng navigator.platform chỉ kiểm tra lệnh công bố ra renderer, không chứng minh build hay chạy được trên hệ điều hành khác.
+Mốc kiểm tra tháng 12/2026. Bản phát hành hiện dùng Windows x64, Tauri và WebView2. [Đợt kiểm tra chuyển máy](https://github.com/youngmin2k/Frame/actions/runs/49088933591) tại `aee00d9` đã build và chạy Tauri trên Ubuntu 24.04 x64, WebKitGTK và Xvfb giữa hai máy ảo Windows riêng. Bản thử thay phần khởi động và đường dẫn profile, tắt tối ưu hóa Rust để giảm thời gian biên dịch. Chưa thử môi trường desktop Linux vật lý, macOS hoặc bộ cài Linux.
+
+Linux đọc đủ sáu thẻ, giải mã ảnh, di chuyển ảnh, Undo, Redo, lưu crop và hai note vào một bản sao, sau đó mở lại. Windows đọc đủ tám thẻ, phát video và kiểm tra lại PDF cùng mô hình OBJ có texture. Cả bảy tài nguyên giữ nguyên SHA-256. Phép thử chỉ xác nhận luồng dữ liệu và các thao tác này. Chưa xác nhận phát video, render PDF hoặc 3D trên Linux.
+
+Mốc tiếp theo cho Linux là chạy bản thường trên cả Wayland và X11, kiểm tra file dialog, đường dẫn, codec, clipboard và lưu khi tắt ứng dụng. Có thể thử gói cục bộ với MIME `.frame` sau bước này. Trước khi phân phối cần xác định cách ký gói, xác minh nguồn cập nhật theo kiến trúc và xử lý rollback. Giữ updater Windows tách riêng.
 
 | Phần | Windows | Cần kiểm tra trước khi chuyển |
 |---|---|---|
@@ -14,7 +18,7 @@ Mốc kiểm tra tháng 12/2026. Bản đã kiểm chứng dùng Windows x64, Ta
 ## Lộ trình kiểm chứng
 
 1. Giữ bộ đọc ghi và renderer chung. Chỉ công bố các tính năng có adapter tương ứng. Kiểm tra danh sách đó trong `tests/platform.test.cjs`. Máy khác chưa có quyền sử dụng các lệnh Windows trong Rust dù thay user agent.
-2. Trên runner Linux có WebKitGTK và desktop thật, thử cargo check, sửa các chỗ gọi API riêng Windows, chạy test Rust rồi mở bộ mẫu trong `scripts/bench/fixtures.py`. Tránh dùng trực tiếp harness Windows vì nó kiểm tra .exe, cờ khởi động và profile WebView2.
+2. Dùng `scripts/bench/exchange.py edit` với WebKitGTK cho phép thử chuyển máy. Tiếp tục kiểm tra bản không gắn công cụ đo và bộ test Rust trên desktop Linux thật.
 3. Trao đổi bản sao giữa hai máy, mở, sửa, Undo, lưu và mở lại. So SHA-256 media, nội dung Unicode, crop, màu, group, loop, thứ tự lớp và Section thu gọn. Tạo bản sao riêng nếu thiếu kiểu thẻ. Lặp lại với macOS nếu có máy.
 4. Ước lượng ký, đóng gói và cập nhật sau khi biết phần native phải thay và đã có thiết bị kiểm chứng. Chưa bật mục tiêu phân phối hoặc tạo tag.
 

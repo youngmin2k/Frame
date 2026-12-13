@@ -11,12 +11,12 @@ Mục tiêu là mở board lớn nhanh hơn, chuyển tab và đóng media mà k
 | R1 | F01–F07, F21–F22 | Bảo vệ dữ liệu qua nhiều cửa sổ, phiên và phiên bản | [Đã kiểm tra trên Windows](roadmap-validation.md) |
 | R2 | F12, F14–F15 | Vòng đời video, bộ nhớ và hủy tác vụ | Sau 60 phút, p95 khởi động 16 video từ 1.508 xuống 933 ms. Còn đối chiếu 8 giờ |
 | R3 | F02, F13 | Mở board lớn và hiển thị ảnh đầu | Đạt trên máy Windows thử nghiệm, Fit All 10.000 ảnh tối đa 1,77 giây sau tối ưu |
-| R4 | F08–F10 | Chia sẻ offline, đóng gói và sửa nguồn | Đã kiểm tra hai profile Windows, còn xác nhận trên máy khác |
+| R4 | F08–F10 | Chia sẻ offline, đóng gói và sửa nguồn | Đã chuyển bản chia sẻ giữa hai runner Windows riêng và Ubuntu |
 | R5 | F03, F16–F22 | Tách renderer và kiểm tra thao tác trên Windows | Đã tách bốn nhóm hành vi, còn QA bộ gõ và thao tác hệ thống |
 | R6 | F23–F26 | Lưu đặc trưng ảnh và cập nhật chỉ mục Library | Đã kiểm tra đến 50.000 thẻ và giới hạn giải mã trên Windows |
 | R7 | F27–F28 | Đánh giá tìm ảnh theo nội dung và model tùy chọn | [500 ảnh thật, chưa đạt điều kiện tích hợp](visual-evaluation.md) |
 | R8 | F11, F30 | PureRef và các giới hạn tài nguyên | Đã thử các ngưỡng và hai model ở 32 MP, đối chiếu PNG 1.10, 2.1.3 và 2.1.4. Có mẫu từ ứng dụng 1.11.1, còn board có nhóm lồng, crop và nguồn liên kết thật |
-| R9 | F15, F20, F29 | Kiểm tra tích hợp, máy khác và nền tảng | Một phần phụ thuộc môi trường |
+| R9 | F15, F20, F29 | Kiểm tra tích hợp, máy khác và nền tảng | Đã chuyển file hai chiều với Ubuntu, còn kiểm tra trên thiết bị thật |
 
 Làm R1 trước các thay đổi đường mở và lưu. R2 và R3 đo riêng trên cùng máy. R4 và R5 có thể tiếp tục trong lúc chờ dữ liệu bên ngoài. R6 cung cấp chỉ mục cho R7. Tìm mẫu hợp lệ cho R7–R8 và kiểm kê thiết bị R9 từ sớm. Khi một ca thiếu điều kiện, tiếp tục các ca độc lập.
 
@@ -46,7 +46,7 @@ Ba lần mở 10.000 JPEG trên bản trước cho trung vị 2.509,6 ms ở bac
 ### R4 · Bản chia sẻ dùng được offline
 
 - [x] Kiểm tra link trực tiếp, chuyển hướng, hết hạn, bắt đăng nhập, mất mạng giữa lúc tải và thử lại. Giữ URL bài gốc, đánh dấu rõ nội dung đã nhúng, poster, thiếu nguồn và còn cần mạng. Đối chiếu số thẻ và dung lượng trước và sau khi gộp.
-- [ ] Mở bản chia sẻ ở profile sạch không có đường dẫn gốc, cache cũ hoặc truy cập mạng trong môi trường thử. Kiểm tra PDF, video, ảnh, 3D và texture, ghi rõ hỗ trợ tệp phụ và phụ đề. Với nguồn không thể đóng gói, liệt kê đúng từng thẻ. Kiểm chứng lại trên máy khác khi có.
+- [x] Mở bản chia sẻ ở profile sạch không có đường dẫn gốc, cache cũ hoặc truy cập mạng trong môi trường thử. Kiểm tra PDF, video, ảnh, 3D và texture, ghi rõ hỗ trợ tệp phụ và phụ đề. Với nguồn không thể đóng gói, liệt kê đúng từng thẻ. Kiểm chứng lại trên máy khác khi có.
 - [x] Đo ba lượt ghi board lớn, đỉnh RAM, đĩa tạm, dung lượng lịch sử và phần dữ liệu trùng. Hủy không làm đổi bản gốc hoặc để lại tệp tải dở. Không nén khi người dùng chưa chọn.
 
 ### R5 · Kiến trúc và thao tác
@@ -76,7 +76,7 @@ Ba lần mở 10.000 JPEG trên bản trước cho trung vị 2.509,6 ms ở bac
 
 - [x] Chạy JS, Rust, build UI và Tauri với profile riêng. Lặp bộ benchmark tích hợp, so ca xấu nhất, dữ liệu sau mở và lưu, ảnh giao diện và lỗi phát sinh. Lưu mã commit, máy, phiên bản WebView2, lệnh chạy và kết quả vào báo cáo.
 - [ ] Kiểm tra máy yếu hoặc GPU tích hợp, tải đồng thời ứng dụng đồ họa, nhiều màn hình DPI khác nhau, ổ rời, cloud hai máy và chia sẻ offline trên máy sạch khi đủ điều kiện. Mỗi ca thiếu môi trường phải ghi rõ lý do và bước kiểm tra tiếp theo.
-- [ ] Theo bảng nền tảng, thử Linux hoặc macOS khi có môi trường phù hợp. Mốc đầu là mở, sửa, lưu bản sao và chuyển ngược sang Windows giữ nguyên dữ liệu. Sau đó mới đánh giá ký, đóng gói và cập nhật.
+- [x] Theo bảng nền tảng, thử Linux hoặc macOS khi có môi trường phù hợp. Mốc đầu là mở, sửa, lưu bản sao và chuyển ngược sang Windows giữ nguyên dữ liệu. Sau đó mới đánh giá ký, đóng gói và cập nhật.
 
 ## Quy tắc theo dõi goal
 

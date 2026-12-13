@@ -130,6 +130,19 @@ Trước sửa, cả 16 lần chậm đều trùng với 1–2 khung rơi trên 
 
 ## R4 · Bản chia sẻ
 
+### Chuyển Windows → Ubuntu → Windows
+
+[GitHub Actions 49088933591](https://github.com/youngmin2k/Frame/actions/runs/49088933591) chạy thành công tại `aee00d9`. Ba máy ảo riêng, chỉ chuyển file .frame tổng hợp. Không chia sẻ profile, thư mục nguồn hay cache media. Máy Windows nhận dùng WebView2 với proxy ngoài ứng dụng trỏ đến cổng cục bộ không phục vụ. Không ngắt mạng toàn hệ điều hành. Máy gửi chạy máy chủ thử ở loopback riêng nên máy nhận không truy cập được nguồn đó.
+
+| Gói | Số thẻ Windows đọc được | Tài nguyên giữ nguyên | SHA-256 khớp trước và sau truyền |
+|---|---:|---:|---|
+| Windows gửi | 6 | 7 | `53e2f656a7c84359f4a0905249ae391b163e275f1a02dc4f3a288e29edc38c71` |
+| Ubuntu chỉnh và lưu bản sao | 8 | 7 | `096ac93cffad16caff4767d5e688df146e6dd3998f9131145728929b74962961` |
+
+Đã kiểm tra di chuyển ảnh, Undo, Redo, lưu và mở lại trên Linux với Xvfb. Crop, nhóm và Section được đưa vào dữ liệu khi lưu bằng kịch bản, không thao tác chuột. Máy Windows thứ hai kiểm tra cả hai gói gồm lật PDF, phát video, loop, note, OBJ, vật liệu, ảnh trùng, nguồn liên kết và các thay đổi sau chỉnh sửa. Xem [giới hạn phép thử](platform-study.md).
+
+### Các lượt đối chứng trên một máy
+
 - Bốn tiến trình độc lập trên một máy Windows, WebView2 158, chạy các vai trò `send`, `recipient`, `edit`, `return` trong `scripts/bench/exchange.py`. Gói 13.015.269 byte mở đủ 6 thẻ, lưu bản sao 13.015.914 byte và mở lại đủ 8 thẻ. Ảnh di chuyển từ x = 20 đến 62, Undo và Redo đúng, giữ crop 75%, hai note tiếng Việt chung nhóm và màu nền trong Section thu gọn. So SHA-256 cho bảy tài nguyên và từng đường dẫn theo thứ tự thẻ. Đã đối chiếu PDF, loop, note video, OBJ, MTL, texture, tên ảnh trùng và URL gốc. Đây là đối chứng cục bộ cho quy trình chuyển máy.
 
 - Chạy `python -B scripts/bench/share_offline.py --large` trên Windows, thư mục thử `offline-wgjt04vi`. Hai tiến trình Tauri dùng profile riêng. Tải JPEG qua máy chủ HTTP kiểm thử, đóng máy chủ, chuyển profile, cache WebView2 và dữ liệu tạm cũ ra khỏi vị trí gốc. Thay đường mở nguồn bằng bản chia sẻ và buộc HTTP bên ngoài ứng dụng của WebView2 đi qua proxy cục bộ không phục vụ. Không thay cấu hình mạng Windows. Chưa thử gửi sang máy vật lý khác hoặc rút mạng của cả hệ điều hành.
