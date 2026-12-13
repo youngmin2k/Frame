@@ -68,7 +68,7 @@ function setupWindowOverlay(dialog, api, notify) {
   };
 }
 
-function createCanvasViewer({ overlay, camera, getCards, selection, getViews, getSections, showBox, draw, notify }) {
+function createCanvasViewer({ overlay, camera, getCards, selection, getViews, getSections, showBox, draw, notify, setSlide }) {
   const label = overlay.querySelector('output');
   const previous = overlay.querySelector('[data-step="-1"]');
   const next = overlay.querySelector('[data-step="1"]');
@@ -80,6 +80,7 @@ function createCanvasViewer({ overlay, camera, getCards, selection, getViews, ge
     session = undefined;
     overlay.close();
     document.body.classList.remove('viewing-board');
+    setSlide(null);
     Object.assign(camera, before);
     draw();
     focus?.focus({ preventScroll: true });
@@ -95,7 +96,10 @@ function createCanvasViewer({ overlay, camera, getCards, selection, getViews, ge
       const point = session.center();
       Object.assign(camera, { x: point.x - card.x * card.scale, y: point.y - card.y * card.scale, scale: card.scale });
       draw();
-    } else showBox([card]);
+    } else {
+      setSlide(card);
+      showBox([card]);
+    }
     label.textContent = peek ? 'Quick Peek' : (index + 1) + ' / ' + slides.length + (views ? ' · ' + card.name : '');
     previous.disabled = !index;
     next.disabled = index === slides.length - 1;

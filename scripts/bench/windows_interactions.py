@@ -49,6 +49,25 @@ PROBE = '''
       await capture('keys');
       element('help').close();
       await tick();
+      const pair = items.slice(0, 2);
+      const bounds = boundsOf(pair);
+      organization.createSection({ x: bounds.left - 10, y: bounds.top - 10,
+        width: bounds.right - bounds.left + 20, height: bounds.bottom - bounds.top + 20 },
+        { name: 'Lighting study', members: pair });
+      const id = pair[0].sectionId;
+      for (const compact of [false, true]) {
+        if (compact) organization.setCollapsed(id, true);
+        const before = { ...view };
+        keyAt(board, 'P', 'KeyP', { shiftKey: true });
+        await until(() => viewer.active, 'Section shortcut did not open');
+        check(element('canvas-viewer').querySelector('output').value === '1 / 1', 'Wrong slide count');
+        await capture(compact ? 'cover' : 'section');
+        check(!items[2].node.getClientRects().length && !items[2].overview, 'Neighbor covers slide');
+        check(pair.every(item => Boolean(item.node.getClientRects().length) !== compact), 'Wrong slide content');
+        keyAt(board, 'Escape', 'Escape');
+        check(!viewer.active && sameCamera(view, before) && !world.classList.contains('showing-slide') &&
+          items[2].node.getClientRects().length, 'Escape lost camera or neighboring card');
+      }
       clearBoard();
     }
     check(shortcuts.label('pen').includes('K'), 'Custom shortcut not loaded');
@@ -229,7 +248,7 @@ def execute(home):
             if proc.poll() is None:
                 proc.terminate()
     last = json.loads(log.read_text(encoding="utf8").splitlines()[-1])
-    if last["stage"] != "done" or len(dialogs) != 2 or len(images) != 8:
+    if last["stage"] != "done" or len(dialogs) != 2 or len(images) != 12:
         raise RuntimeError((last, dialogs, images))
     print("Owned modal dialogs above pinned parent, cancelled:", sorted(dialogs))
 

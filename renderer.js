@@ -239,6 +239,11 @@ const viewer = createCanvasViewer({
     const box = organization.sectionDisplayBox(id);
     return box && { id, ...box };
   }).filter(Boolean),
+  setSlide(target) {
+    const section = target && !target.node ? target.id : null;
+    organization.presentSection(section);
+    imageViewport.setSlide(target ? new Set(section ? organization.members(section) : [target]) : null);
+  },
   showBox: fit, draw: renderView, notify: toast,
 });
 board.addEventListener('pointermove', event => { peekPointer = { clientX: event.clientX, clientY: event.clientY }; });

@@ -38,17 +38,19 @@ test('presentation uses selected sections once, excluding unrelated and hidden c
     addEventListener() {}, focus() {}, showModal() {}, close() {} };
   const loose = { node: {} }, inside = { sectionId: 'a', node: {} };
   const section = { id: 'a', width: 234 };
-  const slides = [];
+  const slides = [], isolated = [];
   const selection = new Set();
   const boxes = [section];
   const viewer = make({ overlay, camera: {}, getCards: () => [loose, inside],
     selection: () => selection, getSections: () => boxes, showBox: ([box]) => slides.push(box),
-    draw() {} });
+    draw() {}, setSlide: item => isolated.push(item) });
   const expect = (first, count) => {
     viewer.start('presentation');
     assert.equal(slides.pop(), first);
+    assert.equal(isolated.pop(), first);
     assert.equal(label.textContent, '1 / ' + count);
     viewer.stop();
+    assert.equal(isolated.pop(), null);
   };
   inside.node.hidden = true;
   expect(section, 1);

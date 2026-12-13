@@ -810,6 +810,8 @@ body.viewing-board #board-tabs { visibility: hidden; }
 .viewing-board :is(.titlebar, .tool-shelf, #loop-panel, .statusbar, .selection-style, #unlock-canvas, #selection-frame,
   .resize-handle, .video-overlay, .media-sound, .video-note-popover, .model-actions, #layout-gap-handles, .shape-corner-handle) { visibility: hidden !important; }
 .viewing-board .reference.selected { outline: none; }
+#world.showing-slide :is(.reference, .section-frame):not(.slide-content) { display: none !important; }
+#world.showing-slide .section-frame:not([data-collapsed]) :is(.section-color, .section-toggle) { display: none; }
 .canvas-only #selection-frame { display: none; }
 body.canvas-only { grid-template-rows: minmax(0, 1fr); }
 .canvas-only :is(.titlebar, .tool-shelf, .selection-style, #loop-panel, #empty),

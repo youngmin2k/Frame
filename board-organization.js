@@ -5,6 +5,7 @@ function createBoardOrganization({ panel, layer, viewport, exitButton, view, get
   const sectionList = panel.querySelector('#section-list');
   const viewList = panel.querySelector('#saved-view-list');
   let sections = [];
+  let presentedSection = null;
   let collapsedIds = new Set();
   let sectionColorPreview;
   let savedViews = [];
@@ -404,6 +405,7 @@ function createBoardOrganization({ panel, layer, viewport, exitButton, view, get
       setIcon(toggle.firstElementChild, collapsed ? 'chevron' : 'up');
       const selected = selectedSections.has(section.id);
       marker.toggleAttribute('data-selected', selected);
+      marker.classList.toggle('slide-content', section.id === presentedSection);
       marker.toggleAttribute('data-locked', section.locked === true);
       marker.toggleAttribute('data-collapsed', collapsed);
       marker.toggleAttribute('data-drop-target', dropTarget === section.id);
@@ -643,6 +645,11 @@ function createBoardOrganization({ panel, layer, viewport, exitButton, view, get
     hasSection: id => sections.some(section => section.id === id),
     hasFixedSections: () => sections.some(section => section.box),
     sectionBox: id => sectionById(id)?.box,
+    presentSection(id) {
+      markers.get(presentedSection)?.classList.remove('slide-content');
+      presentedSection = id;
+      markers.get(id)?.classList.add('slide-content');
+    },
     sectionLocked: id => Boolean(id && sectionById(id)?.locked),
     setSectionLocked: (id, locked) => updateSection(id, { locked: locked || undefined }),
     updateBox: (id, box) => updateSection(id, { box }),

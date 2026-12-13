@@ -57,6 +57,7 @@ function createImageViewport(board, world, view, items) {
   let width = board.clientWidth;
   let height = board.clientHeight;
   let scheduled = 0;
+  let slide = null;
   const dirty = new Set();
   const overview = createImageOverview(world, view, items, invalidate);
 
@@ -65,6 +66,7 @@ function createImageViewport(board, world, view, items) {
   }
 
   function near(item) {
+    if (slide && !slide.has(item)) return false;
     if (item.autoSize) return true;
     if (item.node.hidden) return false;
     const { x, y, scale } = view;
@@ -108,6 +110,14 @@ function createImageViewport(board, world, view, items) {
 
   return {
     cameraChanged,
+    // Hide out-of-slide media without changing section membership or model
+    // visibility. Parking images also keeps them off the shared overview.
+    setSlide(next) {
+      slide?.forEach(item => item.node.classList.remove('slide-content'));
+      slide = next;
+      world.classList.toggle('showing-slide', Boolean(slide));
+      slide?.forEach(item => item.node.classList.add('slide-content'));
+    },
     add(item) {
       item.parked = true;
       update(item);
