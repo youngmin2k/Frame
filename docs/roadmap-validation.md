@@ -1,5 +1,13 @@
 # Frame · Kiểm chứng thay đổi
 
+## R2 · Đo bộ nhớ và hủy tác vụ
+
+- Sau khi bổ sung hủy Library, chạy 46 test JS, 116 test Rust và 3 test Python. Bản Tauri kiểm tra cả hủy quét, hủy phân tích và thử lại. Hai lượt `--cases 100 mixed` đối chiếu SHA-256 trên 228 thẻ.
+- Chạy lại báo cáo trên log 8 giờ, xác nhận 492 chu kỳ, 443/592.875 khung rơi, trung vị bộ nhớ nghỉ 811,8 → 862,0 MiB, chênh 50,2 MiB. Dữ liệu cũ dùng hai đồng hồ tương đối nên ranh giới 30–45 giây là gần đúng. Bản benchmark mới ghép thời điểm của cả hai nguồn và tách bộ nhớ theo tiến trình.
+- Trên mã ứng dụng `ed0bb24`, chạy `--cases 100 mixed 1080p 4k --lifetime-cycles 3`. So 12 lần đóng board với canvas trống. Sau 1,5 giây, bộ đếm nguồn media đã tách, player đang phát, bitmap còn mở, URL tạm, ảnh tĩnh video và hàng đợi theo dõi đều về 0. Board hỗn hợp giữ một context WebGL dùng chung. Chưa đo được số decoder phần cứng thực. Không cưỡng bức dọn bộ nhớ.
+- Cũng trên bản đó, chạy riêng 16 video 1080p trong 5,02 phút, 6 chu kỳ. Khởi động nhóm trung vị 732,4 ms, rơi 7/7.233 khung hình. Với 8 mẫu ở 30–45 giây sau đóng board, bộ nhớ private trung vị 763,65 MiB. Theo từng nhóm, tiến trình Rust 9,11 MiB, renderer 305,59 MiB, tiến trình GPU của WebView2 388,97 MiB. Đây là bộ nhớ private của tiến trình, tách riêng khỏi VRAM. Lượt ngắn giúp định vị nơi giữ bộ nhớ. Chưa xác định được nguyên nhân tăng sau 8 giờ.
+- Library đang quét có thể hủy giữa các tệp và thư mục. Tra cứu nội dung kiểm tra yêu cầu hủy sau mỗi 64 KiB khi đọc và giữa các bước giải mã. Kết quả đến muộn sau khi đóng hoặc đổi bộ lọc bị loại bỏ. Thử hủy giữa quét trước khi ghi chỉ mục, mở lại và đọc lại toàn bộ hash. Tác vụ giải mã đơn lẻ có thể phải chạy hết. Chưa hoàn tất đối chứng hủy cho mọi loại media.
+
 ## R1 · Lưu và phục hồi trên Windows, 13/12/2026
 
 - `scripts/bench/windows_pair.py` chạy đồng thời hai cửa sổ Tauri với chung thư mục profile, thư mục tạm và board. Trong lúc dọn cache, cả hai đọc được dữ liệu, xuất ảnh có pixel ở tâm và lưu được hai chỉnh sửa riêng. Chỉ một lượt ghi vào đích chung. SHA-256 của file gốc không đổi. Sau khi đóng board vẫn đọc được đường dẫn media đã copy. Bài thử giữ đường xử lý copy và tuần tự hóa của Frame, thay bước ghi clipboard Windows bằng file riêng cho từng cửa sổ.

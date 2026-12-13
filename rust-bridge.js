@@ -3,6 +3,20 @@
 (() => {
   const { core, event } = window.__TAURI__;
   const request = (action, payload = {}) => core.invoke('frame_request', { action, payload });
+  async function libraryRequest(action, payload, signal) {
+    if (!signal) return request(action, payload);
+    signal.throwIfAborted();
+    const job = crypto.randomUUID();
+    const stop = () => { void request('library-cancel', { job }).catch(() => {}); };
+    signal.addEventListener('abort', stop, { once: true });
+    try {
+      const result = await request(action, { ...payload, job });
+      signal.throwIfAborted();
+      return result;
+    } finally {
+      signal.removeEventListener('abort', stop);
+    }
+  }
   const call = async (action, payload) => {
     const result = await request(action, payload);
     const convert = item => {
@@ -74,10 +88,10 @@
     selectBoard: () => call('select-board'),
     openBoard: path => call('open-board', { path }),
     releaseBoardMedia: lease => request('release-board-media', { lease }).catch(() => {}),
-    chooseLibraryFolder: () => request('library-folder'),
+    chooseLibraryFolder: signal => libraryRequest('library-folder', {}, signal),
     onLibraryProgress: callback => event.listen('frame-library-progress', ({ payload }) => callback(...payload)),
-    scanLibrary: (rebuild = false) => request('library-scan', { rebuild }),
-    libraryAnalyze: ({ board, index }) => request('library-analyze', { board, index }),
+    scanLibrary: (rebuild = false, signal) => libraryRequest('library-scan', { rebuild }, signal),
+    libraryAnalyze: ({ board, index }, signal) => libraryRequest('library-analyze', { board, index }, signal),
     libraryThumbnail: ({ board, index }) => request('library-thumbnail', { board, index }),
     libraryOcr: ({ board, index }) => request('library-ocr', { board, index }),
     libraryReference: ({ board, index }) => call('library-reference', { board, index }),

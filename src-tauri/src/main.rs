@@ -74,6 +74,7 @@ struct Runtime {
     player_origin: String,
     profile: PathBuf,
     library: Arc<Mutex<library::Library>>,
+    library_jobs: library::Jobs,
     package_cache: PathBuf,
     transfers: Mutex<HashMap<Uuid, transfers::Transfer>>,
     share_batches: Mutex<HashMap<Uuid, Arc<sharing::Batch>>>,
@@ -1142,7 +1143,12 @@ async fn frame_request(
             tauri::async_runtime::spawn_blocking(move || packages.release(lease)).await.map_err(err)??;
             Ok(Value::Null)
         }
+        "library-cancel" => {
+            state.library_jobs.cancel(Uuid::parse_str(input(&payload, "job")).map_err(err)?)?;
+            Ok(Value::Null)
+        }
         "library-folder" => {
+            let job = state.library_jobs.start(&payload)?;
             let Some(folder) = AsyncFileDialog::new().set_parent(&window).set_title("Choose a Frame library folder").pick_folder().await else {
                 return Ok(Value::Null);
             };
@@ -1150,20 +1156,23 @@ async fn frame_request(
             let library = state.library.clone();
             tauri::async_runtime::spawn_blocking(move || {
                 let mut library = library.lock().map_err(err)?;
+                job.check()?;
                 library.set_root(&folder)?;
                 Ok(json!(library.scan_with_progress(|boards, entries| {
                     let _ = window.emit("frame-library-progress", (boards, entries));
-                })?))
+                }, || job.check())?))
             }).await.map_err(err)?
         }
         "library-scan" => {
+            let job = state.library_jobs.start(&payload)?;
             let library = state.library.clone();
             tauri::async_runtime::spawn_blocking(move || {
                 let mut library = library.lock().map_err(err)?;
+                job.check()?;
                 if payload["rebuild"] == true { library.rebuild(); }
                 Ok(json!(library.scan_with_progress(|boards, entries| {
                     let _ = window.emit("frame-library-progress", (boards, entries));
-                })?))
+                }, || job.check())?))
             }).await.map_err(err)?
         }
         "library-thumbnail" | "library-ocr" | "library-reference" | "library-locate" | "library-analyze" => {
@@ -1175,8 +1184,9 @@ async fn frame_request(
                     Ok(json!(library.lock().map_err(err)?.locate(&path, index)?))
                 }).await.map_err(err)?
             } else if action == "library-analyze" {
+                let job = state.library_jobs.start(&payload)?;
                 tauri::async_runtime::spawn_blocking(move || {
-                    library.lock().map_err(err)?.analyze(&path, index)
+                    library.lock().map_err(err)?.analyze_with_check(&path, index, || job.check())
                 }).await.map_err(err)?
             } else if action == "library-reference" {
                 let cache = state.package_cache.clone();
@@ -1648,6 +1658,7 @@ fn main() {
                 video_posters: Arc::new(video_posters::VideoPosters::new(&profile)),
                 player_origin: origin,
                 library: Arc::new(Mutex::new(library::Library::new(&profile))),
+                library_jobs: library::Jobs::default(),
                 profile,
                 package_cache: cache_path,
                 transfers: Mutex::default(),

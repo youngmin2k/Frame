@@ -36,7 +36,7 @@ async function openLibrary(entries, api = {}) {
   dialog.querySelector = selector => fields[selector.slice('#library-'.length)] ??= new Element();
   dialog.showModal = () => { dialog.open = true; };
   dialog.close = () => { dialog.open = false; dialog.dispatchEvent(new Event('close')); };
-  const context = { setTimeout, clearTimeout, document: { createElement: () => new Element() } };
+  const context = { AbortController, setTimeout, clearTimeout, document: { createElement: () => new Element() } };
   vm.runInNewContext(scripts, context);
   context.frameJobs = context.createWorkBudget({ threads: 4, hidden: () => false, focused: () => true,
     now: () => 0, delay: setTimeout, cancel: clearTimeout });
@@ -55,8 +55,29 @@ async function openLibrary(entries, api = {}) {
     fields.query.dispatchEvent(new Event('input'));
   }
   const titles = () => fields.results.children.map(row => row.children[1].textContent);
-  return { query, titles, fields, dialog };
+  return { query, titles, fields, dialog, library };
 }
+
+test('closing and reopening the Library cancels its scan and rejects a late previous result', async () => {
+  const pending = Promise.withResolvers();
+  const signals = [];
+  const { dialog, library, titles } = await openLibrary([], {
+    scanLibrary: (_, signal) => {
+      signals.push(signal);
+      return signals.length === 1 ? pending.promise : { entries:[reference(2)], root:'new' };
+    },
+  });
+  dialog.close();
+  assert.equal(signals[0].aborted, true);
+  library.open();
+  await settle();
+  assert.deepEqual(titles(), ['Reference 2']);
+  pending.resolve({ entries:[reference(1)], root:'old' });
+  await settle();
+  assert.deepEqual(titles(), ['Reference 2']);
+  assert.equal(signals[1].aborted, false);
+  dialog.close();
+});
 
 test('Library preserves exact, title, metadata and OCR rank and board order', async () => {
   const entries = [

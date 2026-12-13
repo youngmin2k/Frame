@@ -9,6 +9,7 @@ function createLibraryTools({ api, dialog, field, thumbnail, search, selected, a
     try { return new URL(entry.source).hostname.replace(/^www\./, ''); } catch { return 'Local'; }
   };
   const cache = new Map();
+  let analysis;
   let favorites = new Set(), saved = [], generation = 0, progress = '', anchor, mode, previous, starring;
   try {
     const data = JSON.parse(localStorage.getItem(settings));
@@ -28,6 +29,10 @@ function createLibraryTools({ api, dialog, field, thumbnail, search, selected, a
   }
   collections();
   function reset() {
+    analysis?.abort();
+    analysis = undefined;
+    starring?.abort();
+    starring = undefined;
     generation++;
     mode = anchor = previous = null;
     progress = '';
@@ -56,9 +61,10 @@ function createLibraryTools({ api, dialog, field, thumbnail, search, selected, a
     start();
   }
 
-  async function analyze(entry) {
+  async function analyze(entry, signal) {
     if (entry.info) return entry.info;
-    const info = await api.libraryAnalyze(entry);
+    const info = await api.libraryAnalyze(entry, signal);
+    if (signal?.aborted) return;
     if (info.sample) {
       Object.assign(info, FrameVisual.descriptor(Uint8Array.from(atob(info.sample), c => c.charCodeAt(0))));
       delete info.sample;
@@ -71,6 +77,8 @@ function createLibraryTools({ api, dialog, field, thumbnail, search, selected, a
   }
 
   async function start() {
+    analysis?.abort();
+    analysis = undefined;
     const job = ++generation;
     progress = '';
     const needAll = collection.value === 'favorites' && favorites.size || mode === 'exact';
@@ -83,12 +91,13 @@ function createLibraryTools({ api, dialog, field, thumbnail, search, selected, a
       if (index >= 0) queue.splice(index, 1);
       queue.unshift(anchor);
     }
-    const valid = () => job === generation && dialog.open;
+    const controller = analysis = new AbortController();
+    const valid = () => job === generation && dialog.open && !controller.signal.aborted;
     let count = 0, last = performance.now(), failed = 0;
     progress = 'Checking 0 / ' + queue.length;
     for (const entry of queue) {
       if (!valid()) return;
-      await frameJobs.run(() => valid() && analyze(entry), 2).catch(() => { failed++; });
+      await frameJobs.run(() => valid() && analyze(entry, controller.signal), 2).catch(() => { failed++; });
       if ((mode === 'near' || visual.active()) && entry.media && entry.kind === 'image' && entry.info && !entry.info.width) failed++;
       if (!valid()) return;
       count++;
@@ -203,16 +212,22 @@ function createLibraryTools({ api, dialog, field, thumbnail, search, selected, a
   field('star').addEventListener('click', async () => {
     const entry = selected();
     if (!entry || starring) return;
-    starring = entry;
+    const controller = starring = new AbortController();
     render();
     try {
-      await analyze(entry);
+      await analyze(entry, controller.signal);
+      if (controller.signal.aborted) return;
       const id = key(entry);
       if (!id) throw Error('Could not identify this reference.');
       if (!favorites.delete(id)) favorites.add(id);
       persist();
-    } catch (error) { notify(String(error)); }
-    finally { starring = null; if (dialog.open) search(true); }
+    } catch (error) { if (!controller.signal.aborted) notify(String(error)); }
+    finally {
+      if (controller === starring) {
+        starring = undefined;
+        if (dialog.open) search(true);
+      }
+    }
   });
   field('match').addEventListener('change', () => {
     const next = field('match').value;

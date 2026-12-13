@@ -1,7 +1,7 @@
 // Appended only to a private copy of renderer.js, so this exercises its real handlers.
 ;(async function benchmarkFrame() {
   const invoke = (action, payload = {}) => window.__TAURI__.core.invoke('frame_request', { action, payload });
-  const { name, dir, count, fitAll, soakMinutes, overlay } = await invoke('bench-options');
+  const { name, dir, count, fitAll, soakMinutes, overlay, lifetime } = await invoke('bench-options');
   const log = (stage, fields = {}) => invoke('bench-log', { stage, at: Date.now(), ...fields });
   const now = () => performance.now();
   const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -236,13 +236,22 @@
 
   async function checkLibrary() {
     await invoke('bench-library');
+    const stale = new AbortController();
+    const interrupted = api.scanLibrary(false, stale.signal);
+    stale.abort();
+    check(await interrupted.then(() => false, () => true), 'Cancelled scan delivered a result');
     const scan = await api.scanLibrary(true);
     check(scan.boards === 3 && scan.entries.length === 2 * count + 4, 'Library missing boards');
     const next = await api.scanLibrary();
     check(!next.updated && next.entries.length === scan.entries.length, 'Library reindexed stable files');
     const entry = scan.entries.find(item => item.title === 'ref0.jpg');
+    const job = new AbortController();
+    const analysis = api.libraryAnalyze(entry, job.signal);
+    job.abort();
+    check(await analysis.then(() => false, () => true), 'Cancelled analysis delivered a result');
     const info = await api.libraryAnalyze(entry);
     check(info.width > 0 && info.digest && info.sample, 'Missing source descriptor');
+    await log('cancelLibrary', {scan:true, analysis:true, retry:true});
     const field = name => element('library-' + name);
     const choose = (name, value) => { field(name).value = value; field(name).dispatchEvent(new Event('change')); };
     boardLibrary.open();
@@ -658,10 +667,41 @@
     }
   }
 
+  async function checkLifetime() {
+    const baseline = benchLifetime();
+    await log('resources', { phase:'blank', ...baseline });
+    const { heapBytes, webgl, ...counters } = baseline;
+    for (let cycle = 1; cycle <= lifetime; cycle++) {
+      await openSource();
+      if (name === '1080p' || name === '4k') await videoTest();
+      else if (name === 'mixed') await checkMixedBoard();
+      else {
+        fit();
+        await delay(1000);
+      }
+      await log('resources', { phase:'loaded', cycle, ...benchLifetime() });
+      clearBoard();
+      await delay(1500);
+      const idle = benchLifetime();
+      await log('resources', { phase:'closed', cycle, ...idle });
+      for (const key of Object.keys(counters)) {
+        check(idle[key] <= baseline[key], key + ' after close: ' + idle[key]);
+      }
+      // Three.js keeps one renderer for all model cards across boards.
+      check(idle.webgl <= webgl + (name === 'mixed' ? 1 : 0), 'Extra WebGL contexts');
+    }
+  }
+
   try {
     await delay(450);
     check(!document.hidden && !document.querySelector('dialog[open]'), 'Window hidden or modal active');
     await log('start', { name, width: board.clientWidth, height: board.clientHeight, agent: navigator.userAgent });
+    if (lifetime) {
+      await checkLifetime();
+      check(!errors.length, errors.join('\n'));
+      await log('done');
+      return;
+    }
     await openSource();
     await checkScope();
     if (soakMinutes) {

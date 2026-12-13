@@ -55,7 +55,7 @@ GUARD = '''    match action.as_str() {
         | "window-state" | "startup-board" | "installed-release" | "origin" | "dirty"
         | "version-list" | "version-restore" | "version-pin" | "version-limit" | "storage-clear"
         | "document-page" | "release-board-media" | "recovery-write" | "recovery-list" | "recovery-clear"
-        | "bench-library" | "library-scan" | "library-locate" | "library-thumbnail" | "library-analyze"
+        | "bench-library" | "library-scan" | "library-locate" | "library-thumbnail" | "library-analyze" | "library-cancel"
         | "bench-options" | "bench-scope" | "bench-log" | "bench-exit" => {}
         _ => return Err("Disabled in benchmark".into()),
     }
@@ -108,7 +108,7 @@ def replace_once(source, old, new):
     return source.replace(old, new)
 
 
-def prepare(home):
+def prepare(home, lifetime=False):
     src = home / "src-tauri"
     for name in ("src", "icons", "capabilities"):
         shutil.copytree(ROOT / "src-tauri" / name, src / name)
@@ -124,6 +124,14 @@ def prepare(home):
     renderer = home / "out/ui/renderer.js"
     instrumented = replace_once(renderer.read_text(encoding="utf8"), "item.media = media;\n  if (item.type === 'image') {",
         "item.media = media;\n  if (item.type === 'image') {\n    media.setAttribute('elementtiming', 'reference');")
+    if lifetime:
+        jobs = home / "out/ui/background-work.js"
+        script = replace_once(jobs.read_text(encoding="utf8"), "get epoch() { return epoch; },",
+                              """get epoch() { return epoch; },
+    sample() { return {active, queued: queues.reduce((n, q) => n + q.length, 0)}; },""")
+        jobs.write_text(script, encoding="utf8")
+        instrumented = replace_once(instrumented, "'use strict';",
+                                    "'use strict';\n" + (HERE / "lifetime.js").read_text(encoding="utf8"))
     renderer.write_text(instrumented + "\n" + (HERE / "probe.js").read_text(encoding="utf8"), encoding="utf8")
     with (src / "Cargo.toml").open("a", encoding="utf8") as output:
         output.write('\n[[bin]]\nname="frame-bench"\npath="src/main.rs"\n')
@@ -168,8 +176,23 @@ def build(home):
     shutil.copy2(target / "release/frame-bench.exe", home / "frame-bench.exe")
 
 
+def memory_groups(group, sizes):
+    # Only store role totals for this probe's own children, never command lines.
+    by_role = {"native": sizes[0]}
+    for child, size in zip(group[1:], sizes[1:]):
+        try:
+            kind = next((arg for arg in child.cmdline() if arg.startswith("--type=")), "")
+            role = {"--type=renderer": "renderer", "--type=gpu-process": "gpu",
+                    "--type=utility": "utility", "": "browser"}.get(kind, "other")
+        except psutil.Error:
+            role = "other"
+        by_role[role] = by_role.get(role, 0) + size
+    return {key: round(value / 2**20, 2) for key, value in by_role.items()}
+
+
 def execute(home, name, args):
-    settings = dict(name=name, count=CASES[name], fitAll=args.fit_all, soakMinutes=args.soak_minutes, overlay=args.overlay)
+    settings = dict(name=name, count=CASES[name], fitAll=args.fit_all, soakMinutes=args.soak_minutes,
+                    overlay=args.overlay, lifetime=args.lifetime_cycles)
     env = dict(os.environ, FRAME_BENCH_ID=home.name, FRAME_BENCH_SETTINGS=json.dumps(settings),
                TEMP=str(home / "temp"), TMP=str(home / "temp"), WEBVIEW2_USER_DATA_FOLDER=str(home / "webview"))
     log = home / "events.jsonl"
@@ -188,14 +211,17 @@ def execute(home, name, args):
                     try:
                         app = psutil.Process(process.pid)
                         group = [app] + app.children(recursive=True)
-                        private = sum(p.memory_info().private for p in group)
+                        sizes = [p.memory_info().private for p in group]
+                        private = sum(sizes)
                         peak = max(peak, private)
                         if not args.soak_minutes:
                             for p in group:
                                 cpu[p.pid] = sum(p.cpu_times()[:2])
-                        if args.soak_minutes and time.monotonic() >= next_sample:
-                            row = dict(elapsed=round(time.monotonic()-start, 1), privateMiB=round(private / 2**20, 1),
+                        if (args.soak_minutes or args.lifetime_cycles) and time.monotonic() >= next_sample:
+                            row = dict(at=time.time_ns() // 1_000_000, elapsed=round(time.monotonic()-start, 1),
+                                       privateMiB=round(private / 2**20, 1),
                                        cpuSeconds=round(sum(sum(p.cpu_times()[:2]) for p in group), 2))
+                            row.update(name=name, groupsMiB=memory_groups(group, sizes))
                             if gpu_tool:
                                 try:
                                     fields = subprocess.check_output([
@@ -205,9 +231,10 @@ def execute(home, name, args):
                                     row.update(systemGpuPercent=int(percent), systemVramMiB=int(used))
                                 except (OSError, subprocess.SubprocessError, ValueError, IndexError):
                                     gpu_tool = None
-                            with (home / "soak.jsonl").open("a", encoding="utf8") as output:
+                            output_file = "soak.jsonl" if args.soak_minutes else "lifetime.jsonl"
+                            with (home / output_file).open("a", encoding="utf8") as output:
                                 print(json.dumps(row), file=output)
-                            next_sample += 10
+                            next_sample += 10 if args.soak_minutes else .5
                     except psutil.Error:
                         pass
                 time.sleep(1 if args.soak_minutes else .12)
@@ -231,11 +258,11 @@ def execute(home, name, args):
             for key, values in row.items():
                 summary[key] = dict(median=round(median(values), 2),
                                     p95=round(sorted(values)[math.ceil(.95 * len(values)) - 1], 2))
-        elif stage in ("reopen", "overwrite"):
+        elif stage in ("reopen", "overwrite", "resources"):
             summary.setdefault(stage, []).append(row)
         elif stage not in ("start", "done"):
             summary[stage] = row
-    if name not in ("1080p", "4k"):
+    if not args.lifetime_cycles and name not in ("1080p", "4k"):
         summary["verifiedSHA256"] = verify_copy(home, CASES[name])
         (home / "saved.frame").unlink()
     with (home / "summary.jsonl").open("a", encoding="utf8") as output:
@@ -250,10 +277,13 @@ def main():
     group.add_argument("--full", action="store_true")
     parser.add_argument("--overlay", action="store_true", help="Exercise temporary Windows opacity and both click-through exits on case 100")
     parser.add_argument("--fit-all", action="store_true", help="Also fit every image onto the canvas")
+    parser.add_argument("--lifetime-cycles", type=int, default=0, help="Compare repeated blank and loaded sessions in one process")
     parser.add_argument("--soak-minutes", type=int, default=0, help="Repeat playback in one process for this many minutes")
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--timeout", type=int, default=180, help="Seconds per running native session")
     args = parser.parse_args()
+    if args.lifetime_cycles < 0 or args.lifetime_cycles and (args.soak_minutes or args.full or args.overlay):
+        parser.error("Use --lifetime-cycles with explicit cases, without --soak-minutes, --overlay or --full")
     if args.soak_minutes and (args.soak_minutes < 0 or args.full or args.repeat != 1 or
                               len(args.cases) != 1 or args.cases[0] not in ("1080p", "4k")):
         parser.error("Soak requires one video case and a positive duration")
@@ -265,7 +295,7 @@ def main():
         raise RuntimeError("Expected a workspace-local output directory")
     home = Path(tempfile.mkdtemp(prefix="run-", dir=parent))
     print("Output:", home, flush=True)
-    prepare(home)
+    prepare(home, lifetime=args.lifetime_cycles > 0)
     build(home)
     (home / "temp").mkdir()
     (home / "outside.jpg").write_bytes(jpeg(10001))
@@ -273,11 +303,11 @@ def main():
         print("Generating", name, flush=True)
         generate(home, name)
         for _ in range(args.repeat):
-            if name == "100":
+            if name == "100" and not args.lifetime_cycles:
                 legacy_boards(home)
                 originals = {p: p.read_bytes() for p in home.glob("legacy.*")}
             execute(home, name, args)
-            if name == "100":
+            if name == "100" and not args.lifetime_cycles:
                 for path, expected in originals.items():
                     if path.read_bytes() != expected:
                         raise RuntimeError("Legacy input changed")

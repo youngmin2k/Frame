@@ -9,7 +9,7 @@ Mục tiêu là mở board lớn nhanh hơn, chuyển tab và đóng media mà k
 | Đợt | Roadmap gốc | Phần còn lại | Trạng thái |
 |---|---|---|---|
 | R1 | F01–F07, F21–F22 | Bảo vệ dữ liệu qua nhiều cửa sổ, phiên và phiên bản | [Đã kiểm tra trên Windows](roadmap-validation.md) |
-| R2 | F12, F14–F15 | Vòng đời video, bộ nhớ và hủy tác vụ | Đã có số đo ban đầu |
+| R2 | F12, F14–F15 | Vòng đời video, bộ nhớ và hủy tác vụ | Đang kiểm tra bộ nhớ và hủy theo tác vụ |
 | R3 | F02, F13 | Mở board lớn và hiển thị ảnh đầu | Đã xác định bước chiếm nhiều thời gian |
 | R4 | F08–F10 | Chia sẻ offline, đóng gói và sửa nguồn | Đã có chức năng, thiếu kiểm chứng đầu cuối |
 | R5 | F03, F16–F22 | Tách renderer và kiểm tra thao tác trên Windows | Mới tách một phần |
@@ -30,7 +30,7 @@ Làm R1 trước các thay đổi đường mở và lưu. R2 và R3 đo riêng 
 
 ### R2 · Bộ nhớ, video và tác vụ nền
 
-- [ ] Tự động tổng hợp theo giờ và cùng giai đoạn nghỉ 30–45 giây sau mỗi chu kỳ. Trên dữ liệu cũ, tái hiện 492 chu kỳ, 443/592.875 khung rơi và trung vị nghỉ giờ đầu 811,8 MiB, giờ cuối 862,0 MiB. Chênh 50,2 MiB cần điều tra thêm.
+- [x] Tự động tổng hợp theo giờ và cùng giai đoạn nghỉ 30–45 giây sau mỗi chu kỳ. Trên dữ liệu cũ, tái hiện 492 chu kỳ, 443/592.875 khung rơi và trung vị nghỉ giờ đầu 811,8 MiB, giờ cuối 862,0 MiB. Chênh 50,2 MiB cần điều tra thêm.
 - [ ] Đếm player, decoder quan sát được, URL tạm, bitmap, WebGL, hàng đợi và kết quả đến muộn khi đổi nguồn, đóng tab, đóng board. So với board trống và board chỉ có ảnh. Phân biệt cache WebView2 với tài nguyên còn được ứng dụng giữ.
 - [ ] Kiểm tra hủy theo board cho thumbnail, video, 3D, tài liệu, OCR và Library. Với lệnh native có thể chia nhỏ, kiểm tra hủy giữa các bước. Với lệnh đang chạy buộc phải đợi, thu hồi kết quả, không ghi vào tab khác. Hàng đợi trở về mức ban đầu sau khi đóng.
 - [ ] Xác minh hover, mute, chọn nhóm, pause, playhead và loop với đủ 16 video 1080p và 4 video 4K. So độ trễ, khung rơi và bộ nhớ trên cùng tải. Chạy 60 phút sau khi sửa và 8 giờ trên bản tích hợp nếu thay đổi vòng đời phát. Điều tra xu hướng tăng kéo dài ngay cả khi bài thử không gặp lỗi.

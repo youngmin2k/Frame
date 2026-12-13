@@ -11,12 +11,72 @@ use std::{
     fs::{self, File},
     io::{Cursor, Read},
     path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::UNIX_EPOCH,
 };
+use uuid::Uuid;
 
 const MAX_BOARDS: usize = 2_000;
 const MAX_REFERENCES: usize = 50_000;
 const MAX_IMAGE_BYTES: u64 = 24 * 1024 * 1024;
+
+// This registry must not share the Library mutex: cancellation needs to
+// reach a worker while it holds the index lock to scan or read a large file.
+#[derive(Clone, Default)]
+pub(crate) struct Jobs(Arc<Mutex<HashMap<Uuid, Arc<AtomicBool>>>>);
+
+pub(crate) struct Job {
+    jobs: Jobs,
+    id: Uuid,
+    stop: Arc<AtomicBool>,
+}
+
+impl Jobs {
+    pub fn start(&self, request: &Value) -> Result<Job, String> {
+        let id = match request["job"].as_str() {
+            Some(s) => Uuid::parse_str(s).map_err(err)?,
+            None => Uuid::new_v4(),
+        };
+        let stop = Arc::new(AtomicBool::new(false));
+        let mut running = self.0.lock().map_err(err)?;
+        if running.contains_key(&id) {
+            return Err("Duplicate Library operation".into());
+        }
+        running.insert(id, stop.clone());
+        Ok(Job {
+            jobs: self.clone(),
+            id,
+            stop,
+        })
+    }
+
+    pub fn cancel(&self, id: Uuid) -> Result<(), String> {
+        if let Some(stop) = self.0.lock().map_err(err)?.get(&id) {
+            stop.store(true, Ordering::Relaxed);
+        }
+        Ok(())
+    }
+}
+
+impl Job {
+    pub fn check(&self) -> Result<(), String> {
+        if self.stop.load(Ordering::Relaxed) {
+            return Err("Library operation cancelled".into());
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Job {
+    fn drop(&mut self) {
+        if let Ok(mut running) = self.jobs.0.lock() {
+            running.remove(&self.id);
+        }
+    }
+}
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -95,6 +155,9 @@ pub(crate) struct Library {
     boards: HashMap<PathBuf, Board>,
     index: PathBuf,
     loaded: bool,
+    // A cancelled scan can already have refreshed a subset in memory. Persist
+    // only after a complete pass, even if that pass needs no further reads.
+    pending_index: bool,
 }
 
 impl Library {
@@ -110,6 +173,7 @@ impl Library {
             boards: HashMap::new(),
             index: profile.join("library-index-v1.json"),
             loaded: false,
+            pending_index: false,
         }
     }
 
@@ -129,12 +193,14 @@ impl Library {
         self.root = Some(root);
         self.boards.clear();
         self.loaded = false;
+        self.pending_index = false;
         Ok(())
     }
 
     pub(crate) fn rebuild(&mut self) {
         self.boards.clear();
         self.loaded = true;
+        self.pending_index = true;
     }
 
     fn persist(&self) -> Result<(), String> {
@@ -152,13 +218,15 @@ impl Library {
 
     #[cfg(test)]
     pub(crate) fn scan(&mut self) -> Result<Index, String> {
-        self.scan_with_progress(|_, _| {})
+        self.scan_with_progress(|_, _| {}, || Ok(()))
     }
 
     pub(crate) fn scan_with_progress(
         &mut self,
         report: impl Fn(usize, usize),
+        check: impl Fn() -> Result<(), String>,
     ) -> Result<Index, String> {
+        check()?;
         let mut result = Index {
             root: self.root.clone(),
             boards: 0,
@@ -170,7 +238,6 @@ impl Library {
         let Some(root) = self.root.clone() else {
             return Ok(result);
         };
-        let mut changed = false;
         if !self.loaded {
             self.loaded = true;
             if let Ok(file) = File::open(&self.index)
@@ -190,6 +257,7 @@ impl Library {
         let mut inspected = 0;
         let mut reachable = HashSet::new();
         while let Some(folder) = pending.pop() {
+            check()?;
             if !seen_dirs.insert(folder.clone()) {
                 continue;
             }
@@ -204,6 +272,7 @@ impl Library {
                 }
             };
             for item in contents.flatten() {
+                check()?;
                 inspected += 1;
                 if inspected > 100_000 {
                     result.truncated = true;
@@ -248,7 +317,7 @@ impl Library {
                     .get(&path)
                     .is_none_or(|board| board.stamp != stamp || board.revision != revision)
                 {
-                    changed = true;
+                    self.pending_index = true;
                     result.updated += 1;
                     match read_board(&path, stamp, &self.ocr_cache, revision) {
                         Ok(board) => {
@@ -279,10 +348,11 @@ impl Library {
                 break;
             }
         }
-        changed |= self.boards.len() != reachable.len();
+        check()?;
+        self.pending_index |= self.boards.len() != reachable.len();
         self.boards.retain(|path, _| reachable.contains(path));
-        if changed {
-            let _ = self.persist();
+        if self.pending_index && self.persist().is_ok() {
+            self.pending_index = false;
         }
         result
             .entries
@@ -313,8 +383,19 @@ impl Library {
         Ok(&self.boards[&path].revision)
     }
 
-    // Hash source bytes, never the offline poster. Limit decoding independently.
+    #[cfg(test)]
     pub(crate) fn analyze(&self, board: &Path, index: usize) -> Result<Value, String> {
+        self.analyze_with_check(board, index, || Ok(()))
+    }
+
+    // Hash source bytes, never the offline poster. Limit decoding independently.
+    pub(crate) fn analyze_with_check(
+        &self,
+        board: &Path,
+        index: usize,
+        check: impl Fn() -> Result<(), String>,
+    ) -> Result<Value, String> {
+        check()?;
         let path = self.reference(board, index)?;
         let board = &self.boards[&path];
         let entry = &board.entries[board.position(index).ok_or("Unknown reference")?];
@@ -343,6 +424,7 @@ impl Library {
             let mut bytes = [0_u8; 64 * 1024];
             let mut total = 0u64;
             loop {
+                check()?;
                 let n = input.read(&mut bytes).map_err(err)?;
                 if n == 0 {
                     break;
@@ -399,6 +481,7 @@ impl Library {
                 .ok_or("No local image")?;
             consume(&mut data.as_slice(), data.len() as u64)?;
         }
+        check()?;
         result["digest"] = Value::String(URL_SAFE_NO_PAD.encode(hash.finalize()));
         if !sample.is_empty()
             && let Some(image) = Self::decode(sample)
@@ -408,6 +491,7 @@ impl Library {
             result["sample"] =
                 Value::String(STANDARD.encode(image.thumbnail_exact(32, 32).to_rgba8().as_raw()));
         }
+        check()?;
         self.reference(&path, index)?;
         Ok(result)
     }
@@ -722,6 +806,64 @@ fn read_board(path: &Path, stamp: Stamp, cache: &Path, revision: String) -> Resu
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn cancelled_scan_and_hash_are_isolated_and_retryable() {
+        use std::cell::Cell;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("media");
+        fs::create_dir(&root).unwrap();
+        let source = tmp.path().join("clip.mp4");
+        let board = root.join("board.frame");
+        let bytes = vec![42u8; 512 * 1024];
+        fs::write(&source, &bytes).unwrap();
+        board_bundle::save(
+            &board,
+            json!({"elements":[{"type":"video","path":source}]}),
+            &HashSet::from([source]),
+        )
+        .unwrap();
+        let mut library = Library::new(tmp.path());
+        library.set_root(&root).unwrap();
+        let jobs = Jobs::default();
+        let scan = jobs.start(&Value::Null).unwrap();
+        let hash = jobs.start(&Value::Null).unwrap();
+        assert!(jobs.start(&json!({"job":hash.id.to_string()})).is_err());
+        let calls = Cell::new(0);
+        let result = library.scan_with_progress(
+            |_, _| {},
+            || {
+                calls.set(calls.get() + 1);
+                if calls.get() == 4 {
+                    jobs.cancel(scan.id)?;
+                }
+                scan.check()
+            },
+        );
+        assert!(result.is_err() && library.pending_index);
+        assert!(!library.index.exists());
+        assert_eq!(library.scan().unwrap().boards, 1);
+        assert!(library.index.exists());
+        let mut restarted = Library::new(tmp.path());
+        assert_eq!(restarted.scan().unwrap().updated, 0);
+        calls.set(0);
+        assert!(hash.check().is_ok());
+        let result = restarted.analyze_with_check(&board, 0, || {
+            calls.set(calls.get() + 1);
+            if calls.get() == 4 {
+                jobs.cancel(hash.id)?;
+            }
+            hash.check()
+        });
+        assert!(result.is_err());
+        assert_eq!(calls.get(), 4);
+        drop((scan, hash));
+        assert!(jobs.0.lock().unwrap().is_empty());
+        assert_eq!(
+            restarted.analyze(&board, 0).unwrap()["digest"],
+            URL_SAFE_NO_PAD.encode(Sha256::digest(&bytes))
+        );
+    }
 
     #[test]
     fn thumbnails_follow_sparse_indices_and_reject_changed_boards() {

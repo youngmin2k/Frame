@@ -36,6 +36,7 @@ function createLibraryDialog(dialog, { api, setIcon, goTo, add, notify }) {
   let terms = [];
   let active = 0;
   let loading = false;
+  let scanController;
   let working = false;
   let recognizing = false;
   let recognizeTimer;
@@ -171,6 +172,7 @@ function createLibraryDialog(dialog, { api, setIcon, goTo, add, notify }) {
   async function scan(pick = false, rebuild = false) {
     if (loading || working) return;
     tools?.reset();
+    const controller = scanController = new AbortController();
     loading = true;
     revision++;
     clearTimeout(recognizeTimer);
@@ -178,8 +180,8 @@ function createLibraryDialog(dialog, { api, setIcon, goTo, add, notify }) {
     refreshTimer = undefined;
     render();
     try {
-      const result = await (pick ? api.chooseLibraryFolder() : api.scanLibrary(rebuild));
-      if (!result || !dialog.open) return;
+      const result = await (pick ? api.chooseLibraryFolder(controller.signal) : api.scanLibrary(rebuild, controller.signal));
+      if (!result || !dialog.open || controller.signal.aborted) return;
       directory = result.root;
       entries = result.entries.map(indexLibraryEntry);
       thumbs.clear();
@@ -190,11 +192,13 @@ function createLibraryDialog(dialog, { api, setIcon, goTo, add, notify }) {
       folder.title = directory || '';
       if (result.truncated || result.skipped) notify(result.truncated ? 'Library limit reached (2,000 boards, 50,000 references or 100,000 paths). Choose a smaller folder.' : `${result.skipped} library entries could not be read.`);
     } catch (error) {
-      notify(String(error.message || error));
+      if (!controller.signal.aborted) notify(String(error.message || error));
     } finally {
-      loading = false;
-      search();
-      if (dialog.open) scheduleText();
+      if (controller === scanController) {
+        scanController = undefined;
+        loading = false;
+        if (dialog.open) { search(); scheduleText(); }
+      }
     }
   }
 
@@ -242,6 +246,9 @@ function createLibraryDialog(dialog, { api, setIcon, goTo, add, notify }) {
   field('open').addEventListener('click', () => void use(goTo));
   field('add').addEventListener('click', () => void use(add));
   dialog.addEventListener('close', () => {
+    scanController?.abort();
+    scanController = undefined;
+    loading = false;
     tools?.reset();
     revision++;
     clearTimeout(recognizeTimer);
