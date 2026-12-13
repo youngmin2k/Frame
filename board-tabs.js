@@ -188,7 +188,7 @@ function createBoardTabs(bar) {
     let failed = 0;
     for (const path of previous) {
       if (find(path)) continue;
-      try { await open(path); } catch { failed++; }
+      try { await openBoardPath(path); } catch { failed++; }
     }
     if (failed) toast(failed + ' boards unavailable. Other tabs stayed open.');
   }

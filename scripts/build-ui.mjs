@@ -19,7 +19,7 @@ if (previous) {
 }
 await mkdir(destination, { recursive: true });
 for (const file of ['index.css', 'theme.css', 'supply-ui.css', 'renderer.js', 'color-picker.js', 'shortcuts.js',
-  'board-tabs.js', 'canvas-view.js', 'commands.js', 'background-work.js', 'image-view.js', 'image-overview.js', 'image-viewport.js', 'resource-limits.js', 'selection-export.js', 'image-adjust.js', 'board-history.js', 'visual-search.js', 'library-tools.js', 'board-search.js',
+  'board-files.js', 'board-tabs.js', 'canvas-view.js', 'commands.js', 'background-work.js', 'image-view.js', 'image-overview.js', 'image-viewport.js', 'resource-limits.js', 'selection-export.js', 'image-adjust.js', 'board-history.js', 'visual-search.js', 'library-tools.js', 'board-search.js',
   'board-library.js', 'search-media.js', 'reference-tools.js', 'board-organization.js', 'motion-review.js', 'board-health.js', 'board-sharing.js',
   'website-card.js', 'document-preview.js', 'rust-bridge.js', 'images/frame.png', 'images/motion-reference.webp', 'icons/lucide.js', 'icons/LUCIDE-LICENSE.txt']) {
   const target = path.join(destination, file);

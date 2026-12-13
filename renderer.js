@@ -170,7 +170,7 @@ const organization = createBoardOrganization({
 const motionReview = createMotionReview(element('motion-review'), timeLabel);
 const healthDialog = element('board-health');
 const versionsPanel = createVersionsPanel(element('versions'), {
-  api, getPath: () => boardPath, openCopy: openVersionCopy,
+  api, getPath: () => boardPath, openCopy: (...args) => openVersionCopy(...args),
 });
 element('version-open').hidden = !api.versions;
 const sharingPanel = createSharingPanel(element('share-board'), {
@@ -187,10 +187,40 @@ const boardHealth = createBoardHealth(healthDialog, {
 const makeRecovery = () => createBoardRecovery(element('recovery-dialog'), {
   api, getRevision: () => revision, isDirty: () => revision !== savedRevision,
   snapshot: sceneSnapshot, title: () => boardName.textContent,
-  finishRestore: recoverBoard, onError: toast,
+  finishRestore: id => recoverBoard(id), onError: toast,
 });
 let boardRecovery = makeRecovery();
 const boardTabs = createBoardTabs(element('board-tabs'));
+const { save, openBoardPath, recoverBoard, openVersionCopy } = createBoardFiles({
+  api, tabs: boardTabs, read: readBoard, load: loadBoard, snapshot: sceneSnapshot, toast,
+  session: () => ({ boardPath, diskRevision, packageLease, restoredVersion, revision, items, dirty: revision !== savedRevision }),
+  chooseConflict: resolveSaveConflict,
+  hideProgress(message) {
+    if (element('toast').textContent === message) element('toast').hidden = true;
+  },
+  async exclusive(operation) {
+    if (busy) return false;
+    busy = true;
+    try { return await operation(); }
+    finally { busy = false; }
+  },
+  commitRestore({ recovery, version, readOnly }) {
+    if (recovery !== undefined) boardRecovery.restored(recovery);
+    if (version) restoredVersion = true;
+    if (readOnly) setCanvasLock(true);
+    else revision = ++revisionCounter;
+    refreshDirty();
+  },
+  commitSave(path, disk, savedItems, snapshotRevision) {
+    boardPath = path;
+    diskRevision = disk;
+    restoredVersion = false;
+    libraryPositions.saved(savedItems, items);
+    savedRevision = snapshotRevision;
+    if (revision === savedRevision) boardRecovery.saved();
+    refreshDirty();
+  },
+});
 
 document.querySelectorAll('[data-icon]').forEach(icon => setIcon(icon, icon.dataset.icon));
 const shortcuts = createFrameShortcuts(element('help'), { isMac, onChange: refreshShortcutHints, setIcon });
@@ -4754,35 +4784,9 @@ function clearBoard(parking = false) {
   refreshDirty();
 }
 
-async function canReplace(action) {
-  return revision === savedRevision || api.confirmDiscard(action);
-}
-
 function readBoard(path) {
   return readBoardWithPreview(api, board, path, () =>
     !board.inert && !items.length && !boardPath && !gesture && revision === savedRevision);
-}
-
-async function open(path, reload = false) {
-  if (!reload && path && boardTabs.focus(path)) return true;
-  if (reload && !await canReplace('Reload board from disk')) return false;
-  const message = 'Opening board…';
-  toast(message, 0);
-  let result;
-  try {
-    result = await readBoard(path);
-  } finally {
-    if (element('toast').textContent === message) element('toast').hidden = true;
-  }
-  if (!result) return false;
-  try {
-    if (reload) loadBoard(result);
-    else boardTabs.open(result);
-  } catch (error) {
-    if (result.packageLease && result.packageLease !== packageLease) api.releaseBoardMedia?.(result.packageLease);
-    throw error;
-  }
-  return true;
 }
 
 function loadBoard(result) {
@@ -4813,78 +4817,13 @@ function loadBoard(result) {
     ' skipped. Save will create a copy.');
 }
 
-async function recoverBoard(id) {
-  if (busy) return false;
-  busy = true;
-  try {
-    const result = await api.openRecovery(id);
-    if (!result) return false;
-    boardTabs.open(result);
-    // A partial save cannot replace the original recovery snapshot.
-    if (!result.scene.skipped) boardRecovery.restored(id);
-    revision = ++revisionCounter;
-    refreshDirty();
-    if (!result.scene.skipped) toast('Recovery copy opened. Save it as a new board.');
-    return true;
-  } finally {
-    busy = false;
-  }
-}
-
-async function openVersionCopy(path, id, readOnly = false) {
-  if (busy || path !== boardPath) return false;
-  busy = true;
-  try {
-    const result = await api.restoreVersion(path, id);
-    if (result.scene.skipped) {
-      if (result.packageLease) api.releaseBoardMedia?.(result.packageLease);
-      throw Error('Some cards could not be read. The current board is unchanged.');
-    }
-    boardTabs.open(result);
-    restoredVersion = true;
-    if (readOnly) setCanvasLock(true);
-    else revision = ++revisionCounter;
-    refreshDirty();
-    toast(readOnly ? 'Version preview · Unlock to edit a separate copy.' : 'Previous version opened. Save it as a new board.');
-    return true;
-  } finally { busy = false; }
-}
-
 async function resolveSaveConflict(target) {
   const modal = element('save-conflict');
   element('conflict-reload').hidden = target !== boardPath || installingUpdate;
   modal.returnValue = 'cancel';
   const choice = new Promise(resolve => modal.addEventListener('close', () => resolve(modal.returnValue), { once: true }));
   modal.showModal();
-  switch (await choice) {
-    case 'copy': return save(true, true);
-    case 'reload': await open(target, true); break;
-  }
-}
-
-async function save(saveAs = false, copyOnly = false) {
-  const snapshotRevision = revision;
-  const savedItems = [...items];
-  const message = 'Saving board…';
-  toast(message, 0);
-  let result;
-  try {
-    result = await api.saveBoard(boardPath, sceneSnapshot(), saveAs, diskRevision, copyOnly || restoredVersion, boardTabs.otherPaths());
-  } finally {
-    if (element('toast').textContent === message) element('toast').hidden = true;
-  }
-  if (!result) return;
-  if (result.conflict) return resolveSaveConflict(result.filePath);
-  // The legacy Electron bridge returns just the path.
-  boardPath = result.filePath || result;
-  diskRevision = result.diskRevision || null;
-  restoredVersion = false;
-  libraryPositions.saved(savedItems, items);
-  savedRevision = snapshotRevision;
-  if (revision === savedRevision) boardRecovery.saved();
-  refreshDirty();
-  if (result.historyWarning) toast('Board saved. Previous version unavailable. ' + result.historyWarning, 7500);
-  else toast('Board saved');
+  return choice;
 }
 
 function libraryBoardKey(path) {
@@ -4896,7 +4835,7 @@ async function goToLibraryReference(entry) {
   busy = true;
   try {
     const disk = await api.locateLibraryReference?.(entry);
-    if (libraryBoardKey(boardPath) !== libraryBoardKey(entry.board) && !await open(entry.board)) return false;
+    if (libraryBoardKey(boardPath) !== libraryBoardKey(entry.board) && !await openBoardPath(entry.board)) return false;
     if (disk && disk !== diskRevision) throw Error('The open tab is a different version of this board.');
     const item = items.find(item => libraryPositions.matches(item, entry.index));
     if (!item) throw new Error('This reference has changed. Refresh the library and try again.');
@@ -8008,8 +7947,8 @@ async function run(action, value) {
         refreshStatus();
         board.focus({ preventScroll: true });
         break;
-      case 'open': await open(); break;
-      case 'open-path': await open(value); break;
+      case 'open': await openBoardPath(); break;
+      case 'open-path': await openBoardPath(value); break;
       case 'save': await save(); break;
       case 'save-as': await save(true); break;
       case 'media': addGroup(await api.selectMedia(), canvasInsertionPoint(value?.point)); break;
@@ -8021,7 +7960,7 @@ async function run(action, value) {
         const postLink = links.some(link => isPinterestLink(link.url) || isXPostLink(link.url));
         if (files.length && (!postLink || files.some(file => typeof file === 'string' || file.type.startsWith('video/')))) {
           const result = await api.dropFiles(files);
-          if (result.board && !await open(result.board)) break;
+          if (result.board && !await openBoardPath(result.board)) break;
           if (result.items.length === 1 && links.length === 1) result.items[0].sourceUrl = links[0].sourceUrl || links[0].url;
           addGroup(result.items, value.point);
           if (result.board || result.items.length) {

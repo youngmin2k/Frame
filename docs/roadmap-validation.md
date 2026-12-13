@@ -1,5 +1,10 @@
 # Frame · Kiểm chứng thay đổi
 
+## R5 · Tách mã theo hành vi
+
+- **File và phiên tab.** Trước khi tách, 8 ca lưu, mở, khôi phục và 2 ca Save all qua. Thêm ca từ chối mở tab sau khi nhận gói cho Recovery và Versions, cả hai tái hiện việc không trả lease. Hai ca khác tái hiện nguồn Library thay đổi khi đang lưu và chỉnh sửa bị ghi đè lúc chờ Reload. Sau sửa, cả 61 kiểm thử JS qua. `board-files.js` quản lý các thao tác file, renderer giữ việc dựng thẻ, hiển thị hộp thoại và cập nhật trạng thái phiên. Khôi phục thiếu thẻ vẫn giữ snapshot cũ.
+- **Windows.** `python -B scripts/bench/run.py --cases 100 mixed --overlay --timeout 300` (`run-cou4e9sd`) kiểm tra SHA-256 đủ 228 thẻ, chuyển 5 tab, hủy đóng, lịch sử, xung đột, phiên bản ghim, Quick Peek, trình chiếu, Saved Views, khóa canvas và hai đường thoát overlay qua bộ thử native. Chưa xác nhận thao tác bàn phím hoặc khay hệ thống thật. Lưu 100 ảnh mất 21,3 ms và board hỗn hợp 32,1 ms, pan/zoom p95 tối đa 16,9 ms. Có phiên đo video đang chạy.
+
 ## R4 · Bản chia sẻ
 
 - Chạy `python -B scripts/bench/share_offline.py --large` trên Windows, thư mục thử `offline-wgjt04vi`. Hai tiến trình Tauri dùng profile riêng. Tải JPEG qua máy chủ HTTP kiểm thử, đóng máy chủ, chuyển profile, cache WebView2 và dữ liệu tạm cũ ra khỏi vị trí gốc. Thay đường mở nguồn bằng bản chia sẻ và buộc HTTP bên ngoài ứng dụng của WebView2 đi qua proxy cục bộ không phục vụ. Không thay cấu hình mạng Windows. Chưa thử gửi sang máy vật lý khác hoặc rút mạng của cả hệ điều hành.
