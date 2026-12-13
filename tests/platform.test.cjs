@@ -25,13 +25,31 @@ test('aborting Library cancels just the active native request and ignores late s
   other.abort();
   assert.equal(messages.length, 2);
   task.abort();
-  assert.equal(messages[2].action, 'library-cancel');
+  assert.equal(messages[2].action, 'cancel-job');
   assert.equal(messages[2].payload.job, messages[0].payload.job);
   assert.notEqual(messages[2].payload.job, messages[1].payload.job);
   pending.resolve({ digest: 'stale' });
   await assert.rejects(result, {name: 'AbortError'});
   await assert.rejects(api.scanLibrary(false, task.signal), {name:'AbortError'});
   assert.equal(messages.length, 3);
+});
+
+test('closing the overview cancels a native batch and rejects a racing reply', async () => {
+  const calls = [];
+  const pending = Promise.withResolvers();
+  const api = bridge('Win32', async (command, message) => {
+    calls.push({command, message});
+    if (command === 'overview_images') return pending.promise;
+  });
+  const scope = new AbortController();
+  const result = api.overviewImages(['one.jpg'], scope.signal);
+  scope.abort();
+  assert.equal(calls[1].message.action, 'cancel-job');
+  assert.equal(calls[1].message.payload.job, calls[0].message.job);
+  pending.resolve(new ArrayBuffer(0));
+  await assert.rejects(result, {name:'AbortError'});
+  await assert.rejects(api.overviewImages(['two.jpg'], scope.signal), {name:'AbortError'});
+  assert.equal(calls.length, 2);
 });
 
 test('Windows-only commands stay out of experimental Linux and Mac bridges', () => {

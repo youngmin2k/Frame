@@ -6,6 +6,7 @@ mod board_save;
 mod card_ocr;
 #[cfg(windows)]
 mod clipboard_media;
+mod jobs;
 mod library;
 #[cfg(windows)]
 mod document_association;
@@ -74,7 +75,7 @@ struct Runtime {
     player_origin: String,
     profile: PathBuf,
     library: Arc<Mutex<library::Library>>,
-    library_jobs: library::Jobs,
+    jobs: jobs::Jobs,
     package_cache: PathBuf,
     transfers: Mutex<HashMap<Uuid, transfers::Transfer>>,
     share_batches: Mutex<HashMap<Uuid, Arc<sharing::Batch>>>,
@@ -1143,12 +1144,12 @@ async fn frame_request(
             tauri::async_runtime::spawn_blocking(move || packages.release(lease)).await.map_err(err)??;
             Ok(Value::Null)
         }
-        "library-cancel" => {
-            state.library_jobs.cancel(Uuid::parse_str(input(&payload, "job")).map_err(err)?)?;
+        "cancel-job" => {
+            state.jobs.cancel(Uuid::parse_str(input(&payload, "job")).map_err(err)?)?;
             Ok(Value::Null)
         }
         "library-folder" => {
-            let job = state.library_jobs.start(&payload)?;
+            let job = state.jobs.start(&payload)?;
             let Some(folder) = AsyncFileDialog::new().set_parent(&window).set_title("Choose a Frame library folder").pick_folder().await else {
                 return Ok(Value::Null);
             };
@@ -1164,7 +1165,7 @@ async fn frame_request(
             }).await.map_err(err)?
         }
         "library-scan" => {
-            let job = state.library_jobs.start(&payload)?;
+            let job = state.jobs.start(&payload)?;
             let library = state.library.clone();
             tauri::async_runtime::spawn_blocking(move || {
                 let mut library = library.lock().map_err(err)?;
@@ -1184,7 +1185,7 @@ async fn frame_request(
                     Ok(json!(library.lock().map_err(err)?.locate(&path, index)?))
                 }).await.map_err(err)?
             } else if action == "library-analyze" {
-                let job = state.library_jobs.start(&payload)?;
+                let job = state.jobs.start(&payload)?;
                 tauri::async_runtime::spawn_blocking(move || {
                     library.lock().map_err(err)?.analyze_with_check(&path, index, || job.check())
                 }).await.map_err(err)?
@@ -1566,7 +1567,7 @@ fn player_server() -> Result<String, String> {
 }
 
 #[tauri::command]
-async fn overview_images(window: WebviewWindow, state: State<'_, Runtime>, paths: Vec<PathBuf>) -> Result<tauri::ipc::Response, String> {
+async fn overview_images(window: WebviewWindow, state: State<'_, Runtime>, paths: Vec<PathBuf>, job: Option<Uuid>) -> Result<tauri::ipc::Response, String> {
     if window.label() != "main" || paths.len() > 32 {
         return Err("Invalid overview request".into());
     }
@@ -1577,10 +1578,11 @@ async fn overview_images(window: WebviewWindow, state: State<'_, Runtime>, paths
             return Err("Only images from this board can be previewed".into());
         }
     }
+    let job = state.jobs.register(job.unwrap_or_else(Uuid::new_v4))?;
     tauri::async_runtime::spawn_blocking(move || {
         let _lease = lease;
-        tauri::ipc::Response::new(overview::atlas(&paths))
-    }).await.map_err(err)
+        overview::atlas(&paths, || job.check()).map(tauri::ipc::Response::new)
+    }).await.map_err(err)?
 }
 
 #[tauri::command]
@@ -1658,7 +1660,7 @@ fn main() {
                 video_posters: Arc::new(video_posters::VideoPosters::new(&profile)),
                 player_origin: origin,
                 library: Arc::new(Mutex::new(library::Library::new(&profile))),
-                library_jobs: library::Jobs::default(),
+                jobs: jobs::Jobs::default(),
                 profile,
                 package_cache: cache_path,
                 transfers: Mutex::default(),

@@ -11,72 +11,14 @@ use std::{
     fs::{self, File},
     io::{Cursor, Read},
     path::{Path, PathBuf},
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
-    },
     time::UNIX_EPOCH,
 };
-use uuid::Uuid;
+#[cfg(test)]
+use crate::jobs::Jobs;
 
 const MAX_BOARDS: usize = 2_000;
 const MAX_REFERENCES: usize = 50_000;
 const MAX_IMAGE_BYTES: u64 = 24 * 1024 * 1024;
-
-// This registry must not share the Library mutex: cancellation needs to
-// reach a worker while it holds the index lock to scan or read a large file.
-#[derive(Clone, Default)]
-pub(crate) struct Jobs(Arc<Mutex<HashMap<Uuid, Arc<AtomicBool>>>>);
-
-pub(crate) struct Job {
-    jobs: Jobs,
-    id: Uuid,
-    stop: Arc<AtomicBool>,
-}
-
-impl Jobs {
-    pub fn start(&self, request: &Value) -> Result<Job, String> {
-        let id = match request["job"].as_str() {
-            Some(s) => Uuid::parse_str(s).map_err(err)?,
-            None => Uuid::new_v4(),
-        };
-        let stop = Arc::new(AtomicBool::new(false));
-        let mut running = self.0.lock().map_err(err)?;
-        if running.contains_key(&id) {
-            return Err("Duplicate Library operation".into());
-        }
-        running.insert(id, stop.clone());
-        Ok(Job {
-            jobs: self.clone(),
-            id,
-            stop,
-        })
-    }
-
-    pub fn cancel(&self, id: Uuid) -> Result<(), String> {
-        if let Some(stop) = self.0.lock().map_err(err)?.get(&id) {
-            stop.store(true, Ordering::Relaxed);
-        }
-        Ok(())
-    }
-}
-
-impl Job {
-    pub fn check(&self) -> Result<(), String> {
-        if self.stop.load(Ordering::Relaxed) {
-            return Err("Library operation cancelled".into());
-        }
-        Ok(())
-    }
-}
-
-impl Drop for Job {
-    fn drop(&mut self) {
-        if let Ok(mut running) = self.jobs.0.lock() {
-            running.remove(&self.id);
-        }
-    }
-}
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -858,7 +800,7 @@ mod tests {
         assert!(result.is_err());
         assert_eq!(calls.get(), 4);
         drop((scan, hash));
-        assert!(jobs.0.lock().unwrap().is_empty());
+        assert!(jobs.is_empty());
         assert_eq!(
             restarted.analyze(&board, 0).unwrap()["digest"],
             URL_SAFE_NO_PAD.encode(Sha256::digest(&bytes))

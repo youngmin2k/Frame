@@ -3,20 +3,21 @@
 (() => {
   const { core, event } = window.__TAURI__;
   const request = (action, payload = {}) => core.invoke('frame_request', { action, payload });
-  async function libraryRequest(action, payload, signal) {
-    if (!signal) return request(action, payload);
+  async function cancellable(send, signal) {
+    if (!signal) return send();
     signal.throwIfAborted();
     const job = crypto.randomUUID();
-    const stop = () => { void request('library-cancel', { job }).catch(() => {}); };
+    const stop = () => { void request('cancel-job', { job }).catch(() => {}); };
     signal.addEventListener('abort', stop, { once: true });
     try {
-      const result = await request(action, { ...payload, job });
+      const result = await send(job);
       signal.throwIfAborted();
       return result;
     } finally {
       signal.removeEventListener('abort', stop);
     }
   }
+  const libraryRequest = (action, payload, signal) => cancellable(job => request(action, { ...payload, job }), signal);
   const call = async (action, payload) => {
     const result = await request(action, payload);
     const convert = item => {
@@ -75,7 +76,7 @@
   }
   window.frame = {
     webVideoCanvas: true,
-    overviewImages: paths => core.invoke('overview_images', { paths }),
+    overviewImages: (paths, signal) => cancellable(job => core.invoke('overview_images', { paths, job }), signal),
     getWindowState: () => request('window-state'),
     setOverlay: (opacity, pass) => request('window-overlay', { opacity, pass }),
     onOverlayReset: callback => event.listen('frame-overlay-reset', callback),

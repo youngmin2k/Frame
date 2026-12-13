@@ -176,6 +176,43 @@
     renderView();
     await until(() => videos.every(v => v.media.readyState >= 1), 'Video reload failed');
     await log('video', { groupMs, total, dropped: delta('droppedVideoFrames') });
+    if (lifetime) await checkVideoControls(videos);
+  }
+
+  async function checkVideoControls(videos) {
+    for (const v of videos) {
+      const hover = type => v.node.dispatchEvent(new PointerEvent(type, { pointerType: 'mouse' }));
+      hover('pointerenter');
+      await until(() => v.playing && !v.media.paused, 'Hover did not play');
+      check(v.media.muted && videos.every(other => other === v || other.media.paused), 'Hover started sound or another player');
+      hover('pointerleave');
+      await until(() => v.media.paused, 'Hover did not pause');
+    }
+    setSelection(videos);
+    for (const v of videos) {
+      v.marqueePlayback = true;
+      setPlayback(v, false);
+      seekVideo(v, 80);
+    }
+    const atSeek = v => v.media.paused && !v.media.seeking && Math.abs(v.media.currentTime / v.duration - .8) < .01;
+    await until(() => videos.every(atSeek), 'Paused seek failed');
+    await delay(300);
+    check(videos.every(atSeek), 'Playhead moved while paused');
+    const looped = new Set();
+    for (const v of videos) {
+      check(v.loopEnabled && rangeOf(v).join() === '5,85', 'Wrong loop fixture');
+      setPlayback(v, true, { batch: true });
+    }
+    await until(() => {
+      for (const v of videos) {
+        const ratio = v.media.currentTime / v.duration;
+        if (!v.media.paused && !v.media.seeking && ratio >= .049 && ratio < .15) looped.add(v);
+      }
+      return looped.size === videos.length;
+    }, 'Loop failed to return to in-point');
+    setSelection([]);
+    await until(() => videos.every(v => v.media.paused && v.media.muted), 'Player stayed active after loop');
+    await log('controls', { hovered: videos.length, pausedSeek: 80, looped: looped.size });
   }
 
   async function checkViewing() {
@@ -667,20 +704,143 @@
     }
   }
 
+  async function checkLateWork(switchTab) {
+    const read = api.documentPage, thumb = api.fileThumbnail, runJob = frameJobs.run;
+    const pending = Promise.withResolvers();
+    let pageReady = false, modelReady = false, thumbReady = false;
+    let disposed = 0;
+    const heldThumb = {};
+    api.documentPage = async (...args) => {
+      const page = await read(...args);
+      pageReady = !!page?.image;
+      await pending.promise;
+      return page;
+    };
+    frameJobs.run = async (...args) => {
+      const result = await runJob(...args);
+      if (result === heldThumb) {
+        thumbReady = true;
+        await pending.promise;
+        return heldThumb.src;
+      }
+      if (result?.setOrbit && result.dispose) {
+        const dispose = result.dispose;
+        result.dispose = () => { disposed++; dispose(); };
+        modelReady = true;
+        await pending.promise;
+      }
+      return result;
+    };
+    try {
+      await openSource();
+      const [image, pdf, model, video] = items;
+      heldThumb.src = image.src;
+      api.fileThumbnail = async () => heldThumb;
+      const thumbnail = loadFileThumbnail(pdf);
+      setSelection([video]);
+      await until(() => video.media.currentTime > 0 && pageReady && modelReady && thumbReady,
+        'Could not hold all media results');
+      setSelection([]);
+      if (switchTab) {
+        await run('new');
+        check(!items.length && boardTabs.count === 2, 'Failed to park mixed board');
+        addItem(itemState(image), undefined, image.id);
+      } else {
+        const data = itemState(items[4]);
+        for (const item of [image, pdf, model, video]) swapReference(item, data, item.id);
+      }
+      const expected = JSON.stringify(sceneSnapshot());
+      pending.resolve();
+      await thumbnail;
+      await until(() => disposed && !documentPreviewActive && !benchLifetime().active, 'Jobs did not settle');
+      check(disposed === 1 && !model.setOrbit && !pdf.fileThumbnail && !pdf.node.querySelector('.document-pdf-page'),
+        'Detached card accepted late media');
+      check(!video.media.hasAttribute('src') && video.media.paused, 'Replaced player survived');
+      check(expected === JSON.stringify(sceneSnapshot()), 'Late work changed the replacement board');
+      if (switchTab) check(!documentPageCacheSize, 'Old PDF entered new tab cache');
+      await log('late', { switchTab, disposed, unchanged: true });
+    } finally {
+      pending.resolve();
+      api.documentPage = read;
+      api.fileThumbnail = thumb;
+      frameJobs.run = runJob;
+      clearBoard();
+      if (switchTab && boardTabs.count === 2) {
+        await run('close-tab');
+        clearBoard();
+      }
+    }
+  }
+
+  // A background WebView only admits a low-priority OCR when all slots are
+  // idle. Holding a PDF slot while waiting for OCR would stall the test itself.
+  async function checkLateOCR() {
+    await openSource();
+    const [image, next] = items;
+    const pending = Promise.withResolvers();
+    let reads = 0, ready = false;
+    const scan = createSearchTextIndex(async pixels => {
+      reads++;
+      const text = await api.recognizeCardText(pixels);
+      ready = true;
+      await pending.promise;
+      return text;
+    }, null, () => {});
+    try {
+      scan.update([image, next], true);
+      await until(() => ready, 'OCR reply unavailable');
+      const replacement = swapReference(image, itemState(next), image.id);
+      scan.update([]);
+      pending.resolve();
+      await until(() => !scan.active, 'OCR did not settle');
+      check(reads === 1 && !scan.get(image) && !scan.get(replacement), 'Stale OCR indexed or continued scanning');
+      await log('lateOCR', { reads, unchanged: true });
+    } finally {
+      pending.resolve();
+      clearBoard();
+    }
+  }
+
   async function checkLifetime() {
     const baseline = benchLifetime();
     await log('resources', { phase:'blank', ...baseline });
     const { heapBytes, webgl, ...counters } = baseline;
+    if (name === '100') await checkLateOCR();
+    if (name === 'mixed') {
+      await checkLateWork(false);
+      await checkLateWork(true);
+    }
     for (let cycle = 1; cycle <= lifetime; cycle++) {
       await openSource();
+      const overview = api.overviewImages;
+      let batches = 0, cancelled = 0;
       if (name === '1080p' || name === '4k') await videoTest();
       else if (name === 'mixed') await checkMixedBoard();
+      else if (count > 1024) {
+        api.overviewImages = async (paths, signal) => {
+          batches++;
+          const aborted = new Promise(resolve => signal.addEventListener('abort', () => {
+            cancelled++;
+            resolve();
+          }, { once: true }));
+          const result = await overview(paths, signal);
+          await aborted;
+          return result;
+        };
+        fit();
+        await until(() => batches > 0, 'No native overview requests');
+      }
       else {
         fit();
         await delay(1000);
       }
       await log('resources', { phase:'loaded', cycle, ...benchLifetime() });
       clearBoard();
+      api.overviewImages = overview;
+      if (batches) {
+        check(batches === cancelled, 'Native thumbnail batches survived close');
+        await log('overviewCancellation', { batches, cancelled });
+      }
       await delay(1500);
       const idle = benchLifetime();
       await log('resources', { phase:'closed', cycle, ...idle });

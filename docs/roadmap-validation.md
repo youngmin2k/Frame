@@ -2,11 +2,22 @@
 
 ## R2 · Đo bộ nhớ và hủy tác vụ
 
+### Kết quả đến muộn
+
+- Chạy Windows Tauri với WebView2 158, viewport 1120 × 694. Trong bản thử, giữ kết quả PDF và OBJ đã đọc, giả lập phản hồi thumbnail, phát video thật rồi thay thẻ giữ nguyên ID hoặc chuyển sang tab mới. Sau khi trả kết quả, scene không đổi, model cũ được giải phóng đúng một lần, PDF không xuất hiện trong cache của tab mới và nguồn video cũ đã ngắt.
+- Thử lần đầu khi cửa sổ ở nền bị timeout vì bài thử vừa giữ chỗ tải PDF vừa đợi OCR. Bộ điều phối chỉ chạy OCR ở nền khi các chỗ khác trống. Đã tách bài thử OCR sang board ảnh riêng. Sau khi thay ảnh và hủy tìm kiếm, tác vụ nhận diện đầu tiên trả về muộn không ghi chỉ mục và không đọc tiếp ảnh thứ hai.
+- Trên 5.000 JPEG, đóng Fit All ba lần khi mỗi lần có 4 lô đang xử lý và 2 lô chờ. Cả 12 lô nhận tín hiệu hủy từ giao diện. Bài Rust ngắt sau ảnh đầu trong lô 32 ảnh, bỏ toàn bộ kết quả dở. Bài JS trả dữ liệu trễ sau khi hủy. Tách riêng ba bằng chứng này vì không đo trực tiếp được số ảnh Rust đã giải mã trước khi nhận tín hiệu trong từng lần mở thật.
+
+- 47 test JS, 117 test Rust và bản build Windows đạt. Phiên thử `run-5q2vvigh` chạy 3 chu kỳ mỗi loại trên 100 JPEG, 5.000 JPEG, board hỗn hợp, 16 video 1080p và 4 video 4K. Sau 15 lần đóng, tất cả bộ đếm tài nguyên theo dõi trở lại mức trống trong mẫu sau 1,5 giây, ngoại trừ một WebGL dùng chung ở board hỗn hợp. Chạy thêm lượt Library và đối chiếu SHA-256 sau lưu 100 ảnh trên cùng bản thử.
+- Cả 60 lần thử từng video đều đạt hover, mute, tạm dừng, seek đến 80% và quay về mốc 5% sau khi đi qua 85%. Đo lúc phát nhóm trước khi thử hover. Full HD rơi 1/3.605 khung, khởi động nhóm 786,1 / 1.537,3 / 1.528,8 ms, private đỉnh 1.161,3 MiB. 4K rơi 12/933 khung, trong đó 9 ở lượt cuối, khởi động 124 / 128,4 / 126,5 ms, private đỉnh 1.179,2 MiB. Thời gian khởi động nhóm tăng ở lần mở lại Full HD cần đối chứng với trạng thái focus. Mẫu ngắn có gắn bộ đếm và thêm thao tác. Chưa kết luận về tốc độ dài hạn hay nguyên nhân tăng bộ nhớ.
+
+### Mốc đối chứng trước đó
+
 - Sau khi bổ sung hủy Library, chạy 46 test JS, 116 test Rust và 3 test Python. Bản Tauri kiểm tra cả hủy quét, hủy phân tích và thử lại. Hai lượt `--cases 100 mixed` đối chiếu SHA-256 trên 228 thẻ.
 - Chạy lại báo cáo trên log 8 giờ, xác nhận 492 chu kỳ, 443/592.875 khung rơi, trung vị bộ nhớ nghỉ 811,8 → 862,0 MiB, chênh 50,2 MiB. Dữ liệu cũ dùng hai đồng hồ tương đối nên ranh giới 30–45 giây là gần đúng. Bản benchmark mới ghép thời điểm của cả hai nguồn và tách bộ nhớ theo tiến trình.
 - Trên mã ứng dụng `ed0bb24`, chạy `--cases 100 mixed 1080p 4k --lifetime-cycles 3`. So 12 lần đóng board với canvas trống. Sau 1,5 giây, bộ đếm nguồn media đã tách, player đang phát, bitmap còn mở, URL tạm, ảnh tĩnh video và hàng đợi theo dõi đều về 0. Board hỗn hợp giữ một context WebGL dùng chung. Chưa đo được số decoder phần cứng thực. Không cưỡng bức dọn bộ nhớ.
 - Cũng trên bản đó, chạy riêng 16 video 1080p trong 5,02 phút, 6 chu kỳ. Khởi động nhóm trung vị 732,4 ms, rơi 7/7.233 khung hình. Với 8 mẫu ở 30–45 giây sau đóng board, bộ nhớ private trung vị 763,65 MiB. Theo từng nhóm, tiến trình Rust 9,11 MiB, renderer 305,59 MiB, tiến trình GPU của WebView2 388,97 MiB. Đây là bộ nhớ private của tiến trình, tách riêng khỏi VRAM. Lượt ngắn giúp định vị nơi giữ bộ nhớ. Chưa xác định được nguyên nhân tăng sau 8 giờ.
-- Library đang quét có thể hủy giữa các tệp và thư mục. Tra cứu nội dung kiểm tra yêu cầu hủy sau mỗi 64 KiB khi đọc và giữa các bước giải mã. Kết quả đến muộn sau khi đóng hoặc đổi bộ lọc bị loại bỏ. Thử hủy giữa quét trước khi ghi chỉ mục, mở lại và đọc lại toàn bộ hash. Tác vụ giải mã đơn lẻ có thể phải chạy hết. Chưa hoàn tất đối chứng hủy cho mọi loại media.
+- Library đang quét có thể hủy giữa các tệp và thư mục. Tra cứu nội dung kiểm tra yêu cầu hủy sau mỗi 64 KiB khi đọc và giữa các bước giải mã. Kết quả đến muộn sau khi đóng hoặc đổi bộ lọc bị loại bỏ. Thử hủy giữa quét trước khi ghi chỉ mục, mở lại và đọc lại toàn bộ hash. Tác vụ giải mã đơn lẻ có thể phải chạy hết.
 
 ## R1 · Lưu và phục hồi trên Windows, 13/12/2026
 

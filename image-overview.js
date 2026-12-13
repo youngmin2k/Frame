@@ -18,6 +18,7 @@ function createImageOverview(world, view, items, invalidate) {
   let width, height, radius;
   let geometryDirty = false;
   let nativeEnabled = false;
+  let nativeScope;
 
   function eligible(item, pixels) {
     return item.type === 'image' && !item.parked && !item.node.hidden && !item.autoSize &&
@@ -33,6 +34,10 @@ function createImageOverview(world, view, items, invalidate) {
     entry.bitmap?.close();
     queue.delete(item);
     previews.delete(item);
+    if (!previews.size) {
+      nativeScope?.abort();
+      nativeScope = undefined;
+    }
     item.overview = false;
     item.node.prepend(item.imageWindow);
     if (!removing && !item.parked && !item.node.isConnected) world.append(item.node);
@@ -115,7 +120,11 @@ function createImageOverview(world, view, items, invalidate) {
     let atlas, dimensions;
     try {
       const current = () => batch.some(([item, entry]) => previews.get(item) === entry);
-      const bytes = await frameJobs.run(() => current() && window.frame.overviewImages(batch.map(([item]) => item.path)));
+      const bytes = await frameJobs.run(() => {
+        if (!current()) return;
+        nativeScope ??= new AbortController();
+        return window.frame.overviewImages(batch.map(([item]) => item.path), nativeScope.signal);
+      });
       if (!bytes || !current()) return;
       const offset = 8 * batch.length;
       const pixels = new ImageData(new Uint8ClampedArray(bytes, offset), 32, 32 * batch.length);

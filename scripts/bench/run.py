@@ -55,7 +55,7 @@ GUARD = '''    match action.as_str() {
         | "window-state" | "startup-board" | "installed-release" | "origin" | "dirty"
         | "version-list" | "version-restore" | "version-pin" | "version-limit" | "storage-clear"
         | "document-page" | "release-board-media" | "recovery-write" | "recovery-list" | "recovery-clear"
-        | "bench-library" | "library-scan" | "library-locate" | "library-thumbnail" | "library-analyze" | "library-cancel"
+        | "bench-library" | "library-scan" | "library-locate" | "library-thumbnail" | "library-analyze" | "cancel-job"
         | "bench-options" | "bench-scope" | "bench-log" | "bench-exit" => {}
         _ => return Err("Disabled in benchmark".into()),
     }
@@ -258,7 +258,7 @@ def execute(home, name, args):
             for key, values in row.items():
                 summary[key] = dict(median=round(median(values), 2),
                                     p95=round(sorted(values)[math.ceil(.95 * len(values)) - 1], 2))
-        elif stage in ("reopen", "overwrite", "resources"):
+        elif stage in ("reopen", "overwrite", "resources", "late", "controls"):
             summary.setdefault(stage, []).append(row)
         elif stage not in ("start", "done"):
             summary[stage] = row

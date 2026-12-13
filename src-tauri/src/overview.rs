@@ -34,7 +34,7 @@ fn thumbnail(path: &Path, pixels: &mut [u8]) -> Option<(u32, u32)> {
 
 // Each entry has a pair of original dimensions followed, after all pairs,
 // by its fixed-size RGBA tile. Zero dimensions request a normal browser decode.
-pub fn atlas(paths: &[PathBuf]) -> Vec<u8> {
+pub fn atlas(paths: &[PathBuf], check: impl Fn() -> Result<(), String>) -> Result<Vec<u8>, String> {
     let mut output = vec![0; (8 + STRIDE) * paths.len()];
     let (header, pixels) = output.split_at_mut(8 * paths.len());
     for ((path, dimensions), tile) in paths
@@ -42,12 +42,14 @@ pub fn atlas(paths: &[PathBuf]) -> Vec<u8> {
         .zip(header.chunks_exact_mut(8))
         .zip(pixels.chunks_exact_mut(STRIDE))
     {
+        check()?;
         if let Some((w, h)) = thumbnail(path, tile) {
             dimensions[..4].copy_from_slice(&w.to_le_bytes());
             dimensions[4..].copy_from_slice(&h.to_le_bytes());
         }
     }
-    output
+    check()?;
+    Ok(output)
 }
 
 #[cfg(test)]
@@ -59,11 +61,31 @@ mod tests {
         let file = temp.path().join("small.jpg");
         image::RgbImage::new(80, 60).save(&file).unwrap();
         let original = std::fs::read(&file).unwrap();
-        let bytes = atlas(&[temp.path().join("missing.jpg"), file.clone()]);
+        let bytes = atlas(&[temp.path().join("missing.jpg"), file.clone()], || Ok(())).unwrap();
         assert_eq!(bytes.len(), 2 * (STRIDE + 8));
         assert_eq!(&bytes[..8], &[0; 8]);
         assert_eq!(&bytes[8..16], &[80, 0, 0, 0, 60, 0, 0, 0]);
         assert_eq!(bytes[16 + STRIDE + 3], 255);
         assert_eq!(std::fs::read(&file).unwrap(), original);
+    }
+
+    #[test]
+    fn cancellation_discards_partial_tiles_before_the_next_decode() {
+        use std::cell::Cell;
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("small.jpg");
+        image::RgbImage::new(80, 60).save(&file).unwrap();
+        let count = Cell::new(0);
+        let jobs = crate::jobs::Jobs::default();
+        let job = jobs.start(&serde_json::Value::Null).unwrap();
+        let result = atlas(&vec![file; 32], || {
+            count.set(count.get() + 1);
+            if count.get() == 2 {
+                jobs.cancel(job.id)?;
+            }
+            job.check()
+        });
+        assert!(result.is_err());
+        assert_eq!(count.get(), 2);
     }
 }
