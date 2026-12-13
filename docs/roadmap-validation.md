@@ -1,5 +1,46 @@
 # Frame · Kiểm chứng thay đổi
 
+## R5 · Kiểm tra trực quan khi trình chiếu tại 0b456f3
+
+- Ở `interaction-83rtcsyf`, bộ đếm là 1/1 nhưng thẻ lân cận vẫn che tên và số thẻ trên bìa Section. Sau sửa, chỉ hiện thẻ hoặc Section đang trình chiếu, kể cả với Quick Peek. Saved Views giữ toàn cảnh của góc nhìn đã lưu.
+- `python -B scripts/bench/windows_interactions.py`, `interaction-t88yo9m8`, 12 lần chụp ở 520 × 440 và 1366 × 768, DPI 100%. Đối chiếu ảnh trước và sau với hai trạng thái thu gọn và mở rộng. Bìa đọc được tên, số thẻ, bộ đếm và Exit. Kiểm tra Shift+P, Esc, sự hiện diện của thẻ lân cận sau khi thoát, hộp thoại khi ghim, note và focus như mục R5. `--cases 100 5000 mixed --fit-all --overlay` (`run-pu4x8x9b`) đối chiếu SHA-256 thêm 5.228 lượt thẻ. 74 kiểm thử JS và bản build Windows đạt.
+
+## R8 · Đối chiếu tách nền ở 32 triệu pixel
+
+Chạy `python -B scripts/bench/cutout.py` với bản sao hai model tùy chọn có sẵn, kiểm tra SHA-256 model và runtime trong thư mục tạm. Dùng [scikit-image 0.25.2](https://github.com/scikit-image/scikit-image/blob/v0.25.2/skimage/data/_fetchers.py) gồm ảnh NASA Eileen Collins thuộc phạm vi công cộng và Chelsea của Stefan van der Walt theo CC0, phóng theo tỷ lệ và kéo dài màu mép đến 6.400 × 5.000. Hai mẫu 8.000 × 4.000 còn lại là một hình có viền bán trong suốt và một hình trên nền có màu lệch 10 đơn vị mỗi kênh. Các file đầu vào giữ nguyên SHA-256. Không dùng ảnh riêng hay gửi ảnh cho dịch vụ bên ngoài.
+
+Thử nghiệm so một lần chạy toàn ảnh với bốn phần bằng nhau có thêm 256 px ngữ cảnh mỗi phía ở đường chia. Chỉ lấy tâm, không trộn hai mặt nạ. Thời gian tính từ sau giải mã đến khi có RGBA, gồm khởi tạo ở ảnh đầu. Bộ nhớ là đỉnh private bytes của tiến trình kiểm thử Rust trong bốn ảnh, lấy mẫu mỗi 25 ms. Cột đường nối đo trung bình chênh lệch alpha tuyệt đối ở hai phía của hai đường giữa ảnh, thang 0–255. Cột viền đo sai số alpha tuyệt đối trung bình ở các pixel viền của mẫu nền gần màu. Không có mặt nạ chuẩn cho hai ảnh chụp.
+
+| Cách xử lý | Chân dung / mèo (giây) | Đỉnh MiB | Đường nối chân dung / mèo | Viền nền gần màu |
+|---|---:|---:|---:|---:|
+| Fast toàn ảnh | 2,21 / 2,12 | 774 | 0,151 / 0,059 | 89,00 |
+| Fast chia bốn | 3,11 / 2,94 | 864 | 39,716 / 65,247 | Không tìm được chủ thể |
+| Detailed toàn ảnh | 17,91 / 13,98 | 7.143 | 0,175 / 0,008 | 57,83 |
+| Detailed chia bốn | 46,28 / 42,84 | 7.302 | 14,116 / 4,091 | 119,24 |
+
+Cả bốn cách đều không tìm được chủ thể của mẫu mà RGB giữ nguyên và hình dạng chỉ thể hiện qua alpha. Không triển khai cách chia này hoặc tăng trần 32 MP. Đỉnh private bytes không đại diện cho dung lượng cài đặt hoặc VRAM.
+
+## R9 · Tích hợp Windows tại dc3f707
+
+Ngày 13/12/2026, i7-14700KF, RTX 4070 SUPER, Windows x64, WebView2 158, canvas 1120 × 694. Đã chạy `node --test tests/*.test.cjs` (74), `python -B -m unittest discover -s scripts/bench` (4), 127 kiểm thử Rust gồm bài chạy riêng, `npm run build:ui` và `cargo build --release --locked --offline --manifest-path src-tauri/Cargo.toml`. Bản mở cho người dùng ở bd24501, dc3f707 chỉ bổ sung kiểm thử và tài liệu. Kiểm tra giao diện theo mục R5, chưa có ảnh so sánh đa DPI.
+
+`python -B scripts/bench/run.py --full --fit-all --repeat 3 --timeout 300` hoàn thành 27/27 phiên trong profile thử riêng (`run-rf43xr02`). Dùng lại profile trong cùng bộ thử, không xóa cache hệ điều hành. Mỗi ô là trung vị / lượt cao nhất, đơn vị ms trừ bộ nhớ private bytes cả cây tiến trình tính bằng MiB. Đo ảnh đầu trên scene đầy đủ qua Element Timing. Bài này gọi trực tiếp API nên bỏ qua lớp ảnh sớm của lệnh Open, xem R3 để so mốc đó.
+
+| Board | Ảnh đầu | Lưu mới | Pan p95 | Zoom p95 | Private đỉnh |
+|---|---:|---:|---:|---:|---:|
+| 100 JPEG | 132 / 168 | 18 / 19 | 16,8 / 16,9 | 16,8 / 16,8 | 569 / 574 |
+| 500 JPEG | 221 / 231 | 59 / 64 | 16,8 / 16,9 | 17,9 / 18,6 | 374 / 377 |
+| 1.000 JPEG | 335 / 350 | 107 / 111 | 16,8 / 16,8 | 17,8 / 18 | 387 / 389 |
+| 5.000 JPEG | 1.281 / 1.317 | 517 / 562 | 16,8 / 16,8 | 16,8 / 17,4 | 512 / 516 |
+| 10.000 JPEG | 2.634 / 2.807 | 1.008 / 1.520 | 16,8 / 16,8 | 16,8 / 16,8 | 725 / 766 |
+| 640 thẻ gần 1 GiB | 668 / 690 | 3.589 / 6.418 | 16,8 / 16,9 | 16,9 / 17,4 | 1.041 / 1.071 |
+| 128 thẻ hỗn hợp | 84 / 103 | 31 / 33 | 16,8 / 16,8 | 16,8 / 16,8 | 559 / 562 |
+
+- SHA-256 khớp 52.104 lượt thẻ sau lưu trên bảy loại board. Hai bài chỉ phát video đo riêng. `--cases mixed 5000 --quality --timeout 300` (`run-tw374w_1`) xác nhận thêm 5.128 lượt, snapshot gốc, crop, ICC, bốn thẻ chỉnh sửa và chín điểm ảnh mẫu. Đã thử Undo, Redo, các tab, camera Section, kiểm tra bản lưu cũ và lỗi quyền truy cập.
+- Fit All đủ pixel 5.000 ảnh mất 767 / 966 ms và 10.000 ảnh mất 1.038 / 1.173 ms, so với đỉnh 1.978 ms của đợt sau F30. Trung vị lưu board gần 1 GiB từ 1.912 ms lên 3.589 ms. Ba mẫu chưa đủ để quy nguyên nhân.
+- Khởi động nhóm 16 video 1080p mất 680 / 722 ms, 4 video 4K mất 136 / 147 ms. Trong khoảng phát ổn định rơi lần lượt 4/3.629 và 5/940 khung. Đỉnh bộ nhớ cao nhất 1.028 và 1.044 MiB. Không kết luận về hiệu năng GPU tích hợp từ máy này.
+- Đo lại board gần 1 GiB bằng `python -B scripts/bench/save_stages.py --repeat 3` (`run-k9gh3yv6`). Lưu mới 737 / 1.898 / 748 ms, chưa tái hiện 6.418 ms. Trong chín lần lưu kể cả ghi đè, đóng gói 338–734 ms, sync đĩa 285–3.267 ms, xác minh manifest 1,2–1,8 ms. Ghi đè đầu tiên mất 4.805 ms, riêng lịch sử 3.855 ms. Ghi đè sau đó có lần mất 4.349 ms, riêng sync 3.267 ms. SHA-256 khớp 1.920 lượt thẻ. Giữ cả sync lẫn lịch sử để bảo vệ dữ liệu. Không suy ngược nguyên nhân của lượt 6.418 ms từ bài khác.
+
 ## R8 · Kiểm tra sát giới hạn bằng dữ liệu thực truyền
 
 Windows, `cargo test --offline --locked --manifest-path src-tauri/Cargo.toml -- --include-ignored --test-threads=2` đạt 127/127. Các bài tốn dung lượng chạy khi có `--include-ignored`, dùng thư mục tạm riêng tự hủy.
