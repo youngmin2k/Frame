@@ -7,6 +7,8 @@
 
 - **Media.** Đưa bộ hẹn giờ, hàng đợi, theo dõi hiển thị, xử lý khung hình web, phát nhóm và thu hồi tài nguyên vào `media-lifecycle.js`. Giữ logic phát, giới hạn và thời gian chờ. 11 ca kiểm thử video trước và sau, gồm đóng bitmap trả muộn mà không vẽ sau khi bỏ thẻ. 62 ca JS qua. Chạy native `--cases 100 mixed 1080p 4k --lifetime-cycles 1` (`run-2v731exj`). Cả 20 clip qua hover, mute, pause, seek 80% và loop. Sau 1,5 giây đóng, các bộ đếm ứng dụng về 0 trừ một WebGL dùng chung ở board hỗn hợp. Nhóm 1080p khởi động 1.512 ms, rơi 0/1.208 khung, trùng lúc phiên đo dài cũng phát 16 video. Nhóm 4K khởi động 151 ms, rơi 1/310. Cần đối chứng khi chạy riêng.
 
+- **Chọn và biến đổi.** Năm kiểm thử trước và sau khi tách `selection-transforms.js` xác minh thứ tự layer, phân bố nhóm có khóa, kéo cạnh note, scale nhiều thẻ và resize Section mà không dàn lại thẻ. Bộ kiểm thử video dùng trực tiếp hàm chọn mới. Chạy `--cases 100 mixed` (`run-j4gc4_fl`) đạt các ca quét chọn, nhóm, layout, Section, 5 tab và SHA-256 đủ 228 thẻ. Pan/zoom p95 tối đa 17,5 ms. Save lần lượt 20,9 ms và 34,5 ms. Có phiên đo video đang chạy.
+
 ## R4 · Bản chia sẻ
 
 - Chạy `python -B scripts/bench/share_offline.py --large` trên Windows, thư mục thử `offline-wgjt04vi`. Hai tiến trình Tauri dùng profile riêng. Tải JPEG qua máy chủ HTTP kiểm thử, đóng máy chủ, chuyển profile, cache WebView2 và dữ liệu tạm cũ ra khỏi vị trí gốc. Thay đường mở nguồn bằng bản chia sẻ và buộc HTTP bên ngoài ứng dụng của WebView2 đi qua proxy cục bộ không phục vụ. Không thay cấu hình mạng Windows. Chưa thử gửi sang máy vật lý khác hoặc rút mạng của cả hệ điều hành.

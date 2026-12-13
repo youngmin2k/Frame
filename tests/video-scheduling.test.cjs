@@ -15,8 +15,7 @@ function fragment(start, end) {
   return renderer.slice(from, to);
 }
 const source = [
-  fragment('function sameSelection(', 'function moveSelectionLayer('),
-  fragment('function layoutKey(', 'function groupedReferences('),
+  fs.readFileSync(path.join(__dirname, '../selection-transforms.js'), 'utf8'),
   fragment('function removeAutoLayout(', 'function autoLayoutCardBox('),
   fs.readFileSync(path.join(__dirname, '../media-lifecycle.js'), 'utf8'),
   'Object.assign(globalThis, createMediaLifecycle({ board, api }));',
@@ -53,7 +52,7 @@ function harness() {
   const ctx = {
     board: {}, document, window: new EventTarget(), gesture: null,
     imageViewport: { invalidate: noop }, layoutGapDrag: null, cancelPendingAutoLayout: noop,
-    organization: { hasSection: () => true, invalidate: noop }, selectedSections: new Set(),
+    organization: { hasSection: () => true, invalidate: noop }, selectedSections: new Set(), selectedSection: null,
     noteColorPreview: null, refreshNotePickers: noop, orbitItem: null, adjustOpen: false,
     renderSelectionFrame: noop, refreshShelfOptions: noop, refreshStatus: noop,
     historyState: noop, changed: noop,
