@@ -93,6 +93,39 @@ fn check_assets(data: &Value, folder: &Path, expected: &Value, sources: [&Path; 
     assert_eq!(&actual, expected);
 }
 
+fn drive_scene(clip: &Path, image: &Path, label: &str) -> Value {
+    let mut board = scene(clip, label);
+    board["elements"].as_array_mut().unwrap().push(json!({
+        "type":"image","path":image,"x":280,"y":34,"sectionId":"s",
+        "sourceUrl":"https://example.org/post/456"
+    }));
+    board["sections"] = json!([{"id":"s","name":"References","x":-60,"y":10,"w":700,"h":400}]);
+    board
+}
+
+fn test_media(root: &Path) -> (PathBuf, PathBuf, HashSet<PathBuf>) {
+    let clip = root.join("clip.mp4");
+    let image = root.join("reference.png");
+    fs::write(&clip, MEDIA).unwrap();
+    image::RgbaImage::from_pixel(7, 5, image::Rgba([24, 80, 191, 170]))
+        .save(&image)
+        .unwrap();
+    let allowed = HashSet::from([clip.clone(), image.clone()]);
+    (clip, image, allowed)
+}
+
+fn use_extracted_assets(board: &mut Value, folder: &Path) -> HashSet<PathBuf> {
+    [0, 2]
+        .into_iter()
+        .map(|index| {
+            let item = &mut board["elements"][index]["path"];
+            let path = folder.join(item.as_str().unwrap());
+            *item = json!(path);
+            path
+        })
+        .collect()
+}
+
 #[test]
 #[ignore = "briefly assigns a free Windows drive letter to an isolated temporary directory"]
 fn disconnected_drive_preserves_board_and_recovers_edits() {
@@ -108,25 +141,11 @@ fn disconnected_drive_preserves_board_and_recovers_edits() {
         fs::create_dir(path).unwrap();
     }
     let profile = root.join("profile");
-    let clip = root.join("clip.mp4");
-    let image = root.join("reference.png");
-    fs::write(&clip, MEDIA).unwrap();
-    image::RgbaImage::from_pixel(7, 5, image::Rgba([24, 80, 191, 170]))
-        .save(&image)
-        .unwrap();
-    let make_scene = |label: &str| {
-        let mut board = scene(&clip, label);
-        board["elements"].as_array_mut().unwrap().push(json!({
-            "type":"image","path":image,"x":280,"y":34,"sectionId":"s",
-            "sourceUrl":"https://example.org/post/456"
-        }));
-        board["sections"] = json!([{"id":"s","name":"References","x":-60,"y":10,"w":700,"h":400}]);
-        board
-    };
+    let (clip, image, originals) = test_media(root);
+    let make_scene = |label| drive_scene(&clip, &image, label);
     let filename = "references.frame";
     let initial = volume.join(filename);
     let replacement = other.join(filename);
-    let originals = HashSet::from([clip.clone(), image.clone()]);
     board_bundle::save(&initial, make_scene("original"), &originals).unwrap();
     board_bundle::save(&replacement, make_scene("different volume"), &originals).unwrap();
     let initial_hash = Sha256::digest(fs::read(&initial).unwrap());
@@ -144,12 +163,7 @@ fn disconnected_drive_preserves_board_and_recovers_edits() {
     let (mut edit, lease) = cache.open(&target, root, Allowed::default()).unwrap();
     let (lease, media) = lease.unwrap();
     edit["elements"][1]["path"] = json!("editing while offline");
-    let mut permitted = HashSet::new();
-    for index in [0, 2] {
-        let path = media.join(edit["elements"][index]["path"].as_str().unwrap());
-        edit["elements"][index]["path"] = json!(path);
-        permitted.insert(path);
-    }
+    let permitted = use_extracted_assets(&mut edit, &media);
     let draft = Recovery::new(&profile).unwrap();
     draft.write(edit.clone(), "References", &permitted).unwrap();
     let staged = board_bundle::stage(&target, edit.clone(), &permitted).unwrap();
@@ -184,12 +198,7 @@ fn disconnected_drive_preserves_board_and_recovers_edits() {
     let (mut restored, folder) = recovery.restore(id, root).unwrap();
     let final_scene = make_scene("editing while offline");
     check_assets(&restored, &folder, &final_scene, [&clip, &image]);
-    let mut local_assets = HashSet::new();
-    for index in [0, 2] {
-        let path = folder.join(restored["elements"][index]["path"].as_str().unwrap());
-        restored["elements"][index]["path"] = json!(path);
-        local_assets.insert(path);
-    }
+    let local_assets = use_extracted_assets(&mut restored, &folder);
     let copy = root.join("local-copy.frame");
     assert!(matches!(
         save(&profile, &copy, None, restored, &local_assets).unwrap(),
@@ -244,4 +253,108 @@ fn disconnected_drive_preserves_board_and_recovers_edits() {
     cache.release(lease).unwrap();
     drive.unmount().unwrap();
     assert!(DriveLetter::unused(&drive.name));
+}
+
+#[test]
+#[ignore = "requires the disposable GitHub-hosted Windows VHD fixture"]
+fn detached_vhd_preserves_board_and_recovers_edits() {
+    fn wait_for(folder: &Path, name: &str) {
+        let deadline = Instant::now() + Duration::from_secs(75);
+        while !folder.join(name).is_file() {
+            assert!(Instant::now() < deadline, "host did not signal {name}");
+            std::thread::sleep(Duration::from_millis(30));
+        }
+    }
+
+    assert_eq!(
+        std::env::var("RUNNER_ENVIRONMENT").as_deref(),
+        Ok("github-hosted")
+    );
+    let root = PathBuf::from(std::env::var_os("FRAME_TEST_VHD_QA").unwrap());
+    let volume = PathBuf::from(std::env::var_os("FRAME_TEST_VHD_VOLUME").unwrap());
+    assert!(root.is_absolute() && volume.is_absolute() && volume.parent().is_none());
+    let marker = fs::read(root.join("fixture-id")).unwrap();
+    assert_eq!(fs::read(volume.join("fixture-id")).unwrap(), marker);
+    let profile = root.join("profile");
+    let board = volume.join("board.frame");
+    assert!(!board.exists(), "the VHD must contain no existing board");
+    let (clip, image, originals) = test_media(&root);
+    let initial = drive_scene(&clip, &image, "original VHD board");
+    board_bundle::save(&board, initial.clone(), &originals).unwrap();
+    let digest = Sha256::digest(fs::read(&board).unwrap());
+    let revision_before = revision(&board).unwrap().unwrap();
+
+    let mut library = Library::new(&profile);
+    library.set_root(&volume).unwrap();
+    library.scan().unwrap();
+    assert_eq!(library.locate(&board, 2).unwrap(), revision_before);
+    let cache = PackageCache::default();
+    let (mut edited, lease) = cache.open(&board, &root, Allowed::default()).unwrap();
+    let (lease, directory) = lease.unwrap();
+    let label = "continue editing while detached";
+    edited["elements"][1]["path"] = json!(label);
+    let allowed = use_extracted_assets(&mut edited, &directory);
+    let draft = Recovery::new(&profile).unwrap();
+    draft.write(edited.clone(), "VHD draft", &allowed).unwrap();
+    let staged = board_bundle::stage(&board, edited.clone(), &allowed).unwrap();
+    let pending = volume.join(staged.path().file_name().unwrap());
+    assert!(pending.is_file());
+    fs::write(root.join("stage-ready"), []).unwrap();
+    wait_for(&root, "volume-offline");
+    assert!(!volume.is_dir());
+    assert!(!matches!(
+        commit(&profile, &board, Some(&revision_before), staged),
+        Ok(Outcome::Saved(..))
+    ));
+    assert!(library.scan().is_err() && library.locate(&board, 2).is_err());
+
+    drop(draft);
+    let recovery = Recovery::new(&profile).unwrap();
+    let entries = recovery.list().unwrap();
+    assert_eq!(entries.len(), 1);
+    let id = Uuid::parse_str(entries[0]["id"].as_str().unwrap()).unwrap();
+    let (mut restored, directory) = recovery.restore(id, &root).unwrap();
+    let edited_reference = drive_scene(&clip, &image, label);
+    check_assets(&restored, &directory, &edited_reference, [&clip, &image]);
+    let recovered_assets = use_extracted_assets(&mut restored, &directory);
+    let copy = root.join("detached-copy.frame");
+    assert!(matches!(
+        save(&profile, &copy, None, restored, &recovered_assets).unwrap(),
+        Outcome::Saved(_, None)
+    ));
+    let (reopened, folder) = board_bundle::open(&copy, &root).unwrap();
+    check_assets(
+        &reopened,
+        &folder.unwrap(),
+        &edited_reference,
+        [&clip, &image],
+    );
+    fs::write(root.join("local-copy-ready"), []).unwrap();
+    wait_for(&root, "volume-online");
+    assert_eq!(fs::read(volume.join("fixture-id")).unwrap(), marker);
+    assert_eq!(Sha256::digest(fs::read(&board).unwrap()), digest);
+    let staging_survived = pending.is_file();
+    let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+    println!("VHD original SHA-256 {hex}, staging file after reconnect: {staging_survived}");
+    if staging_survived {
+        fs::remove_file(pending).unwrap();
+    }
+    library.scan().unwrap();
+    assert_eq!(library.locate(&board, 2).unwrap(), revision_before);
+    let revision_after =
+        match save(&profile, &board, Some(&revision_before), edited, &allowed).unwrap() {
+            Outcome::Saved(revision, None) => revision,
+            _ => panic!("VHD save after reconnect failed"),
+        };
+    library.scan().unwrap();
+    assert_eq!(library.locate(&board, 2).unwrap(), revision_after);
+    let (saved, folder) = board_bundle::open(&board, &root).unwrap();
+    check_assets(&saved, &folder.unwrap(), &edited_reference, [&clip, &image]);
+    let mut history = Versions::open(&profile).unwrap();
+    let versions = history.info(&board, "version-list", &Value::Null).unwrap();
+    let old = versions["versions"][0]["id"].as_str().unwrap();
+    let (restored, folder) = history.restore(&board, old, &root).unwrap();
+    check_assets(&restored, &folder, &initial, [&clip, &image]);
+    recovery.discard(id).unwrap();
+    cache.release(lease).unwrap();
 }
