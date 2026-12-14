@@ -1,5 +1,23 @@
 # R7 · Đánh giá tìm ảnh trên máy
 
+## Đối chiếu TinyCLIP với hai cách tìm ảnh hiện tại
+
+Ngày 14/12/2026, dùng hai tập 90 ảnh The Met đã định danh. Kiểm tra lại quyền public domain, tác giả và nhan đề. 41 tệp JPEG có SHA-256 mới. Dùng cùng lượt dữ liệu cho cả ba phương pháp và kiểm tra hai tập không có ảnh trùng hash. Chọn ngưỡng trên tập hiệu chỉnh trước khi tính điểm trên tập đánh giá. Giữ yêu cầu tối thiểu 45/90 ảnh mẫu có ít nhất một ảnh cùng nhãn trong kết quả sau lọc.
+
+| 90 truy vấn đánh giá | Frame | MobileNetV2 | TinyCLIP |
+|---|---:|---:|---:|
+| P@10 ảnh khác cùng nhãn, trước lọc | 26,78% | 50,78% | 54,89% |
+| Gợi ý khi thư viện không có cùng nhãn, sau lọc | 2/90 | 2/90 | 2/90 |
+| Có ít nhất một ảnh khác cùng nhãn, sau lọc | 2/90 | 8/90 | 9/90 |
+| Tìm lại đúng ảnh nguồn sau crop và lọc | 4/90 | 71/90 | 46/90 |
+| Tìm lại đúng ảnh nguồn sau đổi màu và lọc | 90/90 | 86/90 | 48/90 |
+
+TinyCLIP tăng P@10 trước lọc. Khi áp dụng ngưỡng 0,10676, model vẫn hụt yêu cầu tìm ảnh cùng chủ đề và làm giảm khả năng tìm lại ảnh đổi màu. Giữ thử nghiệm ngoài ứng dụng.
+
+TinyCLIP dùng [trọng số MIT của tác giả](https://huggingface.co/wkcn/TinyCLIP-ViT-8M-16-Text-3M-YFCC15M) và [bản ONNX uint8 đã chốt revision](https://huggingface.co/onnx-community/TinyCLIP-ViT-8M-16-Text-3M-YFCC15M-ONNX/tree/9463a9c508a344c837ffefe9d724f3827bf2dc79). Xác minh SHA-256 trước khi lấy riêng nhánh ảnh. Nhánh này chiếm 8.925.132 byte. ONNX Runtime CPU khởi tạo được bản uint8. Bản int8 đầy đủ không chạy được toán tử ConvInteger trên runtime đã thử. Với 10.000 lượt ở hai luồng CPU, bản uint8 có trung vị 9,518 ms, p95 10,779 ms và 190,3 giây CPU. Tăng 24,44 MiB khi nạp phiên trước khi đọc ảnh. Trung vị RAM hai nửa của lượt suy luận giữ nguyên ở độ chính xác đo. Vector 512 chiều ước tính 52.800.000 byte cho 50.000 mục gồm SHA-256. Chưa đo trực tiếp thao tác đọc và ghi chỉ mục TinyCLIP.
+
+Lệnh `python -B scripts/bench/tinyclip_search.py --download --met out/bench/met-credits-2.jsonl --mobilenet out/visual-eval/net.onnx --credits out/bench/met-tinyclip.jsonl`. Tệp credits mới có SHA-256 `6c89081a56d4e0d4071f1c03f9174f534a8300f5d18d2245600e43f0e7c7f8fb`. Tập dùng trong bảng chấm ẩn tên cũ vẫn giữ thứ tự và khóa chấm ban đầu. Chưa có điểm từ người dùng.
+
 ## Dung lượng và truy vấn 50.000 vector ngày 14/12/2026
 
 Chạy [vector_index.py](../scripts/bench/README.md#offline-retrieval-measurements) trên Windows x64, i7-14700KF, ONNX Runtime 1.23.2, hai luồng CPU. Bộ ảnh Flowers có 500 ảnh nguồn, mỗi ảnh lấy 100 vùng cắt khác vị trí. Giữ ảnh nguồn đã giải mã trong RAM. Dùng 50.000 mẫu để đo tải. Không coi các vùng cắt là 50.000 ảnh độc lập khi đánh giá chất lượng.

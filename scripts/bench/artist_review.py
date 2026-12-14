@@ -63,13 +63,13 @@ def score(cases, choices):
     return dict(queries=len(cases), p10={k: v/(10*len(cases)) for k, v in hits.items()}, details=details)
 
 
-def collect(path, refresh):
+def collect(path, refresh, split=1):
     from art_search import fetch, LABELS
     records = [json.loads(line) for line in path.read_text(encoding="utf8").splitlines()]
-    records = [r for r in records if r["split"] == 1]
+    records = [r for r in records if r["split"] == split]
     if (Counter(r["label"] for r in records) != Counter({label: 15 for label in LABELS})
             or len({r["sha256"] for r in records}) != 90):
-        raise ValueError("Expected the held-out Met split with 90 unique works")
+        raise ValueError("Expected a Met split with 90 unique works")
     images = []
     for i, record in enumerate(records):
         identity = record["id"]
