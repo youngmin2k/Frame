@@ -119,10 +119,78 @@ def instrument(home, replace):
     renderer.write_text(source, encoding="utf8")
 
 
+def instrument_overview(home, replace):
+    """Measure worker, IPC and paint times without changing the app build."""
+    main = home / "src-tauri/src/main.rs"
+    source = main.read_text(encoding="utf8")
+    source = replace(source, "overview::atlas(&paths, || job.check()).map(tauri::ipc::Response::new)",
+                     """let started = std::time::Instant::now();
+        let mut bytes = overview::atlas(&paths, || job.check())?;
+        bytes.extend_from_slice(&(started.elapsed().as_secs_f64() * 1000.).to_le_bytes());
+        Ok::<_, String>(tauri::ipc::Response::new(bytes))""")
+    main.write_text(source, encoding="utf8")
+
+    overview = home / "out/ui/image-overview.js"
+    source = overview.read_text(encoding="utf8")
+    source = replace(source, "  let nativeJobs = 0;",
+                     """  let nativeJobs = 0;
+  let running = 0;
+  const profile = window.benchOverview = {
+    batches: 0, foregroundBatches: 0, cards: 0, peakActive: 0, queuedMs: 0, nativeMs: 0, ipcMs: 0,
+    atlasMs: 0, paints: 0, paintMs: 0, longestPaintMs: 0
+  };""")
+    source = replace(source, "    lastPaint = time || 0;",
+                     """    const paintStart = performance.now();
+    lastPaint = time || 0;""")
+    source = replace(source, "  }\n\n  async function decode(item, entry)",
+                     """    const elapsed = performance.now() - paintStart;
+    profile.paints++;
+    profile.paintMs += elapsed;
+    profile.longestPaintMs = Math.max(profile.longestPaintMs, elapsed);
+  }
+
+  async function decode(item, entry)""")
+    source = replace(source, "      const bytes = await frameJobs.run(() => {",
+                     """      const queued = performance.now();
+      const bytes = await frameJobs.run(async () => {""")
+    source = replace(source, "        return window.frame.overviewImages(batch.map(([item]) => item.path), nativeScope.signal);",
+                     """        const started = performance.now();
+        profile.queuedMs += started - queued;
+        if (document.hasFocus()) profile.foregroundBatches++;
+        profile.peakActive = Math.max(profile.peakActive, ++running);
+        try {
+          const bytes = await window.frame.overviewImages(batch.map(([item]) => item.path), nativeScope.signal);
+          const native = new DataView(bytes).getFloat64(bytes.byteLength - 8, true);
+          profile.batches++;
+          profile.cards += batch.length;
+          profile.nativeMs += native;
+          profile.ipcMs += Math.max(0, performance.now() - started - native);
+          return bytes;
+        } finally { running--; }""")
+    source = replace(source, "      const offset = 8 * batch.length;",
+                     """      const atlasStart = performance.now();
+      const offset = 8 * batch.length;""")
+    source = replace(source, "new Uint8ClampedArray(bytes, offset)",
+                     "new Uint8ClampedArray(bytes, offset, bytes.byteLength - offset - 8)")
+    source = replace(source, "      dimensions = new Uint32Array(bytes, 0, 2 * batch.length);",
+                     """      dimensions = new Uint32Array(bytes, 0, 2 * batch.length);
+      profile.atlasMs += performance.now() - atlasStart;""")
+    overview.write_text(source, encoding="utf8")
+
+    renderer = home / "out/ui/renderer.js"
+    source = renderer.read_text(encoding="utf8")
+    source = replace(source, "        const painted = now() - start;",
+                     """        const painted = now() - start;
+        await log('overviewProfile', { ...window.benchOverview, threads: navigator.hardwareConcurrency });""")
+    renderer.write_text(source, encoding="utf8")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repeat", type=int, default=3)
     parser.add_argument("--cases", nargs="+", choices=("1000", "5000", "10000"), default=["10000"])
+    parser.add_argument("--profile-overview", action="store_true",
+                        help="Also time native JPEG jobs and overview painting in the probe build")
     parser.set_defaults(fit_all=True, soak_minutes=0, overlay=False, lifetime_cycles=0, timeout=300)
     args = parser.parse_args()
     if os.name != "nt" or args.repeat < 1:
@@ -135,6 +203,8 @@ def main():
     print("Output:", home, flush=True)
     run.prepare(home)
     instrument(home, run.replace_once)
+    if args.profile_overview:
+        instrument_overview(home, run.replace_once)
     run.build(home)
     (home / "temp").mkdir()
     (home / "outside.jpg").write_bytes(run.jpeg(10001))

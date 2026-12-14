@@ -6,11 +6,14 @@ const { readFileSync } = require('node:fs');
 const createBudget = vm.runInNewContext(readFileSync(require('node:path').join(__dirname, '../background-work.js'), 'utf8') + '\ncreateWorkBudget');
 
 test('only large overview batches can burst, subject to CPU, visibility and interaction', async () => {
-  for (const [threads, overview, interacting, expected] of [
-    [28, true, false, 8], [16, false, false, 4], [8, true, false, 2], [28, true, true, 1],
+  for (const [threads, overview, interacting, focused, expected] of [
+    [28, true, false, false, 8], [16, false, false, false, 4],
+    [8, true, false, false, 2], [28, true, true, false, 1],
+    [4, true, false, false, 2], [4, true, false, true, 3], [4, true, true, true, 1],
+    [4, false, false, false, 1], [2, true, false, false, 1],
   ]) {
     let hidden = true, started = 0;
-    const jobs = createBudget({ threads, hidden: () => hidden, focused: () => false, now: () => 10,
+    const jobs = createBudget({ threads, hidden: () => hidden, focused: () => focused, now: () => 10,
       delay: () => 0, cancel: () => {} });
     const hold = Promise.withResolvers();
     const work = Array.from({length: 12}, () => jobs.run(() => { started++; return hold.promise; }, 1, { overview }));

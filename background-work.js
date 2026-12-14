@@ -4,9 +4,18 @@
 // settlement. Callers also validate the card/source before applying a result.
 function createWorkBudget({ hidden, focused, now, threads, delay, cancel }) {
   const capacity = Math.min(6, Math.max(2, Math.floor(threads / 2)));
-  const overviewCapacity = threads >= 16 ? 8 : 0;
   let active = 0, timer, busyUntil = 0, epoch = 0;
   const queues = [[], [], []];
+
+  function idleLimit(rank, overview) {
+    const foreground = focused();
+    const background = rank === 2 ? 1 : Math.max(1, capacity - 2);
+    if (!overview || threads < 4) return foreground ? capacity : background;
+    if (threads >= 16) return 8;
+    // Keep the pending batches moving when Frame is visible alongside
+    // another app. Leave more headroom when that app has keyboard focus.
+    return foreground ? Math.min(6, capacity + 1) : Math.max(2, background);
+  }
 
   function drain() {
     cancel(timer);
@@ -16,8 +25,7 @@ function createWorkBudget({ hidden, focused, now, threads, delay, cancel }) {
       // A burst of small local JPEGs can use more cores while the visible
       // canvas is idle. Keep the same hidden and gesture limits for all jobs.
       const limit = rank === 0 ? capacity : hidden() ? 0 : busyUntil > now() ? 1 :
-        queues[rank][0].overview && overviewCapacity ? overviewCapacity :
-        focused() ? capacity : rank === 2 ? 1 : Math.max(1, capacity - 2);
+        idleLimit(rank, queues[rank][0].overview);
       if (active >= limit) {
         if (busyUntil > now() && !hidden()) timer = delay(drain, busyUntil - now() + 1);
         return;

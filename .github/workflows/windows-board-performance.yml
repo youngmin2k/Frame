@@ -27,7 +27,7 @@ jobs:
           Get-PSDrive -PSProvider FileSystem | Select-Object Name,Free,Used | Format-Table
           python -m pip install psutil==7.2.2
       - name: Verify cold and warm opens, fit-to-view and save safety
-        run: python -B scripts/bench/open_stages.py --cases 1000 5000 10000 --repeat 3
+        run: python -B scripts/bench/open_stages.py --cases 1000 5000 10000 --repeat 3 --profile-overview
       - uses: actions/upload-artifact@v4
         if: always()
         with:

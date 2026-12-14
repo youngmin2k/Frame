@@ -349,6 +349,20 @@ Ubuntu offline qua kiểm tra media tại `4c850be` sau khi thêm nguồn HTTP l
 - Ở 10.000 JPEG, cả ba lượt thử Save sớm đều có 0 lệnh ghi và sau đó đủ 10.000 thẻ. Qua lưu và đối chiếu SHA-256 của 48.000 ảnh trong 9 lượt. Đỉnh private bytes của cây tiến trình cho ba cỡ lần lượt 205,9, 343,0 và 463,2 MiB.
 - Mốc Fit All đủ pixel trên VM chậm hơn mục tiêu 2 giây. Cột pan và zoom đo trong vùng nhìn ban đầu. Các lượt pan khi lớp tổng quan đang dựng ghi riêng trong log `overview`. Hyper-V Video chưa kiểm chứng được GPU tích hợp vật lý.
 
+### Điều phối Fit All khi ít luồng CPU
+
+Lặp bộ 10.000 JPEG trên i7-14700KF, mỗi cấu hình ba lượt với profile mới và mở lại cùng gói. Gắn tiến trình đo vào bốn bộ xử lý logic và đặt ngân sách hàng đợi của bản đo ở bốn luồng. Các lô được đo khi WebView hiện nhưng thiếu focus. Đây là phép đối chứng cục bộ trên cùng máy với cùng fixture và không xóa cache hệ điều hành.
+
+| Cấu hình | Số lô đồng thời | Fit All đủ pixel, trung vị / chậm nhất | Thời gian xử lý native cộng theo lô, trung vị | Pan / zoom p95 xấu nhất ở Fit All |
+|---|---:|---:|---:|---:|
+| Trước thay đổi | 1 | 5.590 / 5.692 ms | 4.412 ms | 17,0 / 16,9 ms |
+| Nới hàng đợi JPEG nhỏ | 2 | 2.823 / 3.026 ms | 4.389 ms | 16,9 / 16,9 ms |
+| Thêm thu nhỏ RGB theo hàng liên tục | 2 | 2.638 / 2.639 ms | 3.897 ms | 17,0 / 16,8 ms |
+
+- Giảm 52,8% trung vị Fit All. Mốc ảnh nguyên bản đầu tiên trong scene đầy đủ ở cả ba cấu hình vẫn khoảng 2,8 giây. Cả 9 lượt kiểm tra 10.000 SHA-256, từ chối Save/Save As khi đang mở một phần, kiểm tra hit target sau pan/zoom và trả đúng kích thước JPEG nguồn khi chọn để zoom vào.
+- Đường RGB giữ cùng giá trị RGBA của tile 32 × 32 so với bộ lọc cũ. Đối chiếu ảnh cạnh lẻ, ảnh đúng kích thước tile và ảnh có chiều rộng lớn. Giữ kiểm tra ICC, giới hạn ảnh và đường giải mã gốc. Bản thử với giải mã JPEG thu nhỏ ngay trong decoder cho sai số trung bình 18,25 trên thang RGB 255 ở nhóm ảnh mẫu 320 × 180, nên loại.
+- Với bốn luồng CPU, canvas hiện nhưng thiếu focus chạy hai lô JPEG nhỏ. Canvas có focus được chạy tối đa ba. Khi đang kéo hay zoom, ngưỡng khởi động lại là một lô. Kiểm thử JS cũng kiểm tra canvas ẩn, ưu tiên tác vụ và tác vụ thường không dùng hạn mức JPEG.
+
 ### Sau điều chỉnh Fit All
 
 - Chạy lại 3 lượt trên 10.000 JPEG (`open-gabqpdt6`). Máy báo 28 luồng. Cho phép tối đa 8 lô JPEG nhỏ đồng thời khi có từ 8.192 thẻ trong lớp tổng quan, từ 16 luồng và từng ảnh trong lô không quá 256 KiB. Giữ giới hạn khi cửa sổ ẩn hoặc đang kéo, zoom. Không tăng số lô cho các tác vụ khác. Mỗi lượt có 9.890 ảnh dùng đường giải mã native.
