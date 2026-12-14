@@ -5,6 +5,9 @@ use sha2::{Digest, Sha256};
 use std::{io::Read, process::Command};
 use winreg::{RegKey, enums::HKEY_LOCAL_MACHINE};
 
+#[path = "board_save_cloud_placeholder_tests.rs"]
+mod placeholder;
+
 #[derive(Serialize, Deserialize, Debug, PartialEq, Eq)]
 struct Marker {
     machine: String,

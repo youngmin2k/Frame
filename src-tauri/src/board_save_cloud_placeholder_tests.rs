@@ -1,0 +1,384 @@
+//! An opt-in Windows Cloud Files provider for disposable, online-only boards.
+use super::*;
+use std::{
+    ptr,
+    sync::atomic::{AtomicBool, AtomicUsize, Ordering},
+};
+use windows::{
+    Win32::{
+        Foundation::{STATUS_CLOUD_FILE_NETWORK_UNAVAILABLE, STATUS_SUCCESS},
+        Storage::{
+            CloudFilters::*,
+            FileSystem::{FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_OFFLINE, GetFileAttributesW},
+        },
+    },
+    core::{GUID, HSTRING, PCWSTR, w},
+};
+
+struct Delivery {
+    archives: [Vec<u8>; 2],
+    online: AtomicBool,
+    completed: AtomicUsize,
+    unavailable: AtomicUsize,
+}
+
+unsafe extern "system" fn fetch(
+    info: *const CF_CALLBACK_INFO,
+    params: *const CF_CALLBACK_PARAMETERS,
+) {
+    // Cloud Files supplies valid structures for the registered FETCH_DATA callback.
+    let info = unsafe { &*info };
+    let request = unsafe { (*params).Anonymous.FetchData };
+    let delivery = unsafe { &*info.CallbackContext.cast::<Delivery>() };
+    let payload = if delivery.online.load(Ordering::SeqCst) && info.FileIdentityLength == 1 {
+        let index = usize::from(unsafe { *info.FileIdentity.cast::<u8>() });
+        delivery.archives.get(index).and_then(|bytes| {
+            let from = usize::try_from(request.RequiredFileOffset).ok()?;
+            let size = usize::try_from(request.RequiredLength).ok()?;
+            bytes.get(from..from.checked_add(size)?.min(bytes.len()))
+        })
+    } else {
+        None
+    };
+    let operation = CF_OPERATION_INFO {
+        StructSize: size_of::<CF_OPERATION_INFO>() as u32,
+        Type: CF_OPERATION_TYPE_TRANSFER_DATA,
+        ConnectionKey: info.ConnectionKey,
+        TransferKey: info.TransferKey,
+        RequestKey: info.RequestKey,
+        ..Default::default()
+    };
+    let mut data = CF_OPERATION_PARAMETERS {
+        ParamSize: (std::mem::offset_of!(CF_OPERATION_PARAMETERS, Anonymous)
+            + size_of::<CF_OPERATION_PARAMETERS_0_0>()) as u32,
+        Anonymous: CF_OPERATION_PARAMETERS_0 {
+            TransferData: CF_OPERATION_PARAMETERS_0_0 {
+                Flags: CF_OPERATION_TRANSFER_DATA_FLAG_NONE,
+                CompletionStatus: if payload.is_some() {
+                    STATUS_SUCCESS
+                } else {
+                    STATUS_CLOUD_FILE_NETWORK_UNAVAILABLE
+                },
+                Buffer: payload.map_or(ptr::null(), |bytes| bytes.as_ptr().cast()),
+                Offset: request.RequiredFileOffset,
+                Length: payload.map_or(request.RequiredLength, |bytes| bytes.len() as i64),
+            },
+        },
+    };
+    match unsafe { CfExecute(&operation, &mut data) } {
+        Ok(()) if payload.is_some() => {
+            delivery.completed.fetch_add(1, Ordering::SeqCst);
+        }
+        Ok(()) => {
+            delivery.unavailable.fetch_add(1, Ordering::SeqCst);
+        }
+        Err(error) => eprintln!("Cloud Files transfer failed: {error}"),
+    }
+}
+
+const CALLBACKS: [CF_CALLBACK_REGISTRATION; 2] = [
+    CF_CALLBACK_REGISTRATION {
+        Type: CF_CALLBACK_TYPE_FETCH_DATA,
+        Callback: Some(fetch),
+    },
+    CF_CALLBACK_REGISTRATION {
+        Type: CF_CALLBACK_TYPE_NONE,
+        Callback: None,
+    },
+];
+
+struct Provider {
+    root: HSTRING,
+    delivery: Option<Box<Delivery>>,
+    connection: Option<CF_CONNECTION_KEY>,
+}
+
+impl Provider {
+    fn register(path: &Path, archives: [Vec<u8>; 2]) -> Self {
+        fs::create_dir(path).unwrap();
+        let root = HSTRING::from(path.as_os_str());
+        let registration = CF_SYNC_REGISTRATION {
+            StructSize: size_of::<CF_SYNC_REGISTRATION>() as u32,
+            ProviderName: w!("Frame online-only QA"),
+            ProviderVersion: w!("1"),
+            ProviderId: GUID::from_u128(0xb3300892_4d7c_4d48_b1fc_300dd3ba0ad3),
+            ..Default::default()
+        };
+        let mut policies = CF_SYNC_POLICIES {
+            StructSize: size_of::<CF_SYNC_POLICIES>() as u32,
+            ..Default::default()
+        };
+        policies.Hydration.Primary = CF_HYDRATION_POLICY_FULL;
+        policies.Population.Primary = CF_POPULATION_POLICY_ALWAYS_FULL;
+        unsafe { CfRegisterSyncRoot(&root, &registration, &policies, CF_REGISTER_FLAG_NONE) }
+            .expect("Could not register the disposable Cloud Files folder");
+        let mut provider = Self {
+            root,
+            delivery: Some(Box::new(Delivery {
+                archives,
+                online: AtomicBool::new(true),
+                completed: AtomicUsize::new(0),
+                unavailable: AtomicUsize::new(0),
+            })),
+            connection: None,
+        };
+        let context = ptr::from_ref(provider.delivery()).cast();
+        provider.connection = Some(
+            unsafe {
+                CfConnectSyncRoot(
+                    &provider.root,
+                    CALLBACKS.as_ptr(),
+                    Some(context),
+                    CF_CONNECT_FLAG_NONE,
+                )
+            }
+            .expect("Could not connect the disposable Cloud Files provider"),
+        );
+        provider
+    }
+
+    fn delivery(&self) -> &Delivery {
+        self.delivery.as_deref().unwrap()
+    }
+
+    fn create(&self, name: &str, index: u8) {
+        let name = HSTRING::from(name);
+        let mut placeholder = CF_PLACEHOLDER_CREATE_INFO {
+            RelativeFileName: PCWSTR(name.as_ptr()),
+            FileIdentity: ptr::from_ref(&index).cast(),
+            FileIdentityLength: 1,
+            Flags: CF_PLACEHOLDER_CREATE_FLAG_MARK_IN_SYNC,
+            ..Default::default()
+        };
+        placeholder.FsMetadata.BasicInfo.FileAttributes = FILE_ATTRIBUTE_NORMAL.0;
+        placeholder.FsMetadata.FileSize = self.delivery().archives[index as usize].len() as i64;
+        unsafe {
+            CfCreatePlaceholders(
+                &self.root,
+                std::slice::from_mut(&mut placeholder),
+                CF_CREATE_FLAG_STOP_ON_ERROR,
+                None,
+            )
+        }
+        .unwrap();
+        placeholder.Result.ok().unwrap();
+    }
+
+    fn cleanup(&mut self) -> windows::core::Result<()> {
+        if let Some(connection) = self.connection {
+            unsafe { CfDisconnectSyncRoot(connection) }?;
+            self.connection = None;
+        }
+        if !self.root.is_empty() {
+            unsafe { CfUnregisterSyncRoot(&self.root) }?;
+            self.root = HSTRING::new();
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Provider {
+    fn drop(&mut self) {
+        if let Err(error) = self.cleanup() {
+            if self.connection.is_some() {
+                // A callback may still use the context if disconnection failed.
+                let _ = self.delivery.take().map(Box::leak);
+            }
+            eprintln!("Could not clean up the Cloud Files fixture: {error}");
+        }
+    }
+}
+
+fn online_only(path: &Path) -> bool {
+    let flags = unsafe { GetFileAttributesW(&HSTRING::from(path.as_os_str())) };
+    assert_ne!(flags, u32::MAX, "Missing placeholder");
+    flags & FILE_ATTRIBUTE_OFFLINE.0 != 0
+}
+
+fn dehydrate(path: &Path) {
+    let handle = unsafe {
+        CfOpenFileWithOplock(
+            &HSTRING::from(path.as_os_str()),
+            CF_OPEN_FILE_FLAG_WRITE_ACCESS | CF_OPEN_FILE_FLAG_EXCLUSIVE,
+        )
+    }
+    .unwrap();
+    let result = unsafe { CfDehydratePlaceholder(handle, 0, -1, CF_DEHYDRATE_FLAG_NONE, None) };
+    unsafe { CfCloseHandle(handle) };
+    result.unwrap();
+    assert!(online_only(path));
+}
+
+#[test]
+#[ignore = "registers a disposable NTFS Cloud Files sync root and provider"]
+fn online_only_cloud_revision_protects_local_and_remote_edits() {
+    const REMOTE_MEDIA: &[u8] = b"replacement clip from the other client";
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path();
+    let profile = root.join("profile");
+    let clip = root.join("clip.mp4");
+    fs::write(&clip, MEDIA).unwrap();
+    let allowed = HashSet::from([clip.clone()]);
+    let original = root.join("original.frame");
+    let remote = root.join("remote.frame");
+    let remote_clip = root.join("replacement").join("clip.mp4");
+    fs::create_dir(remote_clip.parent().unwrap()).unwrap();
+    fs::write(&remote_clip, REMOTE_MEDIA).unwrap();
+    board_bundle::save(&original, scene(&clip, "original"), &allowed).unwrap();
+    board_bundle::save(
+        &remote,
+        scene(&remote_clip, "remote edit"),
+        &HashSet::from([remote_clip]),
+    )
+    .unwrap();
+    let original_hash = digest(&original);
+    let remote_hash = digest(&remote);
+    let sync = root.join("online");
+    let mut provider = Provider::register(
+        &sync,
+        [fs::read(original).unwrap(), fs::read(remote).unwrap()],
+    );
+    assert!(crate::board_save::edit_revision::is_sync_folder(&sync));
+    let board = sync.join("shared.frame");
+    provider.create("shared.frame", 0);
+    assert!(online_only(&board));
+    assert_eq!(provider.delivery().completed.load(Ordering::SeqCst), 0);
+    let opened = opening_revision(&board).unwrap();
+    assert_eq!(opened.split_once('|').unwrap().1, original_hash);
+    let packages = PackageCache::default();
+    let paths = Allowed::default();
+    let (data, lease) = packages.open(&board, root, paths.clone()).unwrap();
+    let (lease, directory) = lease.unwrap();
+    assert!(ExpectedRevision::new(Some(&opened)).check(&board).unwrap());
+    assert_eq!(data["elements"][1]["path"], "original");
+    let clip = directory.join(data["elements"][0]["path"].as_str().unwrap());
+    assert_eq!(fs::read(&clip).unwrap(), MEDIA);
+    let allowed = HashSet::from([clip.clone()]);
+    fs::remove_file(root.join("clip.mp4")).unwrap();
+    assert!(!online_only(&board));
+    assert!(provider.delivery().completed.load(Ordering::SeqCst) > 0);
+
+    dehydrate(&board);
+    provider.delivery().online.store(false, Ordering::SeqCst);
+    let result = save(
+        &profile,
+        &board,
+        Some(&opened),
+        scene(&clip, "resumed"),
+        &allowed,
+    );
+    assert!(result.is_err(), "Do not replace an unavailable placeholder");
+    assert!(online_only(&board));
+    assert_eq!(fs::read_dir(&sync).unwrap().count(), 1);
+    provider.delivery().online.store(true, Ordering::SeqCst);
+    let opened = match save(
+        &profile,
+        &board,
+        Some(&opened),
+        scene(&clip, "resumed"),
+        &allowed,
+    )
+    .unwrap()
+    {
+        Outcome::Saved(revision, None) => revision,
+        _ => panic!("Could not resume saving the same hydrated version"),
+    };
+    check_copy(root, &board, "resumed");
+
+    // The provider delivers a newer version at the old path, with only metadata
+    // on disk. An unavailable provider must leave the old editing token stale.
+    let next = sync.join("newer.frame");
+    provider.create("newer.frame", 1);
+    fs::rename(next, &board).unwrap();
+    assert!(online_only(&board));
+    provider.delivery().online.store(false, Ordering::SeqCst);
+    let unavailable = opening_revision(&board).unwrap_err();
+    let interrupted = save(
+        &profile,
+        &board,
+        Some(&opened),
+        scene(&clip, "local edit"),
+        &allowed,
+    );
+    assert!(interrupted.is_err());
+    assert!(provider.delivery().unavailable.load(Ordering::SeqCst) > 0);
+    assert!(online_only(&board));
+    assert_eq!(fs::read_dir(&sync).unwrap().count(), 1);
+    let copy = root.join("local-copy.frame");
+    assert!(matches!(
+        save(&profile, &copy, None, scene(&clip, "local edit"), &allowed).unwrap(),
+        Outcome::Saved(_, None)
+    ));
+    check_copy(root, &copy, "local edit");
+
+    provider.delivery().online.store(true, Ordering::SeqCst);
+    assert!(matches!(
+        save(
+            &profile,
+            &board,
+            Some(&opened),
+            scene(&clip, "local edit"),
+            &allowed
+        )
+        .unwrap(),
+        Outcome::Conflict
+    ));
+    assert_eq!(digest(&board), remote_hash);
+    let latest = opening_revision(&board).unwrap();
+    assert_eq!(latest.split_once('|').unwrap().1, remote_hash);
+    let (data, replacement) = packages.open(&board, root, paths).unwrap();
+    let (replacement, directory) = replacement.unwrap();
+    assert_eq!(data["elements"][1]["path"], "remote edit");
+    let remote_clip = directory.join(data["elements"][0]["path"].as_str().unwrap());
+    assert_ne!(remote_clip, clip);
+    assert_eq!(fs::read(&remote_clip).unwrap(), REMOTE_MEDIA);
+    assert_eq!(fs::read(&clip).unwrap(), MEDIA);
+    assert!(matches!(
+        save(
+            &profile,
+            &board,
+            Some(&latest),
+            scene(&remote_clip, "merged"),
+            &HashSet::from([remote_clip])
+        )
+        .unwrap(),
+        Outcome::Saved(_, None)
+    ));
+    let (merged, folder) = board_bundle::open(&board, root).unwrap();
+    assert_eq!(merged["elements"][1]["path"], "merged");
+    assert_eq!(
+        fs::read(
+            folder
+                .unwrap()
+                .join(merged["elements"][0]["path"].as_str().unwrap())
+        )
+        .unwrap(),
+        REMOTE_MEDIA
+    );
+    packages.release(lease).unwrap();
+    packages.release(replacement).unwrap();
+    let mut history = Versions::open(&profile).unwrap();
+    let list = history.info(&board, "version-list", &Value::Null).unwrap();
+    let entries = list["versions"].as_array().unwrap();
+    let mut restored = std::collections::HashMap::new();
+    for entry in entries {
+        let (old, media) = history
+            .restore(&board, entry["id"].as_str().unwrap(), root)
+            .unwrap();
+        let note = old["elements"][1]["path"].as_str().unwrap().to_owned();
+        let bytes = fs::read(media.join(old["elements"][0]["path"].as_str().unwrap())).unwrap();
+        assert!(restored.insert(note, bytes).is_none());
+    }
+    assert_eq!(
+        restored,
+        std::collections::HashMap::from([
+            ("original".into(), MEDIA.to_vec()),
+            ("remote edit".into(), REMOTE_MEDIA.to_vec()),
+        ])
+    );
+    provider.cleanup().unwrap();
+    assert!(!crate::board_save::edit_revision::is_sync_folder(&sync));
+    println!(
+        "Offline open: {unavailable}. Original {original_hash}; remote {remote_hash}; verified copy and Versions."
+    );
+}
