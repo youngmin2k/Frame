@@ -166,7 +166,7 @@ fn disconnected_drive_preserves_board_and_recovers_edits() {
     let permitted = use_extracted_assets(&mut edit, &media);
     let draft = Recovery::new(&profile).unwrap();
     draft.write(edit.clone(), "References", &permitted).unwrap();
-    let staged = board_bundle::stage(&target, edit.clone(), &permitted).unwrap();
+    let staged = board_bundle::stage(&target, edit.clone(), &permitted, Some(&profile)).unwrap();
     let temporary = volume.join(staged.path().file_name().unwrap());
     assert!(temporary.is_file());
     drive.unmount().unwrap();
@@ -210,7 +210,7 @@ fn disconnected_drive_preserves_board_and_recovers_edits() {
     fs::rename(&hidden, &volume).unwrap();
     drive.mount(&volume);
     let new_target = target.with_file_name("new-board.frame");
-    let staged = board_bundle::stage(&new_target, edit.clone(), &permitted).unwrap();
+    let staged = board_bundle::stage(&new_target, edit.clone(), &permitted, Some(&profile)).unwrap();
     let new_temp = staged.path().to_path_buf();
     drive.unmount().unwrap();
     assert_eq!(drive.mount(&other).join(filename), target);
@@ -296,7 +296,7 @@ fn detached_vhd_preserves_board_and_recovers_edits() {
     let allowed = use_extracted_assets(&mut edited, &directory);
     let draft = Recovery::new(&profile).unwrap();
     draft.write(edited.clone(), "VHD draft", &allowed).unwrap();
-    let staged = board_bundle::stage(&board, edited.clone(), &allowed).unwrap();
+    let staged = board_bundle::stage(&board, edited.clone(), &allowed, Some(&profile)).unwrap();
     let pending = volume.join(staged.path().file_name().unwrap());
     assert!(pending.is_file());
     fs::write(root.join("stage-ready"), []).unwrap();
@@ -336,9 +336,6 @@ fn detached_vhd_preserves_board_and_recovers_edits() {
     let staging_survived = pending.is_file();
     let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
     println!("VHD original SHA-256 {hex}, staging file after reconnect: {staging_survived}");
-    if staging_survived {
-        fs::remove_file(pending).unwrap();
-    }
     library.scan().unwrap();
     assert_eq!(library.locate(&board, 2).unwrap(), revision_before);
     let revision_after =
@@ -346,6 +343,8 @@ fn detached_vhd_preserves_board_and_recovers_edits() {
             Outcome::Saved(revision, None) => revision,
             _ => panic!("VHD save after reconnect failed"),
         };
+    assert!(!pending.exists(), "save retry left an abandoned staging file");
+    println!("VHD save retry removed abandoned staging: {staging_survived}");
     library.scan().unwrap();
     assert_eq!(library.locate(&board, 2).unwrap(), revision_after);
     let (saved, folder) = board_bundle::open(&board, &root).unwrap();

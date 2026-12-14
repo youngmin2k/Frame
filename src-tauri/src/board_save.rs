@@ -8,25 +8,38 @@ use std::{
     io,
     path::{Path, PathBuf},
 };
-use tempfile::NamedTempFile;
+
+#[path = "board_save_staging.rs"]
+mod staging;
+pub(crate) use staging::StagedArchive;
+
+#[cfg(windows)]
+fn file_info(
+    file: &File,
+) -> windows::core::Result<windows::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION> {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::{
+        Foundation::HANDLE,
+        Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle},
+    };
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    unsafe { GetFileInformationByHandle(HANDLE(file.as_raw_handle()), &mut info) }?;
+    Ok(info)
+}
 
 #[cfg(windows)]
 fn identity(file: &File) -> Result<String, String> {
     use std::os::windows::io::AsRawHandle;
     use windows::Win32::{
         Foundation::HANDLE,
-        Storage::FileSystem::{
-            BY_HANDLE_FILE_INFORMATION, FILE_BASIC_INFO, FileBasicInfo, GetFileInformationByHandle,
-            GetFileInformationByHandleEx,
-        },
+        Storage::FileSystem::{FILE_BASIC_INFO, FileBasicInfo, GetFileInformationByHandleEx},
     };
+    let info = file_info(file).map_err(err)?;
     let handle = HANDLE(file.as_raw_handle());
-    let mut info = BY_HANDLE_FILE_INFORMATION::default();
     let mut basic = FILE_BASIC_INFO::default();
     // The file stays open for both calls. The index changes on atomic replacement,
     // even if an editor preserved the old size and modification time.
     unsafe {
-        GetFileInformationByHandle(handle, &mut info).map_err(err)?;
         GetFileInformationByHandleEx(
             handle,
             FileBasicInfo,
@@ -129,7 +142,7 @@ pub fn save(
     if revision(target)?.as_deref() != expected {
         return Ok(Outcome::Conflict);
     }
-    let staged = board_bundle::stage(target, data, allowed)?;
+    let staged = board_bundle::stage(target, data, allowed, Some(profile))?;
     commit(profile, target, expected, staged)
 }
 
@@ -142,7 +155,7 @@ pub fn save_share(
     allowed: &HashSet<PathBuf>,
 ) -> Result<Outcome, String> {
     let checked = crate::sharing::coalesce(&mut data, allowed)?;
-    let staged = board_bundle::stage(target, data, allowed)?;
+    let staged = board_bundle::stage(target, data, allowed, Some(profile))?;
     for (file, token) in checked {
         if revision(&file)?.as_ref() != Some(&token) {
             return Err("A source changed while preparing the copy. Try sharing again.".into());
@@ -155,7 +168,7 @@ fn commit(
     profile: &Path,
     target: &Path,
     expected: Option<&str>,
-    staged: NamedTempFile,
+    staged: StagedArchive,
 ) -> Result<Outcome, String> {
     // Serialize only the final check and replace across Frame processes for
     // this user. A profile lock leaves no sidecar files next to shared boards.
@@ -180,11 +193,11 @@ fn commit(
     }
     let mut warning = None;
     if expected.is_none() {
-        if let Err(e) = staged.persist_noclobber(target) {
-            if e.error.kind() == io::ErrorKind::AlreadyExists {
+        if let Err(e) = staged.persist(target, false) {
+            if e.kind() == io::ErrorKind::AlreadyExists {
                 return Ok(Outcome::Conflict);
             }
-            return Err(err(e.error));
+            return Err(err(e));
         }
     } else {
         // Windows may deny replacement while the old file has an open handle.
@@ -195,7 +208,7 @@ fn commit(
         if revision(target)?.as_deref() != expected {
             return Ok(Outcome::Conflict);
         }
-        staged.persist(target).map_err(|e| err(e.error))?;
+        staged.persist(target, true).map_err(err)?;
     }
     let current = revision(target)?.ok_or("Could not verify the saved board. Save a copy.")?;
     Ok(Outcome::Saved(current, warning))
@@ -263,7 +276,7 @@ mod tests {
         board_bundle::save(&path, board("original"), &Default::default()).unwrap();
         let old = revision(&path).unwrap().unwrap();
         let pending = ["left", "right"]
-            .map(|name| board_bundle::stage(&path, board(name), &Default::default()).unwrap());
+            .map(|name| board_bundle::stage(&path, board(name), &Default::default(), Some(root.path())).unwrap());
         let outcomes = std::thread::scope(|s| {
             let threads = pending.map(|temp| {
                 let args = (root.path(), &path, &old);
@@ -332,7 +345,7 @@ mod tests {
         let path = root.path().join("board.frame");
         fs::write(&path, b"v1").unwrap();
         let old = revision(&path).unwrap();
-        let staged = board_bundle::stage(&path, board("v2"), &Default::default()).unwrap();
+        let staged = board_bundle::stage(&path, board("v2"), &Default::default(), Some(root.path())).unwrap();
         let temp_path = staged.path().to_owned();
         fs::write(&path, b"external update").unwrap();
         assert!(matches!(

@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
-use tempfile::{Builder, NamedTempFile, TempDir};
+use tempfile::{Builder, TempDir};
 use uuid::Uuid;
 use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
@@ -256,14 +256,19 @@ pub(crate) fn relink(
 
 #[cfg(test)]
 pub fn save(path: &Path, data: Value, allowed: &HashSet<PathBuf>) -> Result<(), String> {
-    stage(path, data, allowed)?.persist(path).map_err(|e| err(e.error))?;
-    Ok(())
+    stage(path, data, allowed, None)?.persist(path, true).map_err(err)
 }
 
-pub fn stage(path: &Path, mut data: Value, allowed: &HashSet<PathBuf>) -> Result<NamedTempFile, String> {
+pub(crate) fn stage(
+    path: &Path,
+    mut data: Value,
+    allowed: &HashSet<PathBuf>,
+    profile: Option<&Path>,
+) -> Result<crate::board_save::StagedArchive, String> {
     // Let the temp file clean itself up through the resolved path if a drive
     // alias disappears while this package is being written.
     let parent = crate::board_save::save_directory(path)?;
+    crate::board_save::StagedArchive::reap(&parent, profile);
     let mut entries = Vec::new();
     let mut required = 4096_u64;
     let mut assets = HashMap::<PathBuf, String>::new();
@@ -312,7 +317,7 @@ pub fn stage(path: &Path, mut data: Value, allowed: &HashSet<PathBuf>) -> Result
     let mut manifest_size = ByteCount(0);
     serde_json::to_writer(&mut manifest_size, &data).map_err(err)?;
     crate::board_save::check_space(required.saturating_add(manifest_size.0), crate::board_save::free_space(&parent))?;
-    let mut temp = NamedTempFile::new_in(parent).map_err(err)?;
+    let mut temp = crate::board_save::StagedArchive::new(&parent, profile).map_err(err)?;
     let mut zip = ZipWriter::new(temp.as_file_mut());
     for (source, name) in &entries {
         write_asset(&mut zip, source, name)?;

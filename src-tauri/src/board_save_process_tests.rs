@@ -26,9 +26,12 @@ fn lost_access_to_second_asset_keeps_previous_archive_and_allows_retry() {
     use std::os::windows::fs::OpenOptionsExt;
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    let file = root.join("board.frame");
-    let clip = root.join("clip.mp4");
-    let second = root.join("second.mp4");
+    let profile = root.join("profile");
+    let board_dir = root.join("boards");
+    fs::create_dir(&board_dir).unwrap();
+    let file = board_dir.join("board.frame");
+    let clip = board_dir.join("clip.mp4");
+    let second = board_dir.join("second.mp4");
     fs::write(&clip, MEDIA).unwrap();
     fs::write(&second, b"additional footage").unwrap();
     let allowed = HashSet::from([clip.clone(), second.clone()]);
@@ -45,17 +48,18 @@ fn lost_access_to_second_asset_keeps_previous_archive_and_allows_retry() {
         .share_mode(0)
         .open(&second)
         .unwrap();
-    let result = save(root, &file, version.as_deref(), edited.clone(), &allowed);
+    let result = save(&profile, &file, version.as_deref(), edited.clone(), &allowed);
     drop(lock);
     // This error originates in write_asset, after the first asset was streamed.
     assert!(
         matches!(result, Err(e) if e.starts_with("Could not include ") && e.contains("second.mp4"))
     );
-    assert_eq!(fs::read_dir(root).unwrap().count(), 3);
+    assert_eq!(fs::read_dir(&board_dir).unwrap().count(), 3);
+    assert_eq!(fs::read_dir(profile.join("pending-saves")).unwrap().count(), 0);
     assert_eq!(fs::read(&file).unwrap(), old);
     assert_eq!(revision(&file).unwrap(), version);
     assert!(matches!(
-        save(root, &file, version.as_deref(), edited, &allowed).unwrap(),
+        save(&profile, &file, version.as_deref(), edited, &allowed).unwrap(),
         Outcome::Saved(_, None)
     ));
     let (board, folder) = board_bundle::open(&file, root).unwrap();
@@ -229,7 +233,7 @@ fn worker(root: &Path, name: &str) {
     }
     cache.clear_warm().unwrap();
     cache.release(id).unwrap();
-    let staged = board_bundle::stage(&target, edited.clone(), &permitted).unwrap();
+    let staged = board_bundle::stage(&target, edited.clone(), &permitted, Some(root)).unwrap();
     if name == "interrupted" {
         // Simulate abrupt exit after staging, before replacement or draft cleanup.
         std::process::exit(17);
