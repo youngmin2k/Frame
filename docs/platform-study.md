@@ -1,10 +1,12 @@
 # Frame · Khả năng chuyển nền tảng
 
-Mốc kiểm tra tháng 12/2026. Bản phát hành hiện dùng Windows x64, Tauri và WebView2. [Đợt kiểm tra chuyển máy](https://github.com/youngmin2k/Frame/actions/runs/49088933591) tại `aee00d9` đã build và chạy Tauri trên Ubuntu 24.04 x64, WebKitGTK và Xvfb giữa hai máy ảo Windows riêng. Bản thử thay phần khởi động và đường dẫn profile, tắt tối ưu hóa Rust để giảm thời gian biên dịch. Chưa thử môi trường desktop Linux vật lý, macOS hoặc bộ cài Linux.
+Mốc kiểm tra tháng 12/2026. Bản phát hành hiện dùng Windows x64, Tauri và WebView2. Bài chuyển máy tại `aee00d9` đã build và chạy Tauri trên Ubuntu 24.04 x64, WebKitGTK và Xvfb giữa hai máy ảo Windows riêng. Bản thử thay phần khởi động và đường dẫn profile, tắt tối ưu hóa Rust để giảm thời gian biên dịch. Chưa thử desktop Linux vật lý hoặc bộ cài Linux. [Đợt kiểm tra chuyển máy](https://github.com/youngmin2k/Frame/actions/runs/49088933591)
 
 Linux đọc đủ sáu thẻ, giải mã ảnh, di chuyển ảnh, Undo, Redo, lưu crop và hai note vào một bản sao, sau đó mở lại. Windows đọc đủ tám thẻ, phát video và kiểm tra lại PDF cùng mô hình OBJ có texture. Cả bảy tài nguyên giữ nguyên SHA-256. Phép thử chỉ xác nhận luồng dữ liệu và các thao tác này. Chưa xác nhận phát video, render PDF hoặc 3D trên Linux.
 
 Lượt kiểm tra tại `f1a33cf` chạy WebKitGTK trong không gian mạng Linux riêng, chỉ có loopback. Bản sao sau khi chỉnh mở lại được trong môi trường này và giữ nguyên SHA-256 của cả bảy tài nguyên. Runner Windows khác mở được cả bản gốc và bản đã sửa trong profile sạch. [Kết quả chuyển máy qua Ubuntu offline](https://github.com/youngmin2k/Frame/actions/runs/49383170132)
+
+Lượt tại `ab4c299` chạy Tauri native `aarch64-apple-darwin` với WKWebView trên macOS 15.8.3. Editor mở 6 thẻ từ board Windows, giải mã ảnh, di chuyển ảnh, Undo/Redo, rồi lưu và mở lại bản sao 8 thẻ. Đã đối chiếu đủ 7 tài nguyên byte một, thứ tự thẻ gốc, crop, vị trí ảnh, URL nguồn, nhóm note Unicode và Section thu gọn. Mã SHA-256 của bản gốc là `684adc424ced33ada1319206dbcde3b0d0165d7132f68bbc7ba98da7dd44c64d`, bản sau khi lưu trên macOS là `c47213840618f1232d521590091ff3fae4a603293af98b547abe274459f898e5`. Windows runner thứ hai mở cả hai gói với profile sạch, phát video, lật trang PDF và đọc texture của mô hình OBJ. Kết quả xác nhận dữ liệu qua lại giữa hai nền tảng. Codec video, PDF và 3D trên macOS cần bài kiểm tra riêng. [Workflow Windows → macOS → Windows](https://github.com/youngmin2k/Frame/actions/runs/49398915187)
 
 Mốc tiếp theo cho Linux là chạy bản thường trên cả Wayland và X11, kiểm tra file dialog, đường dẫn, codec, clipboard và lưu khi tắt ứng dụng. Có thể thử gói cục bộ với MIME `.frame` sau bước này. Trước khi phân phối cần xác định cách ký gói, xác minh nguồn cập nhật theo kiến trúc và xử lý rollback. Giữ updater Windows tách riêng.
 
@@ -21,7 +23,7 @@ Mốc tiếp theo cho Linux là chạy bản thường trên cả Wayland và X1
 
 1. Giữ bộ đọc ghi và renderer chung. Chỉ công bố các tính năng có adapter tương ứng. Kiểm tra danh sách đó trong `tests/platform.test.cjs`. Máy khác chưa có quyền sử dụng các lệnh Windows trong Rust dù thay user agent.
 2. Dùng `scripts/bench/exchange.py edit` với WebKitGTK cho phép thử chuyển máy. Tiếp tục kiểm tra bản không gắn công cụ đo và bộ test Rust trên desktop Linux thật.
-3. Trao đổi bản sao giữa hai máy, mở, sửa, Undo, lưu và mở lại. So SHA-256 media, nội dung Unicode, crop, màu, group, loop, thứ tự lớp và Section thu gọn. Tạo bản sao riêng nếu thiếu kiểu thẻ. Lặp lại với macOS nếu có máy.
+3. Giữ bài chuyển file Windows, Ubuntu và macOS trong QA. Kiểm tra thêm codec, dialog native, clipboard và các trình xem media tại từng nền tảng trước khi công bố hỗ trợ.
 4. Ước lượng ký, đóng gói và cập nhật sau khi biết phần native phải thay và đã có thiết bị kiểm chứng. Chưa bật mục tiêu phân phối hoặc tạo tag.
 
 ## Electron cũ
