@@ -188,10 +188,13 @@ impl Provider {
     fn register(path: &Path, archives: [impl Into<Archive>; 2]) -> Self {
         fs::create_dir(path).unwrap();
         let root = HSTRING::from(path.as_os_str());
+        let identity = Uuid::new_v4();
         let registration = CF_SYNC_REGISTRATION {
             StructSize: size_of::<CF_SYNC_REGISTRATION>() as u32,
             ProviderName: w!("Frame online-only QA"),
             ProviderVersion: w!("1"),
+            SyncRootIdentity: identity.as_bytes().as_ptr().cast(),
+            SyncRootIdentityLength: identity.as_bytes().len() as u32,
             ProviderId: GUID::from_u128(0xb3300892_4d7c_4d48_b1fc_300dd3ba0ad3),
             ..Default::default()
         };
