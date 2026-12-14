@@ -66,14 +66,21 @@ pub(super) fn token(metadata: String, checksum: Option<&str>) -> String {
 // the cheap revision check would otherwise report a conflict.
 pub(crate) fn opening_revision(path: &Path) -> Result<String, String> {
     if path.parent().is_some_and(is_sync_folder) {
-        for _ in 0..2 {
-            if let Some((metadata, sha)) = content_revision(path)? {
-                return Ok(token(metadata, Some(&sha)));
-            }
+        if let Some((metadata, sha)) = stable_content_revision(path)? {
+            return Ok(token(metadata, Some(&sha)));
         }
         return Err("The board changed or became unavailable while opening. Open it again.".into());
     }
     revision(path)?.ok_or("Board not found.".into())
+}
+
+fn stable_content_revision(path: &Path) -> Result<Option<(String, String)>, String> {
+    // Reading an online-only file can hydrate it and change its NTFS metadata
+    // during the first checksum. Require a stable read after that transition.
+    match content_revision(path)? {
+        stable @ Some(_) => Ok(stable),
+        None => content_revision(path),
+    }
 }
 
 fn content_revision(path: &Path) -> Result<Option<(String, String)>, String> {
@@ -128,7 +135,7 @@ impl<'a> ExpectedRevision<'a> {
         let (Some(_), Some(expected)) = (current, self.checksum) else {
             return Ok(false);
         };
-        if let Some((metadata, checksum)) = content_revision(path)?
+        if let Some((metadata, checksum)) = stable_content_revision(path)?
             && checksum == expected
         {
             self.metadata = Some(Cow::Owned(metadata));

@@ -236,7 +236,8 @@ def check(workspace, test_exe, role, session, evidence):
                 print(test.stdout, end="", flush=True)
                 test.check_returncode()
                 confirmed = "Verified winning board " if role == "host" else "Stale edit rejected and peer copy "
-                if "test result: ok. 1 passed;" not in test.stdout or confirmed not in test.stdout:
+                if ("test result: ok. 1 passed;" not in test.stdout or confirmed not in test.stdout
+                        or "Verified on-demand cloud board " not in test.stdout):
                     raise RuntimeError("The Windows conflict test did not run")
                 if role == "host":
                     wait_for_artifact(f"cloud-result-peer-{attempt}", workspace / "peer-result", 180)

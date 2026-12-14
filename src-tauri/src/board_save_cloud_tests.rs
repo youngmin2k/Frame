@@ -12,6 +12,7 @@ mod placeholder;
 struct Marker {
     machine: String,
     archive_sha256: String,
+    archive_bytes: u64,
     rehearsal: bool,
 }
 
@@ -83,6 +84,7 @@ impl Session {
         let data = Marker {
             machine: self.machine.clone(),
             archive_sha256: digest(archive),
+            archive_bytes: fs::metadata(archive).unwrap().len(),
             rehearsal: self.rehearsal,
         };
         publish(&self.dir, name, &data);
@@ -275,9 +277,11 @@ fn cloud_pair_rejects_stale_save() {
     let clip = scratch.path().join("clip.mp4");
     fs::write(&clip, MEDIA).unwrap();
     let allowed = HashSet::from([clip.clone()]);
-    match std::env::var("FRAME_TEST_CLOUD_ROLE").as_deref() {
-        Ok("host") => run_host(&session, scratch.path(), &clip, &allowed),
-        Ok("peer") => run_peer(&session, scratch.path(), &clip, &allowed),
+    let role = std::env::var("FRAME_TEST_CLOUD_ROLE").unwrap();
+    match role.as_str() {
+        "host" => run_host(&session, scratch.path(), &clip, &allowed),
+        "peer" => run_peer(&session, scratch.path(), &clip, &allowed),
         _ => panic!("FRAME_TEST_CLOUD_ROLE must be host or peer"),
     }
+    placeholder::verify_peer_hydration(&session, scratch.path(), &clip, &allowed, &role);
 }

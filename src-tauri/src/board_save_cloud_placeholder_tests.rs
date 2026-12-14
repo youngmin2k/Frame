@@ -1,8 +1,12 @@
 //! An opt-in Windows Cloud Files provider for disposable, online-only boards.
 use super::*;
 use std::{
+    io::Write,
     ptr,
-    sync::atomic::{AtomicBool, AtomicUsize, Ordering},
+    sync::{
+        OnceLock,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
 };
 use windows::{
     Win32::{
@@ -15,8 +19,78 @@ use windows::{
     core::{GUID, HSTRING, PCWSTR, w},
 };
 
+enum Archive {
+    Local(Vec<u8>),
+    Remote(RemoteArchive),
+}
+
+impl From<Vec<u8>> for Archive {
+    fn from(bytes: Vec<u8>) -> Self {
+        Self::Local(bytes)
+    }
+}
+
+impl Archive {
+    fn size(&self) -> usize {
+        match self {
+            Self::Local(bytes) => bytes.len(),
+            Self::Remote(remote) => remote.size,
+        }
+    }
+
+    fn bytes(&self) -> Option<&[u8]> {
+        match self {
+            Self::Local(bytes) => Some(bytes),
+            Self::Remote(remote) => remote.fetch(),
+        }
+    }
+}
+
+struct RemoteArchive {
+    directory: PathBuf,
+    checksum: String,
+    size: usize,
+    cached: OnceLock<Vec<u8>>,
+}
+
+impl RemoteArchive {
+    fn fetch(&self) -> Option<&[u8]> {
+        if let Some(bytes) = self.cached.get() {
+            return Some(bytes);
+        }
+        // The host keeps the archive outside the sync folder until it sees
+        // this request from the Windows hydration callback.
+        let mut request = tempfile::NamedTempFile::new_in(&self.directory).ok()?;
+        request.write_all(self.checksum.as_bytes()).ok()?;
+        match request.persist_noclobber(self.directory.join("cold-request")) {
+            Ok(_) => {}
+            Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(_) => return None,
+        }
+        let source = self.directory.join("cold-source.frame");
+        let deadline = Instant::now() + Duration::from_secs(35);
+        while Instant::now() < deadline {
+            if let Ok(file) = File::open(&source) {
+                let mut bytes = Vec::with_capacity(self.size);
+                if file
+                    .take(self.size as u64 + 1)
+                    .read_to_end(&mut bytes)
+                    .is_ok()
+                    && bytes.len() == self.size
+                    && hash(&bytes) == self.checksum
+                {
+                    let _ = self.cached.set(bytes);
+                    return self.cached.get().map(Vec::as_slice);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        None
+    }
+}
+
 struct Delivery {
-    archives: [Vec<u8>; 2],
+    archives: [Archive; 2],
     online: AtomicBool,
     available_bytes: AtomicUsize,
     completed: AtomicUsize,
@@ -72,7 +146,7 @@ unsafe extern "system" fn fetch(
         && let Ok(size) = usize::try_from(length)
     {
         let index = usize::from(unsafe { *info.FileIdentity.cast::<u8>() });
-        if let Some(bytes) = delivery.archives.get(index) {
+        if let Some(bytes) = delivery.archives.get(index).and_then(Archive::bytes) {
             let end = from.saturating_add(size).min(bytes.len());
             let available = end.min(delivery.available_bytes.load(Ordering::SeqCst));
             if let Some(payload) = bytes.get(from..available).filter(|range| !range.is_empty()) {
@@ -111,7 +185,7 @@ struct Provider {
 }
 
 impl Provider {
-    fn register(path: &Path, archives: [Vec<u8>; 2]) -> Self {
+    fn register(path: &Path, archives: [impl Into<Archive>; 2]) -> Self {
         fs::create_dir(path).unwrap();
         let root = HSTRING::from(path.as_os_str());
         let registration = CF_SYNC_REGISTRATION {
@@ -132,7 +206,7 @@ impl Provider {
         let mut provider = Self {
             root,
             delivery: Some(Box::new(Delivery {
-                archives,
+                archives: archives.map(Into::into),
                 online: AtomicBool::new(true),
                 available_bytes: AtomicUsize::new(usize::MAX),
                 completed: AtomicUsize::new(0),
@@ -169,7 +243,7 @@ impl Provider {
             ..Default::default()
         };
         placeholder.FsMetadata.BasicInfo.FileAttributes = FILE_ATTRIBUTE_NORMAL.0;
-        placeholder.FsMetadata.FileSize = self.delivery().archives[index as usize].len() as i64;
+        placeholder.FsMetadata.FileSize = self.delivery().archives[index as usize].size() as i64;
         unsafe {
             CfCreatePlaceholders(
                 &self.root,
@@ -225,6 +299,74 @@ fn dehydrate(path: &Path) {
     unsafe { CfCloseHandle(handle) };
     result.unwrap();
     assert!(online_only(path));
+}
+
+pub(super) fn verify_peer_hydration(
+    session: &Session,
+    scratch: &Path,
+    clip: &Path,
+    allowed: &HashSet<PathBuf>,
+    role: &str,
+) {
+    let published_path = session.dir.join("cold-source.frame");
+    let request_path = session.dir.join("cold-request");
+    if role == "host" {
+        let private = scratch.join("cold.frame");
+        board_bundle::save(&private, scene(clip, "loaded on demand"), allowed).unwrap();
+        assert!(!published_path.exists());
+        let offer = session.announce("cold-offer.json", &private);
+        wait_for(&request_path, |request| {
+            (request == offer.archive_sha256.as_bytes()).then_some(())
+        });
+        let mut export = tempfile::NamedTempFile::new_in(&session.dir).unwrap();
+        io::copy(&mut File::open(private).unwrap(), export.as_file_mut()).unwrap();
+        export.persist_noclobber(&published_path).unwrap();
+        let received = marker(&session.dir.join("cold-received.json"));
+        session.verify_peer(&received);
+        assert_eq!(received.archive_bytes, offer.archive_bytes);
+        assert_eq!(received.archive_sha256, offer.archive_sha256);
+        println!(
+            "Verified on-demand cloud board {} from host.",
+            offer.archive_sha256
+        );
+        return;
+    }
+
+    let offer = marker(&session.dir.join("cold-offer.json"));
+    session.verify_peer(&offer);
+    assert!((1..=1024 * 1024).contains(&offer.archive_bytes));
+    assert!(!published_path.exists());
+    assert!(!request_path.exists());
+    let sync = scratch.join("cold-placeholder");
+    let mut provider = Provider::register(
+        &sync,
+        [
+            Archive::Remote(RemoteArchive {
+                directory: session.dir.clone(),
+                checksum: offer.archive_sha256.clone(),
+                size: offer.archive_bytes as usize,
+                cached: OnceLock::new(),
+            }),
+            Archive::Local(Vec::new()),
+        ],
+    );
+    provider.create("cold.frame", 0);
+    let board = sync.join("cold.frame");
+    assert!(online_only(&board));
+    assert_eq!(provider.delivery().completed.load(Ordering::SeqCst), 0);
+    let revision = opening_revision(&board).unwrap();
+    assert_eq!(revision.split_once('|').unwrap().1, offer.archive_sha256);
+    check_copy(scratch, &board, "loaded on demand");
+    assert!(request_path.is_file());
+    assert!(!online_only(&board));
+    assert!(provider.delivery().completed.load(Ordering::SeqCst) > 0);
+    session.announce("cold-received.json", &board);
+    provider.cleanup().unwrap();
+    assert!(!crate::board_save::edit_revision::is_sync_folder(&sync));
+    println!(
+        "Verified on-demand cloud board {} from peer.",
+        offer.archive_sha256
+    );
 }
 
 #[test]
@@ -299,7 +441,8 @@ fn online_only_cloud_revision_protects_local_and_remote_edits() {
     .unwrap()
     {
         Outcome::Saved(revision, None) => revision,
-        _ => panic!("Could not resume saving the same hydrated version"),
+        Outcome::Saved(_, Some(warning)) => panic!("Resume lost the previous version: {warning}"),
+        Outcome::Conflict => panic!("Hydration left the original archive in conflict"),
     };
     check_copy(root, &board, "resumed");
 
