@@ -135,6 +135,39 @@ test('Library discards an OCR result that arrives after close', async t => {
   assert.equal(fields.results.renders, renders);
 });
 
+test('Library Go to verifies the open cloud board when its indexed metadata changes', async () => {
+  const renderer = fs.readFileSync(path.join(__dirname, '..', 'renderer.js'), 'utf8');
+  const source = renderer.slice(renderer.indexOf('function libraryBoardKey('), renderer.indexOf('async function addLibraryReference('));
+  const entry = reference(0);
+  const item = {};
+  const token = 'open-metadata|' + 'a'.repeat(64);
+  const requested = [];
+  const jumps = [];
+  let replaced = false;
+  const context = {
+    busy: false, boardPath: entry.board, diskRevision: token, items: [item],
+    api: {
+      async locateLibraryReference(candidate, openRevision) {
+        assert.equal(candidate, entry);
+        requested.push(openRevision);
+        if (openRevision && replaced) throw Error('The open tab is a different version of this board.');
+        return 'updated-metadata';
+      },
+    },
+    libraryPositions: { matches: (candidate, index) => candidate === item && index === 0 },
+    libraryDialog: { close() {} },
+    jumpToSearchResult: ({ item }) => jumps.push(item),
+  };
+  const goTo = vm.runInNewContext(source + '\ngoToLibraryReference', context);
+  assert.equal(await goTo(entry), true);
+  assert.deepEqual(requested, [undefined, token]);
+  assert.deepEqual(jumps, [item]);
+
+  replaced = true;
+  await assert.rejects(() => goTo(entry), /different version/);
+  assert.deepEqual(jumps, [item]);
+});
+
 test('Library search on 10,000 indexed references', async t => {
   const entries = Array.from({ length: 10_000 }, (_, i) => reference(i, {
     title: 'Cảnh nền ' + i, tags: ['design', 'study'], section: 'Environment',

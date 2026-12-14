@@ -113,7 +113,11 @@ impl<'a> ExpectedRevision<'a> {
     }
 
     pub(crate) fn confirmed_token(&self) -> Option<String> {
-        Some(token(self.metadata.as_deref()?.to_owned(), self.checksum))
+        Some(token(self.metadata()?.to_owned(), self.checksum))
+    }
+
+    pub(crate) fn metadata(&self) -> Option<&str> {
+        self.metadata.as_deref()
     }
 
     pub(crate) fn check(&mut self, path: &Path) -> Result<bool, String> {

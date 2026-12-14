@@ -3992,10 +3992,14 @@ async function goToLibraryReference(entry) {
   if (busy) return false;
   busy = true;
   try {
+    const target = libraryBoardKey(entry.board);
     const disk = await api.locateLibraryReference?.(entry);
-    if (libraryBoardKey(boardPath) !== libraryBoardKey(entry.board) && !await openBoardPath(entry.board)) return false;
+    if (libraryBoardKey(boardPath) !== target && !await openBoardPath(entry.board)) return false;
     if (disk && disk !== diskRevision?.split('|', 1)[0]) {
-      throw Error('The open tab is a different version of this board.');
+      const opened = diskRevision;
+      if (!opened?.includes('|')) throw Error('The open tab is a different version of this board.');
+      await api.locateLibraryReference(entry, opened);
+      if (diskRevision !== opened || libraryBoardKey(boardPath) !== target) return false;
     }
     const item = items.find(item => libraryPositions.matches(item, entry.index));
     if (!item) throw new Error('This reference has changed. Refresh the library and try again.');

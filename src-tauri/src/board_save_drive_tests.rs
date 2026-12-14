@@ -158,7 +158,7 @@ fn disconnected_drive_preserves_board_and_recovers_edits() {
     let mut library = Library::new(&profile);
     library.set_root(target.parent().unwrap()).unwrap();
     library.scan().unwrap();
-    assert_eq!(library.locate(&target, 2).unwrap(), expected);
+    assert_eq!(library.locate(&target, 2).unwrap().1, expected);
     let cache = PackageCache::default();
     let (mut edit, lease) = cache.open(&target, root, Allowed::default()).unwrap();
     let (lease, media) = lease.unwrap();
@@ -234,14 +234,14 @@ fn disconnected_drive_preserves_board_and_recovers_edits() {
     assert_eq!(drive.mount(&volume).join(filename), target);
     assert_eq!(Sha256::digest(fs::read(&target).unwrap()), initial_hash);
     library.scan().unwrap();
-    assert_eq!(library.locate(&target, 2).unwrap(), expected);
+    assert_eq!(library.locate(&target, 2).unwrap().1, expected);
     let revision = match save(&profile, &target, Some(&expected), edit, &permitted).unwrap() {
         Outcome::Saved(revision, None) => revision,
         _ => panic!("save after reconnect failed"),
     };
     assert!(library.locate(&target, 2).is_err());
     library.scan().unwrap();
-    assert_eq!(library.locate(&target, 2).unwrap(), revision);
+    assert_eq!(library.locate(&target, 2).unwrap().1, revision);
     let (saved, directory) = board_bundle::open(&target, root).unwrap();
     check_assets(&saved, &directory.unwrap(), &final_scene, [&clip, &image]);
     let mut history = Versions::open(&profile).unwrap();
@@ -287,7 +287,7 @@ fn detached_vhd_preserves_board_and_recovers_edits() {
     let mut library = Library::new(&profile);
     library.set_root(&volume).unwrap();
     library.scan().unwrap();
-    assert_eq!(library.locate(&board, 2).unwrap(), revision_before);
+    assert_eq!(library.locate(&board, 2).unwrap().1, revision_before);
     let cache = PackageCache::default();
     let (mut edited, lease) = cache.open(&board, &root, Allowed::default()).unwrap();
     let (lease, directory) = lease.unwrap();
@@ -337,7 +337,7 @@ fn detached_vhd_preserves_board_and_recovers_edits() {
     let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
     println!("VHD original SHA-256 {hex}, staging file after reconnect: {staging_survived}");
     library.scan().unwrap();
-    assert_eq!(library.locate(&board, 2).unwrap(), revision_before);
+    assert_eq!(library.locate(&board, 2).unwrap().1, revision_before);
     let revision_after =
         match save(&profile, &board, Some(&revision_before), edited, &allowed).unwrap() {
             Outcome::Saved(revision, None) => revision,
@@ -346,7 +346,7 @@ fn detached_vhd_preserves_board_and_recovers_edits() {
     assert!(!pending.exists(), "save retry left an abandoned staging file");
     println!("VHD save retry removed abandoned staging: {staging_survived}");
     library.scan().unwrap();
-    assert_eq!(library.locate(&board, 2).unwrap(), revision_after);
+    assert_eq!(library.locate(&board, 2).unwrap().1, revision_after);
     let (saved, folder) = board_bundle::open(&board, &root).unwrap();
     check_assets(&saved, &folder.unwrap(), &edited_reference, [&clip, &image]);
     let mut history = Versions::open(&profile).unwrap();

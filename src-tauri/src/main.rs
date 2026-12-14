@@ -1195,7 +1195,18 @@ async fn frame_request(
             let library = state.library.clone();
             if action == "library-locate" {
                 tauri::async_runtime::spawn_blocking(move || {
-                    Ok(json!(library.lock().map_err(err)?.locate(&path, index)?))
+                    let (path, indexed) = {
+                        let library = library.lock().map_err(err)?;
+                        let (path, revision) = library.locate(&path, index)?;
+                        (path, revision.to_owned())
+                    };
+                    if let Some(revision) = payload["openRevision"].as_str() {
+                        let mut opened = board_save::ExpectedRevision::new(Some(revision));
+                        if !opened.check(&path)? || opened.metadata() != Some(indexed.as_str()) {
+                            return Err("The open tab is a different version of this board.".into());
+                        }
+                    }
+                    Ok(json!(indexed))
                 }).await.map_err(err)?
             } else if action == "library-analyze" {
                 let job = state.jobs.start(&payload)?;

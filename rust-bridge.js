@@ -97,7 +97,7 @@
     libraryThumbnail: ({ board, index }) => request('library-thumbnail', { board, index }),
     libraryOcr: ({ board, index }) => request('library-ocr', { board, index }),
     libraryReference: ({ board, index }) => call('library-reference', { board, index }),
-    locateLibraryReference: ({ board, index }) => request('library-locate', { board, index }),
+    locateLibraryReference: ({ board, index }, openRevision) => request('library-locate', { board, index, openRevision }),
     saveBoard: (path, scene, saveAs, diskRevision, copyOnly, otherBoards, share = false) =>
       request('save-board', { path, scene, saveAs, diskRevision, copyOnly, otherBoards, share }),
     inspectBoard: (path, scene) => request('board-health', { path, scene }),

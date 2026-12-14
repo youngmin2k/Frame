@@ -321,9 +321,10 @@ impl Library {
         Ok(path)
     }
 
-    pub(crate) fn locate(&self, board: &Path, index: usize) -> Result<&str, String> {
+    pub(crate) fn locate(&self, board: &Path, index: usize) -> Result<(PathBuf, &str), String> {
         let path = self.reference(board, index)?;
-        Ok(&self.boards[&path].revision)
+        let revision = self.boards[&path].revision.as_str();
+        Ok((path, revision))
     }
 
     #[cfg(test)]
