@@ -16,7 +16,7 @@ Mục tiêu là mở board lớn nhanh hơn, chuyển tab và đóng media mà k
 | R6 | F23–F26 | Lưu đặc trưng ảnh và cập nhật chỉ mục Library | Đã kiểm tra đến 50.000 thẻ và giới hạn giải mã trên Windows |
 | R7 | F27–F28 | Đánh giá tìm ảnh theo nội dung và model tùy chọn | [Đã đo 50.000 vector và chuẩn bị 12 lượt chấm ẩn tên. Chưa đạt điều kiện tích hợp](visual-evaluation.md) |
 | R8 | F11, F30 | PureRef và các giới hạn tài nguyên | Đã thử các ngưỡng và hai model ở 32 MP. Đã đối chiếu mẫu Legacy và 2.1. Crop chữ nhật và xoay giữ đúng pixel. Nhóm lồng và liên kết ngoài có hướng dẫn chuyển đổi |
-| R9 | F15, F20, F29 | Kiểm tra tích hợp, máy khác và nền tảng | Đã chuyển file hai chiều với Ubuntu, còn kiểm tra trên thiết bị thật |
+| R9 | F15, F20, F29 | Kiểm tra tích hợp, máy khác và nền tảng | Đã chuyển file hai chiều với Ubuntu, thử WebView2 trên VM 4 vCPU và hai màn hình cùng DPI |
 
 Làm R1 trước các thay đổi đường mở và lưu. R2 và R3 đo riêng trên cùng máy. R4 và R5 có thể tiếp tục trong lúc chờ dữ liệu bên ngoài. R6 cung cấp chỉ mục cho R7. Tìm mẫu hợp lệ cho R7–R8 và kiểm kê thiết bị R9 từ sớm. Khi một ca thiếu điều kiện, tiếp tục các ca độc lập.
 

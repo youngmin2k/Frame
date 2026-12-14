@@ -44,14 +44,27 @@ Ngày 14/12/2026, `render-w7hbrcss` trên mã ứng dụng tại `90d007b`, Wind
 
 Đã kiểm tra 160 lượt hover, mute, pause, tua và quay lại đầu loop. Cả 16 lần đóng board đều trả bộ đếm media, nguồn đã giải mã và hàng đợi về nền. Khi thêm Blender, trung vị mở nhóm tăng khoảng 16 ms ở 1080p và 12 ms ở 4K. Đây là phép thử ngắn, tải theo đợt và không đại diện cho mọi dự án Blender. Chưa lặp 8 giờ với cùng cảnh render.
 
+## R9 · Phát video trên runner Windows 4 vCPU
+
+Ngày 14/12/2026, chạy [GitHub Actions 49335583141](https://github.com/youngmin2k/Frame/actions/runs/49335583141) tại `21ea4dc`. Runner dùng AMD EPYC 9V45, 4 vCPU, 16 GiB RAM, Microsoft Hyper-V Video và WebView2 158. Hai lượt dùng cùng chuỗi tạo video tổng hợp H.264. Lượt thứ hai đặt `--disable-accelerated-video-decode` cho WebView2. Lượt mặc định trên adapter ảo có thể đã dùng CPU để giải mã. Không có bộ đếm decoder để xác nhận chế độ của lượt mặc định.
+
+| Cấu hình | Khởi động nhóm, trung vị / tối đa (ms) | Khung rơi khi mở | Khung rơi khi phát | Private MiB đỉnh |
+|---|---:|---:|---:|---:|
+| 16 × 1080p mặc định | 736,7 / 741,7 | 35/1.330 | 22/4.831 | 1.092,6 |
+| 16 × 1080p tắt tăng tốc giải mã | 731,95 / 875,4 | 33/1.364 | 6/4.829 | 1.085,3 |
+| 4 × 4K mặc định | 129,75 / 135,5 | 0/103 | 6/1.261 | 1.145,7 |
+| 4 × 4K tắt tăng tốc giải mã | 129,45 / 137,3 | 0/100 | 5/1.260 | 1.118,9 |
+
+Qua bốn chu kỳ mỗi cấu hình, 160 lượt hover, pause, mute, tua và loop. Cả 16 lượt đóng trở về số đếm tài nguyên ban đầu. Phép thử ngắn trên VM cho biết hai đường chạy hoạt động với giới hạn 4 vCPU. Chưa dùng để kết luận về độ trễ dài hạn hoặc GPU tích hợp trên máy vật lý.
+
 ## R9 · Các phép thử còn phụ thuộc thiết bị
 
 Kiểm tra lại trên máy chạy bài 8 giờ. Đã xác minh bản chia sẻ trên hai máy ảo Windows độc lập và một máy ảo Ubuntu. Các trường hợp dưới đây vẫn mở.
 
 | Trường hợp | Điều kiện hiện có | Phép thử tiếp theo |
 |---|---|---|
-| Máy yếu và ứng dụng đồ họa | Đã đối chứng cùng cảnh Blender trên RTX 4070 SUPER | Lặp bài 16 video và 4 video 4K trên máy dùng GPU tích hợp với bộ render phù hợp |
-| Hai màn hình khác DPI | Hai màn hình 1920 × 1080 cùng 96 DPI | Chuyển cửa sổ thử giữa 100% và 150% khi đang ghim. Kiểm tra crop, eyedropper, menu và vị trí Open/Save ở cả hai chiều |
+| Máy yếu và ứng dụng đồ họa | Đã đối chứng Blender trên RTX 4070 SUPER và phát video trên Windows VM 4 vCPU | Lặp bài 16 video và 4 video 4K trên máy dùng GPU tích hợp với bộ render phù hợp |
+| Hai màn hình khác DPI | Đã chuyển cửa sổ ghim qua hai màn hình 1920 × 1080 cùng 96 DPI, giữ camera và thẻ chọn | Chuyển cửa sổ thử giữa 100% và 150%. Kiểm tra crop, eyedropper, menu và vị trí Open/Save ở cả hai chiều |
 | Ổ rời | Windows báo C và D là ổ cố định | Dùng ổ thử riêng, kiểm tra nguồn mất và nối lại, Library, lưu bản sao và SHA-256 trước/sau |
 | Đồng bộ hai máy | Đã thử hai tiến trình truy cập một board qua SMB loopback. Runner chuyển tệp tĩnh. Chưa có thư mục cloud thử chung từ hai máy | Cùng mở một bản tổng hợp, sửa cả hai, chờ đồng bộ, kiểm tra cảnh báo, lịch sử và lưu riêng khi có xung đột |
 | Bộ gõ và điều khiển Windows | Đã thử IME mô phỏng, nhập Unicode, Ctrl+Alt+F9 từ tiến trình khác, website công khai, đăng ký và thông điệp khay Win32, hộp thoại thật | Kiểm tra Telex thật và nhấp biểu tượng khay |
@@ -61,6 +74,7 @@ Kiểm tra lại trên máy chạy bài 8 giờ. Đã xác minh bản chia sẻ 
 - `website-pnv_rvl3` mở [WCAG 2.2](https://www.w3.org/TR/WCAG22/) trong thẻ Frame bằng WebView2 158 trên Windows. Kiểm tra ảnh tĩnh và ảnh trực tiếp 960 px. Gửi Page Down và cuộn qua bộ xử lý của thẻ, xác nhận nội dung WebView thay đổi và camera canvas giữ nguyên. Ctrl+Alt+K chỉ bật Pen sau khi Escape trả focus về canvas. Số WebView con về 0 sau khi dọn board. Kích hoạt sự kiện từ kịch bản kiểm thử, đi qua bộ xử lý canvas và cầu nối native.
 - `shared_file_rejects_a_stale_edit_through_smb` dùng một tiến trình đọc qua UNC và một tiến trình ghi bằng đường dẫn cục bộ tới cùng tệp tổng hợp. Hai profile riêng trên cùng máy, dùng SMB có sẵn và ổ NVMe. Sau khi bản mới hiện trên SMB, tiến trình giữ revision cũ nhận Conflict khi lưu. Đã mở lại bản chính và bản sao có nội dung sửa tương ứng, kiểm tra nguyên byte video, vị trí, nhóm, Section, note, loop và URL nguồn. Bản đầu khôi phục được từ Versions. Phép thử xác nhận phát hiện phiên bản cũ khi thay đổi đã hiện trên SMB. Chưa xác minh hai máy ghi đè đồng thời hoặc dịch vụ đồng bộ phát hiện xung đột.
 - `run-xksf8uqq` chạy `--cases 100 mixed --overlay`. Khi đặt 80%, alpha Win32 là 204/255 và Windows Shell báo có tọa độ biểu tượng khay của đúng HWND. Sau từng đường thoát, trạng thái xuyên chuột tắt, alpha về 255 và Shell không còn báo biểu tượng. Đường khay gửi thông điệp Win32 tới handler như bài thử trước. Đây là xác minh vòng đời biểu tượng và phản hồi native, chưa bấm bằng chuột trên khay. Hai board giữ đúng SHA-256 của 228 thẻ.
+- `interaction-c7pb3v7d` chạy `windows_interactions.py --monitors`. Di chuyển cửa sổ ghim qua hai màn hình và quay lại. Kiểm tra vị trí cửa sổ bằng tọa độ vật lý, hệ số DPI của Tauri và WebView2, camera và thẻ đang chọn. Cả hai màn hình 100%, kết quả `mixedDpi: false`. Lượt chạy cũng chụp đủ 12 trạng thái và xác nhận Save/Open nằm trước cửa sổ cha khi ghim. Không đổi cài đặt hiển thị của máy.
 
 ### R5 · Window opacity ngày 14/12/2026
 

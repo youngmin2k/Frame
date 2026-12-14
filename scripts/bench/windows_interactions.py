@@ -1,4 +1,5 @@
 """Windows-only isolated interaction and dialog ownership checks."""
+import argparse
 import ctypes
 from ctypes import wintypes
 import json
@@ -12,7 +13,7 @@ from PIL import Image
 import run
 
 
-GUARD = '''        "bench-size" | "select-board" => {}
+GUARD = '''        "bench-size" | "bench-monitors" | "select-board" => {}
         "window-action" if input(&payload,"action") == "pin" => {}
         "save-board" if payload["benchCancel"] == true && payload["saveAs"] == true && input(&payload, "path") == "" => {}
 '''
@@ -22,12 +23,54 @@ SIZE = '''        "bench-size" => {
             window.set_size(tauri::LogicalSize::new(w,h)).map_err(err)?;
             Ok(json!(window.hwnd().map_err(err)?.0 as usize))
         }
+        "bench-monitors" => {
+            let monitors = window.available_monitors().map_err(err)?;
+            if let Some(index) = payload["index"].as_u64() {
+                let monitor = monitors.get(usize::try_from(index).map_err(err)?).ok_or("Missing monitor")?;
+                let work = monitor.work_area();
+                window.set_position(tauri::PhysicalPosition::new(work.position.x + 20, work.position.y + 20)).map_err(err)?;
+                Ok(json!({"x":work.position.x,"y":work.position.y,"width":work.size.width,"height":work.size.height,
+                    "scale":monitor.scale_factor()}))
+            } else {
+                Ok(json!({"count":monitors.len(),"scale":window.scale_factor().map_err(err)?,
+                    "position":window.outer_position().map_err(err)?,
+                    "pinned":window.is_always_on_top().map_err(err)?}))
+            }
+        }
 '''
 
 PROBE = '''
     const keyAt = (target, key, code, options = {}) => target.dispatchEvent(
       new KeyboardEvent('keydown', { key, code, bubbles: true, cancelable: true, ...options }));
     await document.fonts.ready;
+    if ((await invoke('bench-options')).monitors) {
+      await openSource();
+      const card = items[0];
+      setSelection([card]);
+      const camera = {...view};
+      const initial = await invoke('bench-monitors');
+      check(initial.count >= 2, 'Two active displays are required');
+      if (!initial.pinned) await invoke('window-action', {action:'pin'});
+      const screens = [];
+      for (const index of [0, 1, 0]) {
+        const expected = await invoke('bench-monitors', {index});
+        const started = performance.now();
+        let current;
+        do {
+          current = await invoke('bench-monitors');
+          if (current.position.x === expected.x + 20 && current.position.y === expected.y + 20 &&
+              current.scale === expected.scale && Math.abs(devicePixelRatio - expected.scale) < .01) break;
+          check(performance.now() - started < 5000, 'Monitor or DPI did not update');
+          await delay(50);
+        } while (true);
+        check(current.pinned && sameCamera(view, camera) && selected.has(card),
+          'Move changed pin, camera or selection');
+        screens.push({index, width:expected.width, height:expected.height, scale:expected.scale});
+      }
+      await log('monitors', {screens, mixedDpi: new Set(screens.map(screen => screen.scale)).size > 1});
+      if (!initial.pinned) await invoke('window-action', {action:'pin'});
+      clearBoard();
+    }
     for (const small of [true,false]) {
       const hwnd = await invoke('bench-size', { small });
       await until(() => innerWidth === (small ? 520 : 1366) && innerHeight === (small ? 440 : 768), 'Window size');
@@ -183,12 +226,13 @@ def capture(hwnd):
         user.ReleaseDC(h, source)
 
 
-def execute(home):
+def execute(home, monitors=False):
     user = ctypes.windll.user32
     user.GetWindow.restype = wintypes.HWND
     user.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
     user.SetProcessDPIAware()
-    env = dict(os.environ, FRAME_BENCH_ID=home.name, FRAME_BENCH_SETTINGS=json.dumps(dict(name="100", count=100)),
+    env = dict(os.environ, FRAME_BENCH_ID=home.name,
+               FRAME_BENCH_SETTINGS=json.dumps(dict(name="100", count=100, monitors=monitors)),
                TEMP=str(home/"temp"), TMP=str(home/"temp"), WEBVIEW2_USER_DATA_FOLDER=str(home/"webview"))
     log = home / "events.jsonl"
     consumed = log.stat().st_size if log.exists() else 0
@@ -254,6 +298,9 @@ def execute(home):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--monitors", action="store_true", help="Move the pinned test board between two displays")
+    args = parser.parse_args()
     if os.name != "nt":
         raise SystemExit("Windows required")
     parent = run.ROOT / "out/bench"
@@ -268,4 +315,4 @@ if __name__ == "__main__":
     run.build(home)
     (home/"temp").mkdir()
     run.generate(home, "100")
-    execute(home)
+    execute(home, monitors=args.monitors)

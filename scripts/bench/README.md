@@ -14,6 +14,10 @@ Build the UI, then run `python -B scripts/bench/website_session.py`. It opens a 
 
 The SMB regression uses an existing writable share that aliases a local QA folder. Set `FRAME_TEST_SMB_LOCAL` to the absolute local folder and `FRAME_TEST_SMB_UNC` to its UNC path. Run `cargo test --locked --manifest-path src-tauri/Cargo.toml shared_file_rejects_a_stale_edit_through_smb -- --ignored --nocapture`. Two processes with separate profiles edit a disposable archive in a newly created subfolder. It tests a change already visible over SMB before the stale client saves. It does not require creating a share or changing permissions, and it does not test cloud sync or simultaneous replacement from two hosts.
 
+Run `python -B scripts/bench/windows_interactions.py --monitors` on a desktop with two active displays. The test moves a pinned synthetic board to each display and back, checks that Tauri's scale agrees with WebView2, and verifies selection and camera. The output reports whether each display used a distinct scale. It never changes the display settings. The same command also reruns the existing window capture and pinned dialog checks.
+
+Dispatch **Frame playback on a hosted Windows runner** for a second Windows environment. It runs four cycles each of 16 × 1080p and 4 × 4K with WebView2 defaults and again with hardware video decode disabled. Only the synthetic measurements and session logs are uploaded. The workflow reports the actual CPU and video adapter. A virtual display adapter can already be using software decode in the default run.
+
 ### Offline retrieval measurements
 
 Use Python 3.11 with the dependencies listed in [the evaluation notes](../../docs/visual-evaluation.md). These probes do not run on application startup. They use the hash-pinned MobileNetV2-12 model and public data only.
