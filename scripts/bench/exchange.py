@@ -43,12 +43,21 @@ EDIT = """
       streamed = true;
     }
     check(media.muted && media.paused, 'Video must start muted and paused');
+    const playbackEvents = [];
+    for (const type of ['playing', 'pause', 'waiting', 'stalled', 'seeking', 'seeked']) {
+      media.addEventListener(type, () => {
+        if (playbackEvents.length < 24) playbackEvents.push([type, media.currentTime]);
+      });
+    }
     setSelection([clip]);
     try {
       await until(() => !media.paused && media.videoWidth && media.currentTime > .4, 'H.264 did not play');
     } catch (error) {
       const evidence = {code: media.error?.code, message: media.error?.message,
-        ready: media.readyState, time: media.currentTime, visible: clip.videoVisible,
+        ready: media.readyState, network: media.networkState, time: media.currentTime,
+        paused: media.paused, seeking: media.seeking, visible: clip.videoVisible, playing: clip.playing,
+        buffered: Array.from({length: media.buffered.length}, (_, i) => [media.buffered.start(i), media.buffered.end(i)]),
+        playbackEvents,
         h264: media.canPlayType('video/mp4; codecs="avc1.42E01E"')};
       throw new Error(error.message + ': ' + JSON.stringify(evidence));
     }

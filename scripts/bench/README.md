@@ -6,7 +6,7 @@ Use the manual **Frame board exchange** workflow on the intended commit. It buil
 
 To reproduce locally, build the UI first. Run `python -B scripts/bench/exchange.py send` on Windows. Transfer only `out/bench/export.frame` into the same relative directory on the test machine. Set `FRAME_EXCHANGE_SHA` to the sender's printed SHA-256 and use the `recipient` role on Windows or `edit` on Linux or macOS. Transfer `edited.frame` back and set the variable to its new digest before running `return` on Windows. Outputs use exclusive creation. Keep unrelated boards out of this directory. The GitHub artifacts expire after one day.
 
-The macOS editor runs an additional media check for local H.264 playback, pause, seek and loop, textured OBJ pixels and zoom, and the PDF attachment. Use `edit --verify-mac-media` to run the same check locally. To repeat only the macOS editor in GitHub Actions, supply the completed run's `source_run` and the Windows board's exact `source_sha` while its synthetic artifact is still available.
+Both editors run additional checks for local H.264 playback, pause, seek and loop, textured OBJ pixels and zoom, and PDF attachment preservation. Linux also checks the signed loopback source with HEAD, byte ranges, and rejection of an invalid signature. Use `edit --verify-media` to repeat these checks locally. To repeat an editor in GitHub Actions, select its platform and supply the completed run's `source_run` and the Windows board's exact `source_sha` while its synthetic artifact is still available.
 
 ## Local tests
 

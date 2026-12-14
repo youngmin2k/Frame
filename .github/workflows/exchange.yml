@@ -67,6 +67,7 @@ jobs:
             gstreamer1.0-gl gstreamer1.0-tools
           gst-inspect-1.0 avdec_h264 >/dev/null
           gst-inspect-1.0 qtdemux >/dev/null
+          gst-inspect-1.0 fakeaudiosink >/dev/null
       - uses: ./.github/actions/exchange-setup
       - uses: actions/download-artifact@v4
         with:
@@ -82,6 +83,10 @@ jobs:
           FRAME_EXCHANGE_SHA: ${{ needs.sender.outputs.digest || inputs.source_sha }}
           LIBGL_ALWAYS_SOFTWARE: "1"
           WEBKIT_DISABLE_DMABUF_RENDERER: "1"
+          # Xvfb has no hardware audio or video output. Keep software video
+          # rendering active and give GStreamer a clocked dummy audio sink.
+          GST_PLUGIN_FEATURE_RANK: "fakeaudiosink:1024"
+          WEBKIT_GST_DISABLE_GL_SINK: "1"
         run: |
           [[ "$FRAME_EXCHANGE_SHA" =~ ^[0-9a-f]{64}$ ]]
           sudo unshare --net -- sh -eu -c '
@@ -98,7 +103,8 @@ jobs:
             "CARGO_TERM_COLOR=$CARGO_TERM_COLOR" "CARGO_PROFILE_RELEASE_OPT_LEVEL=$CARGO_PROFILE_RELEASE_OPT_LEVEL" \
             "CARGO_NET_OFFLINE=true" "PYTHONUTF8=$PYTHONUTF8" "GITHUB_OUTPUT=$GITHUB_OUTPUT" \
             "FRAME_EXCHANGE_SHA=$FRAME_EXCHANGE_SHA" "LIBGL_ALWAYS_SOFTWARE=$LIBGL_ALWAYS_SOFTWARE" \
-            "WEBKIT_DISABLE_DMABUF_RENDERER=$WEBKIT_DISABLE_DMABUF_RENDERER"
+            "WEBKIT_DISABLE_DMABUF_RENDERER=$WEBKIT_DISABLE_DMABUF_RENDERER" \
+            "GST_PLUGIN_FEATURE_RANK=$GST_PLUGIN_FEATURE_RANK" "WEBKIT_GST_DISABLE_GL_SINK=$WEBKIT_GST_DISABLE_GL_SINK"
       - uses: actions/upload-artifact@v4
         with:
           name: edited-board
