@@ -120,8 +120,7 @@ console.log(JSON.stringify({matrix, featureMs:(feature-start)/rows.length, compa
     return matrix, result
 
 
-def model_scores(images, count, weights, cycles):
-    before = memory()
+def model_encoder(weights):
     import onnx
     import onnxruntime as ort
     data = weights.read_bytes()
@@ -136,16 +135,26 @@ def model_scores(images, count, weights, cycles):
     session = ort.InferenceSession(model.SerializeToString(),options,providers=["CPUExecutionProvider"])
     del model, data
     input_id = session.get_inputs()[0].name
+
+    def encode(im):
+        x = (np.asarray(im.resize((224,224)))/255 - [.485,.456,.406]) / [.229,.224,.225]
+        inp = x.transpose(2,0,1).astype("float32")[None]
+        vec, = session.run([embedding], {input_id: inp})
+        return vec.ravel()/max(np.linalg.norm(vec),1e-8)
+
+    return encode
+
+
+def model_scores(images, count, weights, cycles):
+    before = memory()
+    encode = model_encoder(weights)
     times, samples = [], []
     features = []
     start = time.process_time()
     for i in range(cycles):
         im = images[i%len(images)]
         t = time.perf_counter()
-        x = (np.asarray(im.resize((224,224)))/255 - [.485,.456,.406]) / [.229,.224,.225]
-        inp = x.transpose(2,0,1).astype("float32")[None]
-        vec, = session.run([embedding], {input_id: inp})
-        vector = vec.ravel()/max(np.linalg.norm(vec),1e-8)
+        vector = encode(im)
         if i < len(images):
             features.append(vector.astype("float16"))
         times.append((time.perf_counter()-t)*1000)

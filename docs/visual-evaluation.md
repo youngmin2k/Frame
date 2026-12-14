@@ -1,5 +1,30 @@
 # R7 · Đánh giá tìm ảnh trên máy
 
+## Dung lượng và truy vấn 50.000 vector ngày 14/12/2026
+
+Chạy [vector_index.py](../scripts/bench/README.md#offline-retrieval-measurements) trên Windows x64, i7-14700KF, ONNX Runtime 1.23.2, hai luồng CPU. Bộ ảnh Flowers có 500 ảnh nguồn, mỗi ảnh lấy 100 vùng cắt khác vị trí. Giữ ảnh nguồn đã giải mã trong RAM. Dùng 50.000 mẫu để đo tải. Không coi các vùng cắt là 50.000 ảnh độc lập khi đánh giá chất lượng.
+
+| Phép đo | Kết quả |
+|---|---:|
+| Nạp model và khởi tạo phiên | 0,916 giây |
+| Tạo vùng cắt, băm, suy luận, ghi và đồng bộ tệp | 341,926 giây thực, 669,75 giây CPU |
+| Suy luận gồm resize và chuẩn hóa, trung vị / p95 / tối đa | 4,616 / 10,284 / 76,467 ms |
+| 1.280 giá trị float16 và SHA-256 mỗi mục | 129.600.000 byte (123,60 MiB) |
+| Private MiB trước khi nạp model / cao nhất lấy mẫu lúc ghi / lúc đọc | 240,41 / 320,86 / 353,92 |
+| Chênh lệch trung vị RAM giữa hai nửa khi ghi | +1,04 MiB |
+| Mở lại và tìm đầu tiên | 156,497 ms |
+| 31 lần tiếp theo, trung vị / p95 / tối đa | 156,451 / 160,196 / 161,521 ms |
+
+Đọc từng khối 512 hàng, tính điểm với toàn bộ chỉ mục và sắp xếp lấy mười hàng đầu. Mỗi lần mở lại tệp, không xóa cache hệ điều hành. 32/32 lần tìm thấy chính hàng truy vấn trong mười kết quả, SHA-256 tệp khớp sau khi đọc. Đây là xác minh lưu và tra cứu. Chưa đo IPC, cơ sở dữ liệu quản lý thẻ hay vẽ UI. Không dùng con số này để suy ra độ chính xác của gợi ý ảnh khác.
+
+## Đánh giá ẩn tên thuật toán
+
+Mã thử `frame-review-v1`. Dùng 90 mã tác phẩm ở tập đánh giá The Met. API vẫn xác nhận public domain, nhan đề và tác giả trùng. Trong đó 17 ảnh khác SHA-256 so với lần lấy trước. Đã tính lại cả hai bảng xếp hạng trên cùng lượt lấy mới và giữ riêng danh sách nguồn. Không so sánh trực tiếp điểm của hai đợt.
+
+Chọn hai ảnh mỗi nhóm theo thứ tự băm mã tác phẩm với tiền tố cố định. Loại chính ảnh mẫu trước khi lấy top 10 mỗi phương pháp. Trộn hai danh sách, gộp ID chung rồi xáo trộn theo từng truy vấn. Có 12 ảnh mẫu, 204 lựa chọn trên 83 tác phẩm. Câu hỏi là ảnh nào người chấm muốn lưu cùng mẫu vào board. Một ảnh chung được tính cho cả hai phương pháp. Điểm P@10 của mỗi phương pháp là số ảnh được chọn trong các danh sách của phương pháp đó chia 120.
+
+Đã kiểm thử đủ 12 lượt ở chiều rộng 320, 736 và 1.024 px, không gửi câu trả lời thử. Chưa có điểm chấm từ artist. Không thay ngưỡng từ chối gợi ý hoặc đưa model vào Frame. Khóa chấm SHA-256 `cd410b571fa0a7afeaf92d62386065d0b8b1f7905c080d3ae4794042e5d8d9c8`.
+
 ## Bài thử bổ sung với tác phẩm bảo tàng
 
 Chốt phương pháp trước khi đo. Dùng [danh mục Open Access của The Met](https://github.com/metmuseum/openaccess/tree/183c7833db6b66300c20ea1c7768abe02540ec66) và nhãn chủ đề của bảo tàng. Kiểm tra cờ public domain ở cả danh mục và API của từng tác phẩm. Chọn sáu nhóm gồm vũ công, nội thất, mặt trăng, chim trên đồ sứ, thác nước và chân dung. Loại tác phẩm mang nhiều nhãn trong sáu nhóm. Đối chiếu thêm chất liệu qua phân loại của bảo tàng. Bộ này kiểm tra chủ thể và phong cách đa dạng hơn ảnh hoa, chưa có đánh giá mức hữu ích của từng kết quả do artist sử dụng Frame thực hiện.

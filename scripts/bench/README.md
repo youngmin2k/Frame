@@ -8,6 +8,22 @@ To reproduce locally, build the UI first. Run `python -B scripts/bench/exchange.
 
 ## Local tests
 
+### Offline retrieval measurements
+
+Use Python 3.11 with the dependencies listed in [the evaluation notes](../../docs/visual-evaluation.md). These probes do not run on application startup. They use the hash-pinned MobileNetV2-12 model and public data only.
+
+```powershell
+python -B scripts/bench/vector_index.py --download --model out/visual-eval/net.onnx
+python -B scripts/bench/artist_review.py prepare --credits out/bench/met-credits-2.jsonl --model out/visual-eval/net.onnx --out out/bench/artist-v1
+python -B scripts/bench/artist_review.py score --key out/bench/artist-v1/key.json --choices choices.json
+```
+
+The first command also accepts `--archive flower_photos.tgz` instead of downloading. It measures 500 sources × 100 crops, with a temporary binary index. Use `--grid 1` for a short smoke test. It deletes both the index and the temporary download on exit.
+
+The second command needs the credits file from `art_search.py` and a new output directory. It checks the held-out records against The Met API. By default, any change to an image digest fails. Use `--refresh` to create a new review when a public-domain image changed but its artist, title and object ID match. Never merge results from different pools. Retain the generated `credits.jsonl` and `key.json` with the experiment.
+
+Only `review.json` belongs in the blind review. It contains the query and candidate IDs and local WebP previews. Do not reveal the method or rank while collecting selections. Ask which images the artist would save as references alongside each query. The scorer expects a JSON object with one entry per query ID and a list of distinct selected candidate IDs as strings. An explicit empty list means none. Missing answers fail validation. Keep personal selections local.
+
 ### Compare with PureRef 2.1.4
 
 Build the UI, install the normal Python benchmark dependencies and close PureRef before starting. Run `python -B scripts/bench/pureref.py --pureref "C:\Program Files\PureRef\PureRef.exe"` on Windows. This opt-in check starts the installed application via its documented CLI with four temporary scenes derived from the [MIT fixture](../../src-tauri/src/pur_test_data/README.md). It uses a synthetic gradient, never opens a personal board and exits if it detects an existing PureRef process. PureRef may list test paths in recent files.
