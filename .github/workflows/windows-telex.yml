@@ -19,17 +19,28 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/exchange-setup
       - name: Enable the Windows Telex input service on the disposable desktop
-        shell: pwsh
+        shell: powershell
         run: |
-          $telex = '042a:{C2CB2CF0-AF47-413E-9780-8BC3A3C16068}{5FB02EC5-0A77-4684-B4FA-DEF8A2195628}'
-          $languages = Get-WinUserLanguageList
-          if ($languages.LanguageTag -notcontains 'vi-VN') { $languages.Add('vi-VN') }
-          $vietnamese = $languages | Where-Object LanguageTag -EQ 'vi-VN'
-          $vietnamese.InputMethodTips.Clear()
-          $vietnamese.InputMethodTips.Add($telex)
+          $service = '{C2CB2CF0-AF47-413E-9780-8BC3A3C16068}'
+          $profile = '{5FB02EC5-0A77-4684-B4FA-DEF8A2195628}'
+          $registration = "HKLM:\SOFTWARE\Microsoft\CTF\TIP\$service\LanguageProfile\0x0000042a\$profile"
+          if (-not (Test-Path -LiteralPath $registration)) {
+            $capability = Get-WindowsCapability -Online -Name 'Language.Basic~~~vi-VN~0.0.1.0'
+            $capability | Format-List Name, State
+            if ($capability.State -eq 'NotPresent') {
+              Add-WindowsCapability -Online -Name $capability.Name
+            }
+          }
+          $telex = "042A:$service$profile"
+          $languages = New-WinUserLanguageList -Language 'vi-VN'
+          $languages[0].InputMethodTips.Clear()
+          $languages[0].InputMethodTips.Add($telex)
           Set-WinUserLanguageList -LanguageList $languages -Force
           Set-WinDefaultInputMethodOverride -InputTip $telex
-          if ((Get-WinUserLanguageList | Where-Object LanguageTag -EQ 'vi-VN').InputMethodTips -notcontains $telex) {
+          $configured = Get-WinUserLanguageList
+          $configured | ConvertTo-Json -Depth 4
+          Get-WinDefaultInputMethodOverride
+          if (-not (Test-Path -LiteralPath $registration) -or $configured[0].InputMethodTips -notcontains $telex) {
             throw 'Windows did not register the Telex input method'
           }
       - name: Type into an isolated Frame note and verify the committed text
