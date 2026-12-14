@@ -63,11 +63,39 @@ Kiểm tra lại trên máy chạy bài 8 giờ. Đã xác minh bản chia sẻ 
 
 | Trường hợp | Điều kiện hiện có | Phép thử tiếp theo |
 |---|---|---|
-| Máy yếu và ứng dụng đồ họa | Đã đối chứng Blender trên RTX 4070 SUPER và phát video trên Windows VM 4 vCPU | Lặp bài 16 video và 4 video 4K trên máy dùng GPU tích hợp với bộ render phù hợp |
+| Máy yếu và ứng dụng đồ họa | Đã đối chứng Blender trên RTX 4070 SUPER, phát video trên Windows VM 4 vCPU và xác nhận engine giải mã của riêng Frame trên RTX 4070 SUPER | Lặp bài 16 video 1080p và 4 video 4K trên máy có GPU tích hợp, rồi đối chiếu bộ đếm theo adapter |
 | Hai màn hình khác DPI | Đã chuyển cửa sổ ghim 100% → 150% → 100% trên hai màn hình thật. Camera, vùng chọn, Crop, menu, vị trí Open/Save và Eyedropper đều qua | — |
 | Ổ rời | Đã gán lại ký tự ổ trên NVMe và tháo VHDX NTFS trên runner cả khi đang ghi lẫn sau khi đã đóng gói, kiểm tra Save, Recovery, Versions và Library | Chạy hai ca trên ổ NTFS USB dành cho QA bằng [quy trình rút và cắm lại](../scripts/bench/README.md#additional-windows-qa) |
 | Đồng bộ hai máy | Đã thử SMB loopback, Dropbox trên một máy và quy trình hai tiến trình với bản đồng bộ giả lập đến sai thứ tự. Bài kiểm tra thực đã có hai vai trò riêng | Chạy bài kiểm tra `cloud_pair_rejects_stale_save` trên hai máy Windows cùng đồng bộ vào một thư mục |
 | Bộ gõ và điều khiển Windows | OpenKey nhận mã quét do Windows gửi và ghép đúng tiếng Việt trong Frame. Đã thử Ctrl+Alt+F9 từ tiến trình khác, website công khai, bấm biểu tượng khay bằng chuột và hộp thoại thật | Bộ gõ Telex tích hợp Windows với bàn phím vật lý vẫn chưa được xác nhận |
+
+### Đối chiếu engine giải mã của Frame ngày 15/12/2026
+
+Ở `e2e214f`, kiểm tra Windows GPU Engine chỉ lấy các tiến trình thuộc cây Frame thử nghiệm. Ghép LUID từ bộ đếm với tên adapter DXGI và kiểm tra thuộc tính UMA trên node đầu tiên qua D3D12. Chỉ tính mẫu có cả đầu và cuối nằm trong khoảng phát ổn định 2,5 giây. Chạy hai chu kỳ mỗi cấu hình trên Windows, i7-14700KF, RTX 4070 SUPER và WebView2 158. Mỗi hàng giữ đủ hai khoảng phát có bộ đếm thuộc Frame. Qua các ca hover, tắt âm, tua, loop và đóng board trở về số đếm tài nguyên ban đầu.
+
+| Nhóm | Thiết lập WebView2 | Mẫu có VideoDecode / mẫu của Frame | Đỉnh VideoDecode | Khung rơi / tổng khung | CPU toàn bài | Private RAM đỉnh |
+|---|---|---:|---:|---:|---:|---:|
+| 16 × 1080p | Mặc định | 7/7 | 55,324% | 2/2.414 | 15,844 giây | 1.178,2 MiB |
+| 16 × 1080p | Tắt tăng tốc giải mã | 0/8 | — | 0/2.422 | 70,016 giây | 1.649,3 MiB |
+| 4 × 4K | Mặc định | 8/8 | 59,378% | 1/621 | 14,188 giây | 1.194,8 MiB |
+| 4 × 4K | Tắt tăng tốc giải mã | 0/7 | — | 1/644 | 54,703 giây | 2.421,7 MiB |
+
+Ở chế độ mặc định, toàn bộ hoạt động VideoDecode quan sát được trong các khoảng này thuộc RTX 4070 SUPER với LUID `00000000:0000f398`, GPU số 0, engine số 2. Khi yêu cầu tắt tăng tốc giải mã, GPU đó vẫn có hoạt động 3D và Copy. Cột đỉnh đo một engine của riêng Frame. Các số CPU và RAM gồm toàn bài, kể cả các thao tác điều khiển. Phép đo ngắn chưa đại diện cho phiên phát dài. Máy này chưa có GPU tích hợp để chạy đối chứng. [Cách chạy và đọc kết quả](../scripts/bench/README.md#gpu-engine-attribution-during-playback)
+
+Qua 138 kiểm thử Rust, 77 JavaScript và 15 Python. Chạy lại hai board `100` và `mixed` bằng cấu hình mặc định của benchmark, khớp SHA-256 của cả 228 tài nguyên và xác nhận báo cáo GPU chỉ xuất hiện khi bật phép đo.
+
+#### Đối chứng trên Windows VM 4 vCPU
+
+Lặp bài tại `e2e214f` trên runner AMD EPYC 7763, RAM 16 GiB, adapter Microsoft Hyper-V Video. Bộ đếm Windows và phép liệt kê DXGI đều hoạt động. Các mẫu có hoạt động của Frame phủ đủ 16 khoảng phát ổn định. [GitHub Actions 49387568829](https://github.com/youngmin2k/Frame/actions/runs/49387568829) · [Dữ liệu benchmark](https://github.com/youngmin2k/Frame/actions/runs/49387568829/artifacts/16809980562)
+
+| Nhóm | Thiết lập WebView2 | Khoảng phát có mẫu | Mẫu có VideoDecode / mẫu của Frame | Khởi động nhóm, trung vị / tối đa (ms) | Khung rơi khi phát |
+|---|---|---:|---:|---:|---:|
+| 16 × 1080p | Mặc định | 4/4 | 0/14 | 702,05 / 724,2 | 35/4.682 |
+| 16 × 1080p | Tắt tăng tốc giải mã | 4/4 | 0/15 | 818,65 / 1.518,3 | 34/4.710 |
+| 4 × 4K | Mặc định | 4/4 | 0/15 | 134,45 / 136,8 | 15/1.255 |
+| 4 × 4K | Tắt tăng tốc giải mã | 4/4 | 0/15 | 134,55 / 136,2 | 28/1.249 |
+
+Cả hai chế độ hoàn thành các ca hover, pause, tua, loop và kiểm tra tài nguyên khi đóng board. Cả 59 mẫu có hoạt động của Frame chỉ ghi nhận engine 3D trên Microsoft Basic Render Driver được DXGI gắn cờ phần mềm, LUID `00000000:00005c1e`. DXGI cũng liệt kê adapter ảo mang cùng tên, LUID `00000000:00005b8d`, báo UMA và 0 MiB bộ nhớ video riêng. Không có mẫu ổn định nào của Frame trên adapter đó. Kết quả xác nhận giới hạn quan sát của VM. Đường giải mã mặc định trong VM và hành vi trên GPU tích hợp vật lý vẫn chưa được xác định.
 
 ### Bộ gõ Telex trên Windows Server ngày 15/12/2026
 
