@@ -334,6 +334,19 @@ Tại `ab4c299`, lặp bài chuyển file với macOS 15.8.3 ARM64 ở giữa ha
 
 ## R3 · Ảnh đầu tiên khi mở board
 
+### Máy ảo Windows 4 vCPU
+
+Đo tại `563824e` trên Windows Server 2025, Hyper-V Video, AMD EPYC 7763 với 4 vCPU, RAM 16 GiB và WebView2 158. Mỗi bộ 1.000, 5.000 và 10.000 JPEG chạy ba lượt với profile mới, sau đó mở lại cùng file trong từng lượt. Cache của Windows không được xóa. Các cột thời gian ghi bằng ms. [Workflow và log số đo](https://github.com/youngmin2k/Frame/actions/runs/49405357658)
+
+| JPEG | Lớp xem trước, trung vị / chậm nhất | Ảnh đầu trong scene, trung vị / chậm nhất | Mở lại, trung vị / chậm nhất | Fit All đủ pixel, trung vị / chậm nhất | Pan / zoom p95 xấu nhất |
+|---|---|---|---|---|---|
+| 1.000 | Không dùng | 384 / 388 | 277 / 307 | Không đo đủ pixel | 16,5 / 18,2 |
+| 5.000 | 142 / 143 | 1.603 / 1.742 | 1.092 / 1.159 | 5.395 / 5.429 | 16,7 / 19,3 |
+| 10.000 | 170 / 171 | 3.259 / 3.358 | 2.024 / 2.043 | 11.362 / 12.319 | 16,9 / 22,5 |
+
+- Ở 10.000 JPEG, cả ba lượt thử Save sớm đều có 0 lệnh ghi và sau đó đủ 10.000 thẻ. Qua lưu và đối chiếu SHA-256 của 48.000 ảnh trong 9 lượt. Đỉnh private bytes của cây tiến trình cho ba cỡ lần lượt 205,9, 343,0 và 463,2 MiB.
+- Mốc Fit All đủ pixel trên VM chậm hơn mục tiêu 2 giây. Cột pan và zoom đo trong vùng nhìn ban đầu. Các lượt pan khi lớp tổng quan đang dựng ghi riêng trong log `overview`. Hyper-V Video chưa kiểm chứng được GPU tích hợp vật lý.
+
 ### Sau điều chỉnh Fit All
 
 - Chạy lại 3 lượt trên 10.000 JPEG (`open-gabqpdt6`). Máy báo 28 luồng. Cho phép tối đa 8 lô JPEG nhỏ đồng thời khi có từ 8.192 thẻ trong lớp tổng quan, từ 16 luồng và từng ảnh trong lô không quá 256 KiB. Giữ giới hạn khi cửa sổ ẩn hoặc đang kéo, zoom. Không tăng số lô cho các tác vụ khác. Mỗi lượt có 9.890 ảnh dùng đường giải mã native.
