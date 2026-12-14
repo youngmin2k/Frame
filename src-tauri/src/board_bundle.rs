@@ -3,13 +3,13 @@ use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
     fs::{self, File},
-    io::{self, BufRead, BufReader, BufWriter, Read, Seek, Write},
+    io::{self, BufRead, BufReader, BufWriter, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     sync::Arc,
 };
 use tempfile::{Builder, TempDir};
 use uuid::Uuid;
-use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
+use zip::{CompressionMethod, ZipArchive, ZipWriter, result::ZipError, write::SimpleFileOptions};
 
 const MANIFEST: &str = "scene.json";
 const LIBRARY_MANIFEST_LIMIT: u64 = 64 * 1024 * 1024;
@@ -67,7 +67,67 @@ pub(crate) fn asset_name(name: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-fn write_asset(zip: &mut ZipWriter<&mut File>, source: &Path, name: &str) -> Result<(), String> {
+// Windows can report a successful seek to the wrong offset after a volume is
+// detached. Check offsets before ZIP finalizes an entry using that position.
+struct ArchiveWriter<W> {
+    inner: W,
+    position: u64,
+    length: u64,
+}
+
+impl<W> ArchiveWriter<W> {
+    fn new(inner: W) -> Self {
+        Self {
+            inner,
+            position: 0,
+            length: 0,
+        }
+    }
+}
+
+impl<W: Write> Write for ArchiveWriter<W> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let written = self.inner.write(bytes)?;
+        self.position += written as u64;
+        self.length = self.length.max(self.position);
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+impl<W: Seek> Seek for ArchiveWriter<W> {
+    fn seek(&mut self, from: SeekFrom) -> io::Result<u64> {
+        let expected = match from {
+            SeekFrom::Start(offset) => Some(offset),
+            SeekFrom::Current(offset) => self.position.checked_add_signed(offset),
+            SeekFrom::End(offset) => self.length.checked_add_signed(offset),
+        };
+        let actual = self.inner.seek(from)?;
+        if expected != Some(actual) {
+            return Err(io::Error::other(
+                "The archive position changed while saving. Check the destination drive and try again.",
+            ));
+        }
+        self.position = actual;
+        Ok(actual)
+    }
+}
+
+fn archive_write_error(error: ZipError) -> String {
+    match error {
+        ZipError::Io(error) => err(error),
+        error => err(error),
+    }
+}
+
+fn write_asset(
+    zip: &mut ZipWriter<impl Write + Seek>,
+    source: &Path,
+    name: &str,
+) -> Result<(), String> {
     asset_name(name)?;
     let mut file = File::open(source)
         .map_err(|error| format!("Could not include {}: {error}", source.display()))?;
@@ -78,7 +138,7 @@ fn write_asset(zip: &mut ZipWriter<&mut File>, source: &Path, name: &str) -> Res
             .compression_method(CompressionMethod::Stored)
             .large_file(size >= u32::MAX as u64),
     )
-    .map_err(err)?;
+    .map_err(archive_write_error)?;
     if copy_bytes(&mut file, zip, size)? != size {
         return Err(format!("Media changed while saving: {}", source.display()));
     }
@@ -339,7 +399,7 @@ pub(crate) fn stage(
     let mut temp = crate::board_save::StagedArchive::new(&parent, profile).map_err(err)?;
     #[cfg(all(test, windows))]
     let mut checkpoint = stage_test::take().map(|pause| (pause, temp.path().to_path_buf()));
-    let mut zip = ZipWriter::new(temp.as_file_mut());
+    let mut zip = ZipWriter::new(ArchiveWriter::new(temp.as_file_mut()));
     for (source, name) in &entries {
         write_asset(&mut zip, source, name)?;
         #[cfg(all(test, windows))]
@@ -353,7 +413,7 @@ pub(crate) fn stage(
             .compression_method(CompressionMethod::Stored)
             .large_file(true),
     )
-    .map_err(err)?;
+    .map_err(archive_write_error)?;
     // Coalesce JSON's many tiny writes while keeping the manifest streaming.
     // Flush explicitly so a final write error cannot replace a good board.
     {
@@ -361,7 +421,7 @@ pub(crate) fn stage(
         serde_json::to_writer(&mut manifest, &data).map_err(err)?;
         manifest.flush().map_err(err)?;
     }
-    zip.finish().map_err(err)?.sync_all().map_err(err)?;
+    zip.finish().map_err(archive_write_error)?.inner.sync_all().map_err(err)?;
     {
         let mut archive = ZipArchive::new(BufReader::new(temp.as_file_mut())).map_err(err)?;
         if archive.len() != entries.len() + 1 {
@@ -727,6 +787,50 @@ fn extract_assets(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejects_an_unexpected_seek_position_during_zip_finalization() {
+        use std::cell::Cell;
+
+        struct Volume<'a> {
+            file: io::Cursor<Vec<u8>>,
+            detached: &'a Cell<bool>,
+        }
+
+        impl Write for Volume<'_> {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                self.file.write(bytes)
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                self.file.flush()
+            }
+        }
+
+        impl Seek for Volume<'_> {
+            fn seek(&mut self, from: SeekFrom) -> io::Result<u64> {
+                if self.detached.get() {
+                    return Ok(0);
+                }
+                self.file.seek(from)
+            }
+        }
+
+        let detached = Cell::new(false);
+        let mut zip = ZipWriter::new(ArchiveWriter::new(Volume {
+            file: io::Cursor::default(),
+            detached: &detached,
+        }));
+        zip.start_file("first", SimpleFileOptions::default()).unwrap();
+        zip.write_all(b"original bytes").unwrap();
+        detached.set(true);
+        let error = zip
+            .finish()
+            .map_err(archive_write_error)
+            .err()
+            .expect("unexpected offset must fail staging");
+        assert!(error.contains("archive position changed"));
+    }
     use serde_json::json;
     use std::io::Write;
 
