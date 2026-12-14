@@ -7,6 +7,7 @@ on:
         type: choice
         options:
           - telex
+          - openkey
           - tray
         default: telex
 
@@ -20,7 +21,7 @@ env:
 
 jobs:
   telex:
-    if: inputs.check == 'telex'
+    if: inputs.check == 'telex' || inputs.check == 'openkey'
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -29,6 +30,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/exchange-setup
       - name: Enable the Windows Telex input service on the disposable desktop
+        if: inputs.check == 'telex'
         shell: powershell
         run: |
           $service = '{C2CB2CF0-AF47-413E-9780-8BC3A3C16068}'
@@ -54,7 +56,41 @@ jobs:
             throw 'Windows did not register the Telex input method'
           }
       - name: Type into an isolated Frame note and verify the committed text
+        if: inputs.check == 'telex'
         run: python -B scripts/bench/windows_telex.py
+      - name: Verify OpenKey Telex in Frame and a Windows text control
+        if: inputs.check == 'openkey'
+        shell: pwsh
+        env:
+          FRAME_TEST_TELEX_ENGINE: openkey
+        run: |
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Use a disposable hosted desktop.' }
+          $openKeyRoot = Join-Path $env:RUNNER_TEMP "openkey-$([guid]::NewGuid())"
+          New-Item -ItemType Directory -Path $openKeyRoot | Out-Null
+          $archive = Join-Path $openKeyRoot 'release.zip'
+          Invoke-WebRequest 'https://github.com/tuyenvm/OpenKey/releases/download/2.0.5/OpenKey64-Windows-2.0.5-RC.zip' -OutFile $archive
+          if ((Get-FileHash -LiteralPath $archive).Hash -ne 'EC5860DBD25CE2F949366838FA22C46E88324463F1D818EB9F329BB431ACE62F') {
+            throw 'The pinned OpenKey archive changed.'
+          }
+          Expand-Archive -LiteralPath $archive -DestinationPath $openKeyRoot
+          $settings = 'HKCU:SOFTWARETuyenMaiOpenKey'
+          New-Item -Path $settings -Force | Out-Null
+          $options = @{
+            vLanguage = 1; vInputType = 0; vCodeTable = 0; vUseSmartSwitchKey = 0
+            vShowOnStartUp = 0; vRunWithWindows = 0; vRunAsAdmin = 0; vUseMacro = 0
+          }
+          foreach ($option in $options.GetEnumerator()) {
+            New-ItemProperty -LiteralPath $settings -Name $option.Key -Value $option.Value -PropertyType DWord -Force | Out-Null
+          }
+          $engine = Start-Process -FilePath (Join-Path $openKeyRoot 'OpenKey64.exe') -PassThru -WindowStyle Hidden
+          try {
+            Start-Sleep -Milliseconds 500
+            if ($engine.HasExited) { throw 'OpenKey did not start.' }
+            python -B scripts/bench/windows_telex.py
+            if ($LASTEXITCODE -ne 0) { throw 'OpenKey Telex QA failed.' }
+          } finally {
+            if (-not $engine.HasExited) { $engine.Kill() }
+          }
       - uses: actions/upload-artifact@v4
         if: always()
         with:

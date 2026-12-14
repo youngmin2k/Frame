@@ -1,4 +1,4 @@
-"""Check a Frame note with real Windows Telex on a disposable hosted runner."""
+"""Check a Frame note with a Telex input method on a disposable hosted runner."""
 import ctypes
 from ctypes import wintypes
 import json
@@ -24,6 +24,9 @@ NATIVE = '''
             }
             window.set_focus().map_err(err)?;
             let hwnd = window.hwnd().map_err(err)?.0 as usize;
+            if std::env::var("FRAME_TEST_TELEX_ENGINE").as_deref() == Ok("openkey") {
+                return Ok(json!({"hwnd": hwnd, "engine": "OpenKey"}));
+            }
             let (tx, mut rx) = tauri::async_runtime::channel(1);
             window.run_on_main_thread(move || {
                 let status = (|| -> windows::core::Result<Value> {
@@ -110,13 +113,17 @@ PROBE = '''
     await until(() => !editingNote, 'Native Ctrl+Enter did not commit the note');
     await log('native-telex-result', {text:item.path, ...observed});
     check(observed.key > 0 && observed.input > 0, 'No trusted Windows key and input events');
-    if (item.path.normalize('NFC') !== 'tiếng việt') {
+    const expected = 'tiếng việt';
+    const noteMatches = item.path.normalize('NFC') === expected;
+    if (native.engine === 'OpenKey' || !noteMatches) {
       await log('native-control-ready', await invoke('bench-telex-control'));
       await delay(2500);
       const {text} = await invoke('bench-telex-control', {read:true});
-      await log('native-control-result', {text, composed:text.trim().normalize('NFC') === 'tiếng việt'});
-      throw Error('Windows Telex did not produce the expected text in the Frame note');
+      const composed = text.trim().normalize('NFC') === expected;
+      await log('native-control-result', {text, composed});
+      if (native.engine === 'OpenKey') check(composed, 'OpenKey did not compose in the Windows edit control');
     }
+    check(noteMatches, 'Telex did not produce the expected text in the Frame note');
     check(!errors.length, errors.join(' / '));
     clearBoard();
     await log('done');
