@@ -1,5 +1,12 @@
 name: Frame board exchange
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      editor:
+        description: Platform that opens and edits the Windows board
+        type: choice
+        options: [linux, macos]
+        default: linux
 
 permissions:
   contents: read
@@ -34,6 +41,7 @@ jobs:
 
   linux:
     needs: sender
+    if: inputs.editor == 'linux'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     outputs:
@@ -77,13 +85,48 @@ jobs:
             "WEBKIT_DISABLE_DMABUF_RENDERER=$WEBKIT_DISABLE_DMABUF_RENDERER"
       - uses: actions/upload-artifact@v4
         with:
-          name: linux-board
+          name: edited-board
+          path: out/bench/edited.frame
+          if-no-files-found: error
+          retention-days: 1
+
+  macos:
+    needs: sender
+    if: inputs.editor == 'macos'
+    runs-on: macos-15
+    timeout-minutes: 45
+    outputs:
+      digest: ${{ steps.edit.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/exchange-setup
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-board
+          path: out/bench
+      - name: Record macOS and fetch native build dependencies
+        run: |
+          sw_vers
+          uname -sm
+          rustc -vV
+          cargo fetch --locked --manifest-path src-tauri/Cargo.toml --target "$(rustc -vV | sed -n 's/^host: //p')"
+      - name: Open, edit, undo, redo, save and reopen in WKWebView
+        id: edit
+        env:
+          CARGO_NET_OFFLINE: "true"
+          FRAME_EXCHANGE_SHA: ${{ needs.sender.outputs.digest }}
+        run: python -B scripts/bench/exchange.py edit
+      - uses: actions/upload-artifact@v4
+        with:
+          name: edited-board
           path: out/bench/edited.frame
           if-no-files-found: error
           retention-days: 1
 
   receiver:
-    needs: [sender, linux]
+    needs: [sender, linux, macos]
     if: ${{ !cancelled() && needs.sender.result == 'success' }}
     runs-on: windows-latest
     timeout-minutes: 45
@@ -101,12 +144,12 @@ jobs:
           FRAME_EXCHANGE_SHA: ${{ needs.sender.outputs.digest }}
         run: python -B scripts/bench/exchange.py recipient
       - uses: actions/download-artifact@v4
-        if: needs.linux.result == 'success'
+        if: needs.linux.result == 'success' || needs.macos.result == 'success'
         with:
-          name: linux-board
+          name: edited-board
           path: out/bench
-      - name: Reopen Linux copy on Windows
-        if: needs.linux.result == 'success'
+      - name: Reopen the edited copy on Windows
+        if: needs.linux.result == 'success' || needs.macos.result == 'success'
         env:
-          FRAME_EXCHANGE_SHA: ${{ needs.linux.outputs.digest }}
+          FRAME_EXCHANGE_SHA: ${{ needs.linux.outputs.digest || needs.macos.outputs.digest }}
         run: python -B scripts/bench/exchange.py return
