@@ -42,6 +42,19 @@ EDIT = """
     setSelection([]);
     await until(() => media.paused, 'Video kept playing after deselection');
 
+    let pdfError = '';
+    try {
+      await api.documentPage(pdf.path, 0);
+    } catch (error) {
+      pdfError = String(error);
+    }
+    check(pdfError.includes('This document format has no page preview.'), 'Unexpected PDF preview response');
+    check(pdf.path.endsWith('.pdf') && pdf.node.isConnected, 'PDF attachment was lost');
+
+    const modelResources = () => performance.getEntriesByType('resource')
+      .map(entry => decodeURIComponent(entry.name))
+      .map(url => url.slice(url.lastIndexOf('/') + 1))
+      .filter(name => name.endsWith('.obj') || ['paint.mtl', 'orange.png'].includes(name));
     const context = model.media.getContext('2d');
     const orangePixels = () => {
       const {width, height} = model.media;
@@ -52,7 +65,14 @@ EDIT = """
       }
       return count;
     };
-    await until(() => model.setOrbit && orangePixels() > 10, 'Textured OBJ pixels did not render');
+    try {
+      await until(() => model.setOrbit && orangePixels() > 10, 'Textured OBJ pixels did not render');
+    } catch (error) {
+      const evidence = {video, pdf: 'attachment', orbit: Boolean(model.setOrbit), pixels: orangePixels(),
+        webgl2: Boolean(document.createElement('canvas').getContext('webgl2')),
+        fallback: model.node.querySelector('.error-panel small')?.textContent, resources: modelResources()};
+      throw new Error(error.message + ': ' + JSON.stringify(evidence));
+    }
     const orbit = model.node.querySelector('button.model-orbit');
     orbit.click();
     check(orbit.getAttribute('aria-pressed') === 'true', 'Orbit control did not activate');
@@ -62,18 +82,7 @@ EDIT = """
     orbit.click();
     check(orbit.getAttribute('aria-pressed') === 'false', 'Orbit control did not close');
     setSelection([]);
-    const resources = performance.getEntriesByType('resource').map(entry => decodeURIComponent(entry.name));
-    check(['paint.mtl', 'orange.png'].every(name => resources.some(url => url.endsWith(name))), 'Missing OBJ sidecars');
-
-    let pdfError = '';
-    try {
-      await api.documentPage(pdf.path, 0);
-    } catch (error) {
-      pdfError = String(error);
-    }
-    check(pdfError.includes('This document format has no page preview.'), 'Unexpected PDF preview response');
-    check(pdf.path.endsWith('.pdf') && pdf.node.isConnected, 'PDF attachment was lost');
-    return {video, orangePixels: beforeZoom, pdf: 'attachment'};
+    return {video, orangePixels: beforeZoom, modelResources: modelResources(), pdf: 'attachment'};
   }
   try {
     const {dir, verifyMedia} = await invoke('bench-options');

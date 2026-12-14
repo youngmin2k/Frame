@@ -26,7 +26,7 @@ async function loadModel(src, path, localAsset, extension) {
 
 async function parseModel(src, path, localAsset, extension, manager) {
   const marker = 'frame-model-local:';
-  const isLocal = /^([a-z]:[\\/]|\\\\)/i.test(path);
+  const isLocal = path.startsWith('/') || /^([a-z]:[\\/]|\\\\)/i.test(path);
   if (isLocal) {
     const directory = path.replace(/\\/g, '/').split('/').slice(0, -1).join('/');
     manager.setURLModifier(url => {
