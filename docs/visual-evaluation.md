@@ -2,7 +2,7 @@
 
 ## Sàng lọc hiệu năng DINOv2 Small Q4
 
-Ngày 15/12/2026, chạy bản ONNX Q4 đã chốt revision `08c606e`, 16.861.104 byte, SHA-256 `0f4a7f7d8524f2959407d0f35b09281111bc90c6ed105509290e36da1c669314`. Trọng số gốc DINOv2 Small công bố theo Apache 2.0. Trên Windows x64, i7-14700KF, ONNX Runtime 1.23.2 và hai luồng CPU, đo 160 lượt trên tám ảnh RGB giải mã sẵn sau 12 lượt làm nóng. Dùng kích thước cạnh ngắn 256, crop giữa 224, chuẩn hóa theo cấu hình model và lấy vector CLS 384 chiều. [DINOv2 Small](https://huggingface.co/facebook/dinov2-small) · [Bản ONNX](https://huggingface.co/onnx-community/dinov2-small-ONNX/tree/08c606e3123472a388efa59181b677d428f69bbd)
+Ngày 15/12/2026, chạy bản ONNX Q4 đã chốt revision `08c606e`, 16.861.104 byte, SHA-256 `0f4a7f7d8524f2959407d0f35b09281111bc90c6ed105509290e36da1c669314`. Trọng số gốc DINOv2 Small công bố theo Apache 2.0. Trên Windows x64, i7-14700KF, ONNX Runtime 1.23.2 và hai luồng CPU, đo 160 lượt trên tám ảnh RGB tổng hợp đã có sẵn trong RAM, sau 12 lượt làm nóng. Dùng kích thước cạnh ngắn 256, crop giữa 224, chuẩn hóa theo cấu hình model và lấy vector CLS 384 chiều. [DINOv2 Small](https://huggingface.co/facebook/dinov2-small) · [Bản ONNX](https://huggingface.co/onnx-community/dinov2-small-ONNX/tree/08c606e3123472a388efa59181b677d428f69bbd)
 
 Trung vị 91,44 ms, p95 102,81 ms, tính cả resize và chuẩn hóa. Phiên mất 66,2 ms để khởi tạo, private bytes tăng 41,66 MiB sau làm nóng. Chỉ mục 50.000 vector float16 kèm SHA-256 ước tính 40.000.000 byte. Lượt sàng lọc vượt cả ngân sách trung vị 10 ms và p95 25 ms nên dừng trước bài dài hạn và bài chấm chất lượng ảnh. Kết quả chỉ loại cấu hình Q4 này trên CPU đã thử.
 

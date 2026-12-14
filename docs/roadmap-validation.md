@@ -257,6 +257,8 @@ Trước sửa, cả 16 lần chậm đều trùng với 1–2 khung rơi trên 
 
 Lặp lại sau bản sửa luồng lưu tại `e062a41`. Ubuntu qua các bước mở, sửa, undo, redo, lưu và mở bản sao. Hai file chuyển đến máy Windows có đủ 8 thẻ và 7 tài sản. SHA-256 bản Windows gửi là `7db6e4be68fc6681a0d2333f1afa73968b3915319d24f114253a081a81c0469f`, SHA-256 bản Ubuntu lưu là `28309a8722d21451f98e19029563f414f8ee3c82211e69d9d58e069bd89d2a80`. SHA-256 của media và thứ tự nguồn từng thẻ giữ nguyên qua lần sửa. [GitHub Actions 49347337223](https://github.com/youngmin2k/Frame/actions/runs/49347337223)
 
+Chạy lại tại `0995b36` sau bản sửa revision cho Dropbox. Máy Windows thứ hai mở đủ 6 thẻ từ gói gốc và 8 thẻ từ gói Ubuntu đã sửa, với 7 tài nguyên trong mỗi gói. Gói gốc khớp SHA-256 `dd909b4855411ae134d18cb93a8963d8cd57441e5399279c2d2b9662c9818294`. Gói từ Ubuntu khớp `095393b736943747c5c51eb2c07c15dc09c7ff9cc338f37b6517a31ebae178f8`. Phép thử so sánh SHA-256 từng tài nguyên và thứ tự thẻ sau khi chỉnh sửa. [Kết quả chuyển file tại 0995b36](https://github.com/youngmin2k/Frame/actions/runs/49365342884)
+
 | Gói | Số thẻ Windows đọc được | Tài nguyên giữ nguyên | SHA-256 khớp trước và sau truyền |
 |---|---:|---:|---|
 | Windows gửi | 6 | 7 | `53e2f656a7c84359f4a0905249ae391b163e275f1a02dc4f3a288e29edc38c71` |
