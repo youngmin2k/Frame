@@ -69,6 +69,10 @@ Kiểm tra lại trên máy chạy bài 8 giờ. Đã xác minh bản chia sẻ 
 | Đồng bộ hai máy | Đã thử hai tiến trình truy cập một board qua SMB loopback. Runner chuyển tệp tĩnh. Chưa có thư mục cloud thử chung từ hai máy | Cùng mở một bản tổng hợp, sửa cả hai, chờ đồng bộ, kiểm tra cảnh báo, lịch sử và lưu riêng khi có xung đột |
 | Bộ gõ và điều khiển Windows | Đã thử IME mô phỏng, nhập Unicode, Ctrl+Alt+F9 từ tiến trình khác, website công khai, đăng ký và thông điệp khay Win32, hộp thoại thật | Kiểm tra Telex thật và nhấp biểu tượng khay |
 
+### Bộ gõ Telex trên Windows Server ngày 15/12/2026
+
+- [Lượt thử Telex](https://github.com/youngmin2k/Frame/actions/runs/49349010707) kích hoạt bộ gõ Vietnamese Telex trong tiến trình Frame. WebView2 158 nhận 17 sự kiện phím và 15 sự kiện nhập do hệ điều hành gửi, Ctrl+Enter chốt note, chưa có sự kiện ghép chữ. Note lưu `tieengs vieetj` thay vì “tiếng việt”. Tiếp tục thử kích hoạt trên toàn phiên desktop của máy ảo và ghi ngôn ngữ ở luồng đang nhận phím. Hồ sơ Windows trên máy người dùng vẫn chỉ có cấu hình tiếng Anh ban đầu.
+
 ### Đường dẫn ổ đĩa biến mất ngày 15/12/2026
 
 - Phép thử `disconnected_drive_preserves_board_and_recovers_edits` tái hiện lỗi Windows để lại tệp đóng gói tạm khi ký tự ổ biến mất ngay trước lúc ghi đè. Frame giờ tạo tệp tạm trong thư mục đích đã phân giải. Trước khi ghi, Frame kiểm tra đích vẫn trỏ đến thư mục đó. Nếu ký tự ổ trỏ sang thư mục thứ hai, thao tác đang dở bị từ chối cả khi tên file đích còn trống.

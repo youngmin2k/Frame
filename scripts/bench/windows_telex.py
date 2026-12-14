@@ -19,6 +19,9 @@ NATIVE = '''
                 System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER},
                 UI::TextServices::*,
             };
+            if std::env::var("RUNNER_ENVIRONMENT").as_deref() != Ok("github-hosted") {
+                return Err("Telex must use a disposable Windows desktop".into());
+            }
             window.set_focus().map_err(err)?;
             let hwnd = window.hwnd().map_err(err)?.0 as usize;
             let (tx, mut rx) = tauri::async_runtime::channel(1);
@@ -33,7 +36,7 @@ NATIVE = '''
                         let language = settings.ChangeCurrentLanguage(0x042a);
                         let activation = profiles.ActivateProfile(
                             TF_PROFILETYPE_INPUTPROCESSOR, 0x042a, &service, &telex,
-                            Default::default(), TF_IPPMF_FORPROCESS | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE,
+                            Default::default(), TF_IPPMF_FORSESSION | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE,
                         );
                         let mut active = TF_INPUTPROCESSORPROFILE::default();
                         let found = profiles.GetActiveProfile(&GUID_TFCAT_TIP_KEYBOARD, &mut active);
@@ -53,6 +56,7 @@ PROBE = '''
     await document.fonts.ready;
     const native = await invoke('bench-telex');
     await until(() => document.hasFocus(), 'Hosted benchmark window never received focus');
+    await delay(250);
     editNote(null, {x:130, y:120});
     const {item, note} = editingNote;
     check(document.activeElement === note, 'Note did not receive focus');
@@ -103,11 +107,27 @@ def type_telex(window, pid):
     user = ctypes.WinDLL("user32")
     user.GetForegroundWindow.restype = wintypes.HWND
     user.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user.GetKeyboardLayout.argtypes = [wintypes.DWORD]
+    user.GetKeyboardLayout.restype = wintypes.HANDLE
     user.keybd_event.argtypes = [wintypes.BYTE, wintypes.BYTE, wintypes.DWORD, ctypes.c_size_t]
+
+    class GuiThreadInfo(ctypes.Structure):
+        _fields_ = [("size", wintypes.DWORD), ("flags", wintypes.DWORD),
+                    ("active", wintypes.HWND), ("focus", wintypes.HWND), ("capture", wintypes.HWND),
+                    ("menu_owner", wintypes.HWND), ("move_size", wintypes.HWND),
+                    ("caret", wintypes.HWND), ("caret_rect", wintypes.RECT)]
+
     owner = wintypes.DWORD()
-    user.GetWindowThreadProcessId(window, ctypes.byref(owner))
+    ui_thread = user.GetWindowThreadProcessId(window, ctypes.byref(owner))
     if owner.value != pid:
         raise RuntimeError("The foreground window does not belong to the benchmark")
+    info = GuiThreadInfo(size=ctypes.sizeof(GuiThreadInfo))
+    if not user.GetGUIThreadInfo(ui_thread, ctypes.byref(info)) or not info.focus:
+        raise RuntimeError("The benchmark did not have an active Windows text target")
+    focus_thread = user.GetWindowThreadProcessId(info.focus, ctypes.byref(owner))
+    print({"host_language": hex((user.GetKeyboardLayout(ui_thread) or 0) & 0xffff),
+           "focus_language": hex((user.GetKeyboardLayout(focus_thread) or 0) & 0xffff),
+           "focus_in_frame_process": owner.value == pid}, flush=True)
 
     def keys(*virtual_keys):
         if user.GetForegroundWindow() != window:
@@ -133,6 +153,7 @@ def execute(home):
         count = 0
         try:
             while time.monotonic() < deadline:
+                exit_code = child.poll()
                 if logfile.is_file():
                     lines = logfile.read_text(encoding="utf8").splitlines(keepends=True)
                     for line in lines[count:]:
@@ -144,12 +165,13 @@ def execute(home):
                         if event["stage"] == "native-telex-ready":
                             type_telex(event["hwnd"], child.pid)
                         if event["stage"] == "done":
-                            child.wait(5)
+                            if child.wait(5) != 0:
+                                raise RuntimeError("Frame exited unsuccessfully after the Telex check")
                             return
                         if event["stage"] == "error":
                             raise RuntimeError(event)
-                if child.poll() is not None:
-                    raise RuntimeError(f"Frame exited with code {child.returncode} before verification")
+                if exit_code is not None:
+                    raise RuntimeError(f"Frame exited with code {exit_code} before verification")
                 time.sleep(.1)
             raise TimeoutError("Frame did not report the Telex result")
         finally:
