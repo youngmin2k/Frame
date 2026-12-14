@@ -1,10 +1,11 @@
-"""Exchange a synthetic share across isolated Windows and Linux test runners."""
+"""Exchange a synthetic share across isolated Windows, Linux and macOS runners."""
 import argparse
 import hashlib
 import json
 import os
 from pathlib import Path
 import shutil
+import sys
 import tempfile
 from zipfile import ZipFile
 
@@ -16,14 +17,73 @@ EDIT = """
 ;(async () => {
   const invoke = (action, payload = {}) => window.__TAURI__.core.invoke('frame_request', {action, payload});
   const check = (condition, message) => { if (!condition) throw Error(message); };
+  async function until(predicate, message) {
+    const started = performance.now();
+    while (!predicate()) {
+      check(performance.now() - started < 15000, message);
+      await new Promise(resolve => setTimeout(resolve, 35));
+    }
+  }
+  async function checkMedia(pdf, model, clip) {
+    const media = clip.media;
+    check(media.muted && media.paused, 'Video must start muted and paused');
+    setSelection([clip]);
+    await until(() => !media.paused && media.videoWidth && media.currentTime > .4, 'H.264 did not play');
+    check(media.muted, 'Playback changed the default mute state');
+    setPlayback(clip, false);
+    await until(() => media.paused, 'Pause did not stop the video');
+    seekVideo(clip, 55);
+    await until(() => !media.seeking && Math.abs(media.currentTime / media.duration - .55) < .025, 'Paused seek failed');
+    setPlayback(clip, true);
+    await until(() => !media.paused, 'Video did not resume after seeking');
+    seekVideo(clip, 95);
+    await until(() => !media.seeking && media.currentTime < media.duration * .22, 'Video did not return to its loop start');
+    const video = {width: media.videoWidth, height: media.videoHeight, duration: media.duration, loop: rangeOf(clip)};
+    setSelection([]);
+    await until(() => media.paused, 'Video kept playing after deselection');
+
+    const context = model.media.getContext('2d');
+    const orangePixels = () => {
+      const {width, height} = model.media;
+      const pixels = context.getImageData(0, 0, width, height).data;
+      let count = 0;
+      for (let i = 0; i < pixels.length; i += 4) {
+        if (pixels[i+3] > 180 && pixels[i] > pixels[i+1] + 15 && pixels[i+1] > pixels[i+2] + 15) count++;
+      }
+      return count;
+    };
+    await until(() => model.setOrbit && orangePixels() > 10, 'Textured OBJ pixels did not render');
+    const orbit = model.node.querySelector('button.model-orbit');
+    orbit.click();
+    check(orbit.getAttribute('aria-pressed') === 'true', 'Orbit control did not activate');
+    const beforeZoom = orangePixels();
+    model.node.querySelector('button[title="Zoom model in"]').click();
+    await until(() => Math.abs(orangePixels() - beforeZoom) > 10, 'Model zoom did not change the preview');
+    orbit.click();
+    check(orbit.getAttribute('aria-pressed') === 'false', 'Orbit control did not close');
+    setSelection([]);
+    const resources = performance.getEntriesByType('resource').map(entry => decodeURIComponent(entry.name));
+    check(['paint.mtl', 'orange.png'].every(name => resources.some(url => url.endsWith(name))), 'Missing OBJ sidecars');
+
+    let pdfError = '';
+    try {
+      await api.documentPage(pdf.path, 0);
+    } catch (error) {
+      pdfError = String(error);
+    }
+    check(pdfError.includes('This document format has no page preview.'), 'Unexpected PDF preview response');
+    check(pdf.path.endsWith('.pdf') && pdf.node.isConnected, 'PDF attachment was lost');
+    return {video, orangePixels: beforeZoom, pdf: 'attachment'};
+  }
   try {
-    const {dir} = await invoke('bench-options');
+    const {dir, verifyMedia} = await invoke('bench-options');
     const result = await api.openBoard(dir + '/source.frame');
     loadBoard(result);
     check(!result.scene.skipped && items.length === 6, 'Missing references');
-    const [image,,,clip] = items;
+    const [image,pdf,model,clip] = items;
     await image.media.decode();
     check(image.x === 20 && clip.videoNotes.length && rangeOf(clip).join() === '5,85', 'Input mismatch');
+    const checked = verifyMedia ? await checkMedia(pdf, model, clip) : null;
     const before = historyState();
     image.x += 42;
     renderItem(image);
@@ -44,7 +104,7 @@ EDIT = """
     loadBoard(await api.openBoard(saved.filePath));
     check(items.length === 8 && items[6].path === 'Đèn vàng' && items[7].node.hidden &&
       items[0].imageView?.crop?.w === .75 && items[0].x === 62, 'Reopened copy lost edits');
-    await invoke('bench-log',{stage:'done',role:'edit',agent:navigator.userAgent,cards:items.length});
+    await invoke('bench-log',{stage:'done',role:'edit',agent:navigator.userAgent,cards:items.length,media:checked});
   } catch (error) {
     await invoke('bench-log',{stage:'error',message:String(error),stack:error.stack});
   } finally { await invoke('bench-exit'); }
@@ -64,9 +124,12 @@ def signatures(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("role", choices=("send", "recipient", "edit", "return"))
+    parser.add_argument("--verify-mac-media", action="store_true")
     args = parser.parse_args()
     if os.name != "nt" and args.role != "edit":
         parser.error("Only the editor is platform independent")
+    if args.verify_mac_media and (args.role != "edit" or sys.platform != "darwin"):
+        parser.error("The media check expects the macOS editor")
     parent = run.ROOT / "out/bench"
     parent.mkdir(parents=True, exist_ok=True)
     if parent.resolve() != parent:
@@ -93,7 +156,7 @@ def main():
         if digest.hex() != os.environ["FRAME_EXCHANGE_SHA"]:
             raise RuntimeError("Unexpected handoff digest")
         before = signatures(source)
-        share.execute(home, args.role, 0)
+        share.execute(home, args.role, 0, options={"verifyMedia": args.verify_mac_media})
         if share.board_digest(source) != digest:
             raise RuntimeError("Source modified")
         if args.role != "edit":

@@ -7,8 +7,15 @@ on:
         type: choice
         options: [linux, macos]
         default: linux
+      source_run:
+        description: Optional run ID for an existing Windows board artifact for macOS QA
+        type: string
+      source_sha:
+        description: SHA-256 of the Windows board when reusing an artifact
+        type: string
 
 permissions:
+  actions: read
   contents: read
 
 env:
@@ -20,6 +27,7 @@ env:
 
 jobs:
   sender:
+    if: inputs.editor != 'macos' || inputs.source_run == ''
     runs-on: windows-latest
     timeout-minutes: 45
     outputs:
@@ -92,7 +100,7 @@ jobs:
 
   macos:
     needs: sender
-    if: inputs.editor == 'macos'
+    if: ${{ !cancelled() && inputs.editor == 'macos' && (needs.sender.result == 'success' || inputs.source_run != '') }}
     runs-on: macos-15
     timeout-minutes: 45
     outputs:
@@ -106,18 +114,22 @@ jobs:
         with:
           name: windows-board
           path: out/bench
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.source_run || github.run_id }}
       - name: Record macOS and fetch native build dependencies
         run: |
           sw_vers
           uname -sm
           rustc -vV
           cargo fetch --locked --manifest-path src-tauri/Cargo.toml --target "$(rustc -vV | sed -n 's/^host: //p')"
-      - name: Open, edit, undo, redo, save and reopen in WKWebView
+      - name: Verify local media, edit, save and reopen in WKWebView
         id: edit
         env:
           CARGO_NET_OFFLINE: "true"
-          FRAME_EXCHANGE_SHA: ${{ needs.sender.outputs.digest }}
-        run: python -B scripts/bench/exchange.py edit
+          FRAME_EXCHANGE_SHA: ${{ needs.sender.outputs.digest || inputs.source_sha }}
+        run: |
+          [[ "$FRAME_EXCHANGE_SHA" =~ ^[0-9a-f]{64}$ ]]
+          python -B scripts/bench/exchange.py edit --verify-mac-media
       - uses: actions/upload-artifact@v4
         with:
           name: edited-board
