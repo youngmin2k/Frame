@@ -65,9 +65,14 @@ Kiểm tra lại trên máy chạy bài 8 giờ. Đã xác minh bản chia sẻ 
 |---|---|---|
 | Máy yếu và ứng dụng đồ họa | Đã đối chứng Blender trên RTX 4070 SUPER và phát video trên Windows VM 4 vCPU | Lặp bài 16 video và 4 video 4K trên máy dùng GPU tích hợp với bộ render phù hợp |
 | Hai màn hình khác DPI | Đã chuyển cửa sổ ghim qua hai màn hình 1920 × 1080 cùng 96 DPI, giữ camera và thẻ chọn | Chuyển cửa sổ thử giữa 100% và 150%. Kiểm tra crop, eyedropper, menu và vị trí Open/Save ở cả hai chiều |
-| Ổ rời | Windows báo C và D là ổ cố định | Dùng ổ thử riêng, kiểm tra nguồn mất và nối lại, Library, lưu bản sao và SHA-256 trước/sau |
+| Ổ rời | Đã mô phỏng mất và gán lại ký tự ổ trên NVMe, kiểm tra Save, Recovery, Versions và Library | Lặp trên ổ rời vật lý, rút ổ khi đang ghi và khi đã đóng gói xong |
 | Đồng bộ hai máy | Đã thử hai tiến trình truy cập một board qua SMB loopback. Runner chuyển tệp tĩnh. Chưa có thư mục cloud thử chung từ hai máy | Cùng mở một bản tổng hợp, sửa cả hai, chờ đồng bộ, kiểm tra cảnh báo, lịch sử và lưu riêng khi có xung đột |
 | Bộ gõ và điều khiển Windows | Đã thử IME mô phỏng, nhập Unicode, Ctrl+Alt+F9 từ tiến trình khác, website công khai, đăng ký và thông điệp khay Win32, hộp thoại thật | Kiểm tra Telex thật và nhấp biểu tượng khay |
+
+### Đường dẫn ổ đĩa biến mất ngày 15/12/2026
+
+- Phép thử `disconnected_drive_preserves_board_and_recovers_edits` tái hiện lỗi Windows để lại tệp đóng gói tạm khi ký tự ổ biến mất ngay trước lúc ghi đè. Frame giờ tạo tệp tạm trong thư mục đích đã phân giải. Trước khi ghi, Frame kiểm tra đích vẫn trỏ đến thư mục đó. Nếu ký tự ổ trỏ sang thư mục thứ hai, thao tác đang dở bị từ chối cả khi tên file đích còn trống.
+- Bản sửa qua các ca mất ổ trước và sau khi đóng gói, Recovery lưu bản sao khi ổ vắng, nối lại và lưu bằng revision ban đầu, Library tìm lại thẻ, Versions mở lại bản trước. Đối chiếu SHA-256 của hai board trước thao tác và của ảnh PNG, video trong bản khôi phục, bản lưu lại và bản lịch sử. Kiểm tra vị trí thẻ, Section, note, loop và URL nguồn. Dọn thư mục và ký tự ổ thử sau khi chạy. Đây là mô phỏng Windows với hai thư mục tạm. Kiểm tra Library dùng thêm bước làm thư mục đã phân giải mất truy cập.
 
 ### Kiểm tra website và ổ mạng ngày 14/12/2026
 

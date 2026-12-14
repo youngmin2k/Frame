@@ -17,6 +17,10 @@ const WORKER: &str = "FRAME_TEST_SAVE_WORKER";
 const MEDIA: &[u8] = b"synthetic shared clip";
 
 #[cfg(windows)]
+#[path = "board_save_drive_tests.rs"]
+mod drive;
+
+#[cfg(windows)]
 #[test]
 fn lost_access_to_second_asset_keeps_previous_archive_and_allows_retry() {
     use std::os::windows::fs::OpenOptionsExt;

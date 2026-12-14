@@ -261,10 +261,9 @@ pub fn save(path: &Path, data: Value, allowed: &HashSet<PathBuf>) -> Result<(), 
 }
 
 pub fn stage(path: &Path, mut data: Value, allowed: &HashSet<PathBuf>) -> Result<NamedTempFile, String> {
-    let parent = path
-        .parent()
-        .filter(|path| !path.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
+    // Let the temp file clean itself up through the resolved path if a drive
+    // alias disappears while this package is being written.
+    let parent = crate::board_save::save_directory(path)?;
     let mut entries = Vec::new();
     let mut required = 4096_u64;
     let mut assets = HashMap::<PathBuf, String>::new();
@@ -312,7 +311,7 @@ pub fn stage(path: &Path, mut data: Value, allowed: &HashSet<PathBuf>) -> Result
     // counting shared assets once and including data URLs in the manifest.
     let mut manifest_size = ByteCount(0);
     serde_json::to_writer(&mut manifest_size, &data).map_err(err)?;
-    crate::board_save::check_space(required.saturating_add(manifest_size.0), crate::board_save::free_space(parent))?;
+    crate::board_save::check_space(required.saturating_add(manifest_size.0), crate::board_save::free_space(&parent))?;
     let mut temp = NamedTempFile::new_in(parent).map_err(err)?;
     let mut zip = ZipWriter::new(temp.as_file_mut());
     for (source, name) in &entries {

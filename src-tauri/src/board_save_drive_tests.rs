@@ -1,0 +1,247 @@
+use super::*;
+use crate::library::Library;
+use sha2::{Digest, Sha256};
+use windows::{
+    Win32::Storage::FileSystem::{
+        DDD_EXACT_MATCH_ON_REMOVE, DDD_NO_BROADCAST_SYSTEM, DDD_RAW_TARGET_PATH,
+        DDD_REMOVE_DEFINITION, DefineDosDeviceW, GetLogicalDrives, QueryDosDeviceW,
+    },
+    core::HSTRING,
+};
+
+struct DriveLetter {
+    name: HSTRING,
+    target: Option<HSTRING>,
+}
+
+impl DriveLetter {
+    fn available() -> Self {
+        let occupied = unsafe { GetLogicalDrives() };
+        assert_ne!(occupied, 0, "could not enumerate drive letters");
+        let name = (b'D'..=b'Z')
+            .rev()
+            .filter(|&letter| occupied & (1 << (letter - b'A')) == 0)
+            .map(|letter| HSTRING::from(format!("{}:", char::from(letter))))
+            .find(Self::unused)
+            .expect("no free test drive letter");
+        Self { name, target: None }
+    }
+
+    fn unused(name: &HSTRING) -> bool {
+        let mut target = [0_u16; 4096];
+        let count = unsafe { QueryDosDeviceW(name, Some(&mut target)) };
+        count == 0 && io::Error::last_os_error().kind() == io::ErrorKind::NotFound
+    }
+
+    fn mount(&mut self, directory: &Path) -> PathBuf {
+        assert!(self.target.is_none() && Self::unused(&self.name));
+        assert!(directory.is_dir() && directory.is_absolute());
+        let mut path = std::ffi::OsString::from(r"\??\");
+        path.push(directory);
+        let target = HSTRING::from(path.as_os_str());
+        unsafe {
+            DefineDosDeviceW(
+                DDD_RAW_TARGET_PATH | DDD_NO_BROADCAST_SYSTEM,
+                &self.name,
+                &target,
+            )
+        }
+        .unwrap();
+        self.target = Some(target);
+        PathBuf::from(format!("{}\\", self.name))
+    }
+
+    fn unmount(&mut self) -> windows::core::Result<()> {
+        if let Some(target) = &self.target {
+            unsafe {
+                DefineDosDeviceW(
+                    DDD_RAW_TARGET_PATH
+                        | DDD_REMOVE_DEFINITION
+                        | DDD_EXACT_MATCH_ON_REMOVE
+                        | DDD_NO_BROADCAST_SYSTEM,
+                    &self.name,
+                    target,
+                )
+            }?;
+            self.target = None;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for DriveLetter {
+    fn drop(&mut self) {
+        if let Err(error) = self.unmount() {
+            eprintln!("Could not remove synthetic drive {}: {error}", self.name);
+        }
+    }
+}
+
+fn check_assets(data: &Value, folder: &Path, expected: &Value, sources: [&Path; 2]) {
+    let mut actual = data.clone();
+    actual.as_object_mut().unwrap().remove("packageVersion");
+    for (index, source) in [0, 2].into_iter().zip(sources) {
+        let relative = data["elements"][index]["path"].as_str().unwrap();
+        let asset = folder.join(relative);
+        assert_eq!(asset.file_name(), source.file_name());
+        assert_eq!(
+            Sha256::digest(fs::read(asset).unwrap()),
+            Sha256::digest(fs::read(source).unwrap())
+        );
+        actual["elements"][index]["path"] = json!(source);
+    }
+    assert_eq!(&actual, expected);
+}
+
+#[test]
+#[ignore = "briefly assigns a free Windows drive letter to an isolated temporary directory"]
+fn disconnected_drive_preserves_board_and_recovers_edits() {
+    let work = tempfile::Builder::new()
+        .prefix("frame-drive-qa-")
+        .tempdir()
+        .unwrap();
+    let root = work.path();
+    let volume = root.join("volume");
+    let other = root.join("other-volume");
+    let hidden = root.join("offline-volume");
+    for path in [&volume, &other] {
+        fs::create_dir(path).unwrap();
+    }
+    let profile = root.join("profile");
+    let clip = root.join("clip.mp4");
+    let image = root.join("reference.png");
+    fs::write(&clip, MEDIA).unwrap();
+    image::RgbaImage::from_pixel(7, 5, image::Rgba([24, 80, 191, 170]))
+        .save(&image)
+        .unwrap();
+    let make_scene = |label: &str| {
+        let mut board = scene(&clip, label);
+        board["elements"].as_array_mut().unwrap().push(json!({
+            "type":"image","path":image,"x":280,"y":34,"sectionId":"s",
+            "sourceUrl":"https://example.org/post/456"
+        }));
+        board["sections"] = json!([{"id":"s","name":"References","x":-60,"y":10,"w":700,"h":400}]);
+        board
+    };
+    let filename = "references.frame";
+    let initial = volume.join(filename);
+    let replacement = other.join(filename);
+    let originals = HashSet::from([clip.clone(), image.clone()]);
+    board_bundle::save(&initial, make_scene("original"), &originals).unwrap();
+    board_bundle::save(&replacement, make_scene("different volume"), &originals).unwrap();
+    let initial_hash = Sha256::digest(fs::read(&initial).unwrap());
+    let replacement_hash = Sha256::digest(fs::read(&replacement).unwrap());
+    let mut drive = DriveLetter::available();
+    let target = drive.mount(&volume).join(filename);
+    assert_eq!(Sha256::digest(fs::read(&target).unwrap()), initial_hash);
+    let expected = revision(&target).unwrap().unwrap();
+
+    let mut library = Library::new(&profile);
+    library.set_root(target.parent().unwrap()).unwrap();
+    library.scan().unwrap();
+    assert_eq!(library.locate(&target, 2).unwrap(), expected);
+    let cache = PackageCache::default();
+    let (mut edit, lease) = cache.open(&target, root, Allowed::default()).unwrap();
+    let (lease, media) = lease.unwrap();
+    edit["elements"][1]["path"] = json!("editing while offline");
+    let mut permitted = HashSet::new();
+    for index in [0, 2] {
+        let path = media.join(edit["elements"][index]["path"].as_str().unwrap());
+        edit["elements"][index]["path"] = json!(path);
+        permitted.insert(path);
+    }
+    let draft = Recovery::new(&profile).unwrap();
+    draft.write(edit.clone(), "References", &permitted).unwrap();
+    let staged = board_bundle::stage(&target, edit.clone(), &permitted).unwrap();
+    let temporary = volume.join(staged.path().file_name().unwrap());
+    assert!(temporary.is_file());
+    drive.unmount().unwrap();
+    assert!(!target.try_exists().unwrap_or(false));
+    assert!(!matches!(
+        commit(&profile, &target, Some(&expected), staged),
+        Ok(Outcome::Saved(..))
+    ));
+    assert!(
+        !temporary.exists(),
+        "interrupted commit left its staging file"
+    );
+    assert!(!matches!(
+        save(&profile, &target, Some(&expected), edit.clone(), &permitted),
+        Ok(Outcome::Saved(..))
+    ));
+    assert_eq!(Sha256::digest(fs::read(&initial).unwrap()), initial_hash);
+
+    // Library canonicalizes its root. Hide the disposable directory as well so
+    // the canonical path is unavailable, then check that neither path resolves.
+    fs::rename(&volume, &hidden).unwrap();
+    assert!(library.scan().is_err());
+    assert!(library.locate(&target, 2).is_err());
+    drop(draft);
+    let recovery = Recovery::new(&profile).unwrap();
+    let snapshots = recovery.list().unwrap();
+    assert_eq!(snapshots.len(), 1);
+    let id = Uuid::parse_str(snapshots[0]["id"].as_str().unwrap()).unwrap();
+    let (mut restored, folder) = recovery.restore(id, root).unwrap();
+    let final_scene = make_scene("editing while offline");
+    check_assets(&restored, &folder, &final_scene, [&clip, &image]);
+    let mut local_assets = HashSet::new();
+    for index in [0, 2] {
+        let path = folder.join(restored["elements"][index]["path"].as_str().unwrap());
+        restored["elements"][index]["path"] = json!(path);
+        local_assets.insert(path);
+    }
+    let copy = root.join("local-copy.frame");
+    assert!(matches!(
+        save(&profile, &copy, None, restored, &local_assets).unwrap(),
+        Outcome::Saved(_, None)
+    ));
+    let (copied, extracted) = board_bundle::open(&copy, root).unwrap();
+    check_assets(&copied, &extracted.unwrap(), &final_scene, [&clip, &image]);
+
+    fs::rename(&hidden, &volume).unwrap();
+    drive.mount(&volume);
+    let new_target = target.with_file_name("new-board.frame");
+    let staged = board_bundle::stage(&new_target, edit.clone(), &permitted).unwrap();
+    let new_temp = staged.path().to_path_buf();
+    drive.unmount().unwrap();
+    assert_eq!(drive.mount(&other).join(filename), target);
+    assert!(matches!(
+        commit(&profile, &new_target, None, staged).unwrap(),
+        Outcome::Conflict
+    ));
+    assert!(!new_temp.exists());
+    assert!(!other.join("new-board.frame").exists());
+    assert!(!volume.join("new-board.frame").exists());
+    assert!(matches!(
+        save(&profile, &target, Some(&expected), edit.clone(), &permitted).unwrap(),
+        Outcome::Conflict
+    ));
+    assert_eq!(
+        Sha256::digest(fs::read(&replacement).unwrap()),
+        replacement_hash
+    );
+    drive.unmount().unwrap();
+
+    assert_eq!(drive.mount(&volume).join(filename), target);
+    assert_eq!(Sha256::digest(fs::read(&target).unwrap()), initial_hash);
+    library.scan().unwrap();
+    assert_eq!(library.locate(&target, 2).unwrap(), expected);
+    let revision = match save(&profile, &target, Some(&expected), edit, &permitted).unwrap() {
+        Outcome::Saved(revision, None) => revision,
+        _ => panic!("save after reconnect failed"),
+    };
+    assert!(library.locate(&target, 2).is_err());
+    library.scan().unwrap();
+    assert_eq!(library.locate(&target, 2).unwrap(), revision);
+    let (saved, directory) = board_bundle::open(&target, root).unwrap();
+    check_assets(&saved, &directory.unwrap(), &final_scene, [&clip, &image]);
+    let mut history = Versions::open(&profile).unwrap();
+    let versions = history.info(&target, "version-list", &Value::Null).unwrap();
+    let version_id = versions["versions"][0]["id"].as_str().unwrap();
+    let (previous, assets) = history.restore(&target, version_id, root).unwrap();
+    check_assets(&previous, &assets, &make_scene("original"), [&clip, &image]);
+    recovery.discard(id).unwrap();
+    cache.release(lease).unwrap();
+    drive.unmount().unwrap();
+    assert!(DriveLetter::unused(&drive.name));
+}

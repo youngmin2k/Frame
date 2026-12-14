@@ -74,6 +74,14 @@ pub(crate) fn file_revision(file: &File) -> Result<(String, u64), String> {
     Ok((format!("{}:{size}:{modified:?}", identity(file)?), size))
 }
 
+pub(crate) fn save_directory(target: &Path) -> Result<PathBuf, String> {
+    let directory = target
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    fs::canonicalize(directory).map_err(|e| format!("Cannot access the board folder: {e}"))
+}
+
 pub fn check_space(required: u64, available: Option<u64>) -> Result<(), String> {
     if let Some(free) = available.filter(|free| *free < required) {
         return Err(format!(
@@ -160,6 +168,13 @@ fn commit(
         .open(profile.join("board-commit.lock"))
         .map_err(err)?;
     lock.lock().map_err(err)?;
+    let directory = save_directory(target)?;
+    if staged.path().parent() != Some(directory.as_path()) {
+        return Ok(Outcome::Conflict);
+    }
+    // Use the checked directory for replacement, even if a drive alias is
+    // reassigned again while the history copy is being written.
+    let target = &directory.join(target.file_name().ok_or("Invalid board path.")?);
     if revision(target)?.as_deref() != expected {
         return Ok(Outcome::Conflict);
     }
