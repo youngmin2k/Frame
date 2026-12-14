@@ -50,6 +50,48 @@ NATIVE = '''
             }).map_err(err)?;
             rx.recv().await.ok_or("Frame closed".into())
         }
+        #[cfg(windows)]
+        "bench-telex-control" => {
+            use windows_sys::Win32::UI::{Input::KeyboardAndMouse::{GetFocus, SetFocus}, WindowsAndMessaging::*};
+            if std::env::var("RUNNER_ENVIRONMENT").as_deref() != Ok("github-hosted") {
+                return Err("Telex must use a disposable Windows desktop".into());
+            }
+            let read = payload["read"] == true;
+            let (tx, mut rx) = tauri::async_runtime::channel(1);
+            let target = window.clone();
+            window.run_on_main_thread(move || {
+                let result = (|| -> Result<Value, String> {
+                    const ID: i32 = 17305;
+                    let parent = target.hwnd().map_err(err)?.0;
+                    unsafe {
+                        let control = GetDlgItem(parent, ID);
+                        if read {
+                            if control.is_null() { return Err("Missing native text control".into()); }
+                            let mut text = [0_u16; 128];
+                            let length = GetWindowTextW(control, text.as_mut_ptr(), text.len() as i32);
+                            DestroyWindow(control);
+                            return Ok(json!({"text": String::from_utf16_lossy(&text[..length as usize])}));
+                        }
+                        if !control.is_null() { return Err("Native text control already open".into()); }
+                        let control = CreateWindowExW(
+                            0, windows_sys::w!("EDIT"), windows_sys::w!(""),
+                            WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL as u32,
+                            24, 72, 420, 28, parent, ID as usize as HMENU,
+                            std::ptr::null_mut(), std::ptr::null(),
+                        );
+                        if control.is_null() { return Err(err(std::io::Error::last_os_error())); }
+                        SetFocus(control);
+                        if GetFocus() != control {
+                            DestroyWindow(control);
+                            return Err("Native text control did not receive focus".into());
+                        }
+                        Ok(json!({"hwnd": parent as usize, "focus": control as usize}))
+                    }
+                })();
+                let _ = tx.try_send(result);
+            }).map_err(err)?;
+            rx.recv().await.ok_or("Frame closed")?
+        }
 '''
 
 PROBE = '''
@@ -68,7 +110,13 @@ PROBE = '''
     await until(() => !editingNote, 'Native Ctrl+Enter did not commit the note');
     await log('native-telex-result', {text:item.path, ...observed});
     check(observed.key > 0 && observed.input > 0, 'No trusted Windows key and input events');
-    check(item.path.normalize('NFC') === 'tiếng việt', 'Windows Telex did not produce the expected text');
+    if (item.path.normalize('NFC') !== 'tiếng việt') {
+      await log('native-control-ready', await invoke('bench-telex-control'));
+      await delay(2500);
+      const {text} = await invoke('bench-telex-control', {read:true});
+      await log('native-control-result', {text, composed:text.trim().normalize('NFC') === 'tiếng việt'});
+      throw Error('Windows Telex did not produce the expected text in the Frame note');
+    }
     check(!errors.length, errors.join(' / '));
     clearBoard();
     await log('done');
@@ -90,7 +138,7 @@ def instrument(home):
     main = home / "src-tauri/src/main.rs"
     source = main.read_text(encoding="utf8")
     source = run.replace_once(source, run.GUARD, run.GUARD.replace(
-        '        "bench-overlay"', '        "bench-telex" | "bench-overlay"'
+        '        "bench-overlay"', '        "bench-telex" | "bench-telex-control" | "bench-overlay"'
     ))
     main.write_text(run.replace_once(source, run.ACTIONS, NATIVE + run.ACTIONS), encoding="utf8")
     renderer = home / "out/ui/renderer.js"
@@ -102,7 +150,7 @@ def instrument(home):
     renderer.write_text(source[:start] + PROBE + source[end:], encoding="utf8")
 
 
-def type_telex(window, pid):
+def type_telex(window, pid, control=None):
     # This runs only on the dedicated GitHub runner and targets its own foreground window.
     user = ctypes.WinDLL("user32")
     user.GetForegroundWindow.restype = wintypes.HWND
@@ -124,6 +172,8 @@ def type_telex(window, pid):
     info = GuiThreadInfo(size=ctypes.sizeof(GuiThreadInfo))
     if not user.GetGUIThreadInfo(ui_thread, ctypes.byref(info)) or not info.focus:
         raise RuntimeError("The benchmark did not have an active Windows text target")
+    if control is not None and info.focus != control:
+        raise RuntimeError("The Windows text control lost focus before input")
     focus_thread = user.GetWindowThreadProcessId(info.focus, ctypes.byref(owner))
     print({"host_language": hex((user.GetKeyboardLayout(ui_thread) or 0) & 0xffff),
            "focus_language": hex((user.GetKeyboardLayout(focus_thread) or 0) & 0xffff),
@@ -140,7 +190,8 @@ def type_telex(window, pid):
 
     for character in "TIEENGS VIEETJ ":
         keys(ord(character))
-    keys(0x11, 0x0D)
+    if control is None:
+        keys(0x11, 0x0D)
 
 
 def execute(home):
@@ -164,6 +215,8 @@ def execute(home):
                         print(event, flush=True)
                         if event["stage"] == "native-telex-ready":
                             type_telex(event["hwnd"], child.pid)
+                        if event["stage"] == "native-control-ready":
+                            type_telex(event["hwnd"], child.pid, event["focus"])
                         if event["stage"] == "done":
                             if child.wait(5) != 0:
                                 raise RuntimeError("Frame exited unsuccessfully after the Telex check")
