@@ -2,7 +2,7 @@
 use super::*;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::io::Read;
+use std::{io::Read, process::Command};
 use winreg::{RegKey, enums::HKEY_LOCAL_MACHINE};
 
 #[derive(Serialize, Deserialize, Debug, PartialEq, Eq)]
@@ -209,6 +209,41 @@ fn run_peer(session: &Session, scratch: &Path, clip: &Path, allowed: &HashSet<Pa
     );
 }
 
+fn machine_identity() -> String {
+    // Hosted Windows guests can reuse the image's computer name. SMBIOS identifies the guest.
+    if let Ok(info) = Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "(Get-CimInstance Win32_ComputerSystemProduct -ErrorAction Stop).UUID",
+        ])
+        .output()
+        && info.status.success()
+        && let Ok(id) = Uuid::parse_str(String::from_utf8_lossy(&info.stdout).trim())
+        && !id.is_nil()
+        && id.as_u128() != u128::MAX
+    {
+        return format!("smbios:{id}");
+    }
+
+    let machine = RegKey::predef(HKEY_LOCAL_MACHINE);
+    let names = machine
+        .open_subkey(r"SYSTEM\CurrentControlSet\Control\ComputerName")
+        .unwrap();
+    let key = names
+        .open_subkey("ActiveComputerName")
+        .or_else(|_| names.open_subkey("ComputerName"))
+        .unwrap();
+    let name: String = key.get_value("ComputerName").unwrap();
+    assert!(!name.is_empty(), "Windows machine name is required");
+    let installation: String = machine
+        .open_subkey(r"SOFTWARE\Microsoft\Cryptography")
+        .and_then(|key| key.get_value("MachineGuid"))
+        .unwrap_or_default();
+    format!("windows:{}:{installation}", name.to_ascii_lowercase())
+}
+
 #[test]
 #[ignore = "requires an explicit sync folder, session UUID, and host or peer role"]
 fn cloud_pair_rejects_stale_save() {
@@ -220,19 +255,9 @@ fn cloud_pair_rejects_stale_save() {
         rehearsal || crate::board_save::edit_revision::is_sync_folder(&root),
         "Choose a cloud folder registered with Windows"
     );
-    let names = RegKey::predef(HKEY_LOCAL_MACHINE)
-        .open_subkey(r"SYSTEM\CurrentControlSet\Control\ComputerName")
-        .unwrap();
-    let key = names
-        .open_subkey("ActiveComputerName")
-        .or_else(|_| names.open_subkey("ComputerName"))
-        .unwrap();
-    let machine: String = key.get_value("ComputerName").unwrap();
-    let machine = machine.to_ascii_lowercase();
-    assert!(!machine.is_empty(), "Windows machine name is required");
     let session = Session {
         dir: root.join(format!("Frame-Cloud-QA-{id}")),
-        machine: hash(format!("{id}:{machine}").as_bytes()),
+        machine: hash(format!("{id}:{}", machine_identity()).as_bytes()),
         rehearsal,
     };
     println!(
