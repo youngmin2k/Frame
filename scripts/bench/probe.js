@@ -267,10 +267,24 @@
         check(!result.pass && result.alpha === 191, 'Opacity failed');
         for (const exit of ['key', 'tray']) {
           await api.setOverlay(80, true);
-          check((await invoke('bench-overlay')).pass, 'Overlay did not enable');
-          check(!(await invoke('bench-overlay', { exit })).pass, 'Exit failed ' + exit);
+          const enabled = await invoke('bench-overlay');
+          check(enabled.pass && enabled.alpha === 204, 'Overlay did not enable');
+          let tray = enabled.tray;
+          for (let attempts = 0; !tray && attempts < 15; attempts++) {
+            await delay(100);
+            tray = (await invoke('bench-overlay')).tray;
+          }
+          check(tray, 'Shell did not report a notification icon');
+          const restored = await invoke('bench-overlay', { exit });
+          check(!restored.pass && restored.alpha === 255, 'Exit failed ' + exit);
+          let stillRegistered = restored.tray;
+          for (let attempts = 0; stillRegistered && attempts < 15; attempts++) {
+            await delay(100);
+            stillRegistered = (await invoke('bench-overlay')).tray;
+          }
+          check(!stillRegistered, 'Shell still reports the notification icon');
         }
-        await log('overlay', { opacity: true, exits: true });
+        await log('overlay', { opacity: true, exits: true, trayRegistration: true });
       } finally { await api.setOverlay(100, false); }
     }
     await log('viewing', { lock: true, peek: true, present: true, views: true, commands: true });

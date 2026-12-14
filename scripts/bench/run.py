@@ -76,6 +76,8 @@ ACTIONS = '''        "bench-library" => {
         }
         #[cfg(windows)]
         "bench-overlay" => {
+            use windows_sys::Win32::Foundation::RECT;
+            use windows_sys::Win32::UI::Shell::{NOTIFYICONIDENTIFIER, Shell_NotifyIconGetRect};
             use windows_sys::Win32::UI::WindowsAndMessaging::*;
             let h = window.hwnd().map_err(err)?.0;
             unsafe {
@@ -88,7 +90,16 @@ ACTIONS = '''        "bench-library" => {
                 let mut alpha = 255;
                 let mut mask = 0;
                 GetLayeredWindowAttributes(h, std::ptr::null_mut(), &mut alpha, &mut mask);
-                Ok(json!({"pass":flags & WS_EX_TRANSPARENT != 0, "alpha":alpha}))
+                let icon = NOTIFYICONIDENTIFIER {
+                    cbSize: size_of::<NOTIFYICONIDENTIFIER>() as u32,
+                    hWnd: h,
+                    uID: 0x4652,
+                    ..Default::default()
+                };
+                let mut bounds = RECT::default();
+                let shell = Shell_NotifyIconGetRect(&icon, &mut bounds);
+                Ok(json!({"pass":flags & WS_EX_TRANSPARENT != 0, "alpha":alpha,
+                    "tray": shell == 0 && bounds.right > bounds.left && bounds.bottom > bounds.top}))
             }
         }
         "bench-scope" => {
