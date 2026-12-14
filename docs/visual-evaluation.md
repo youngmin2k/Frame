@@ -1,5 +1,31 @@
 # R7 · Đánh giá tìm ảnh trên máy
 
+## ConvNeXt V2 Atto và DINOv2 với đầu vào nhỏ hơn
+
+Ngày 15/12/2026, thử hai cấu hình thoả bước sàng lọc CPU trên i7-14700KF, Windows x64, ONNX Runtime 1.23.2, hai luồng. ConvNeXt V2 Atto uint8 dùng ảnh 128 px và vector 320 chiều sau LayerNorm cuối. DINOv2 Small Q4 dùng ảnh 56 px, vector CLS 384 chiều và `accuracy_level=4` cho 72 toán tử `MatMulNBits`. Cả hai lấy crop giữa sau khi resize cạnh ngắn theo tỷ lệ 0,875, rồi chuẩn hóa ImageNet và L2. Đây là kích thước đầu vào để lập chỉ mục, dữ liệu ảnh nguồn giữ nguyên.
+
+| Cấu hình | Dung lượng nhánh ảnh | Trung vị / p95 ở 96 lượt | Ước tính chỉ mục 50.000 ảnh |
+|---|---:|---:|---:|
+| ConvNeXt V2 Atto uint8, 128 px | 3.744.414 byte | 9,034 / 9,757 ms | 33.600.000 byte |
+| DINOv2 Small Q4, 56 px, int8 cho activation | 16.862.760 byte | 8,590 / 9,227 ms | 40.000.000 byte |
+
+Chốt trọng số ConvNeXt tại revision `77586af`, SHA-256 nhánh ảnh `872a9ba8a16bb852be925454d444edeb5779a1e3981ddba16d954f65f62974b3`. DINOv2 dùng revision `08c606e`, SHA-256 sau khi đặt tham số toán tử `2ff3ff729c510c9ce73321b753cfff3ba2996f095637d559f86debddcd9054f2`. Chỉ mục ước tính lưu float16 và SHA-256 mỗi ảnh. Hai cấu hình vượt được bước sàng lọc ngắn, chưa có số đo 10.000 lượt. Ở các kích thước liền trước, ConvNeXt 144 px đạt trung vị 10,523 ms và DINOv2 70 px đạt 12,475 ms, đều vượt mức 10 ms. [ConvNeXt gốc](https://huggingface.co/facebook/convnextv2-atto-1k-224) · [ConvNeXt ONNX](https://huggingface.co/Xenova/convnextv2-atto-1k-224/tree/77586af951a49b55d1aa10ac9464507048bb199c) · [Toán tử ONNX Runtime](https://github.com/microsoft/onnxruntime/blob/v1.23.2/docs/ContribOperators.md#commicrosoftmatmulnbits)
+
+So trên hai tập ảnh thật với gallery hiệu chỉnh và đánh giá tách riêng. Flowers dùng 250 ảnh mỗi tập từ gói CC BY đã chốt SHA-256. The Met dùng đủ 180 mã tác phẩm từ lượt TinyCLIP, chia 90/90. Khi API của The Met trả HTTP 403 giữa lượt lấy, dùng bản CSV CC0 mà chính The Met công bố tại revision `c65f8d6`. Cả 180 tác phẩm có cờ public domain và giữ đúng tác giả, một nhan đề được rút gọn. SHA-256 của từng ảnh tải bằng URL gốc trong danh mục vẫn trùng lượt TinyCLIP. Tệp danh mục có SHA-256 `ea654951c5adbef3f73f2f73f58af8aa9c2954eea49dd1dca811362205003914`. Dấu vân tay của danh sách `id:sha256` theo thứ tự manifest là `12ebee9f77aba75010524651f71a4c8d66423a866e0f434970be67c045cf2155`. [Danh mục CC0 của The Met](https://huggingface.co/datasets/metmuseum/openaccess/tree/c65f8d6041aea7b3bc767a54d93772c3c6a365f6)
+
+| Tập đánh giá | Cách tìm | P@10 cùng nhãn trước lọc | Có ảnh cùng nhãn sau lọc | Gợi ý khi bỏ nhãn đúng | Tìm nguồn sau bản sao / crop / đổi màu |
+|---|---|---:|---:|---:|---:|
+| Flowers | Frame hiện tại | 26,04% | 14/250 | 6/250 | 250 / 14 / 250 |
+| Flowers | MobileNetV2 | 68,24% | 69/250 | 13/250 | 250 / 245 / 159 |
+| Flowers | ConvNeXt V2 Atto | 65,40% | 35/250 | 4/250 | 250 / 41 / 41 |
+| Flowers | DINOv2 Small | 65,96% | 88/250 | 13/250 | 250 / 187 / 84 |
+| The Met | Frame hiện tại | 26,78% | 2/90 | 2/90 | 90 / 4 / 90 |
+| The Met | MobileNetV2 | 50,89% | 8/90 | 2/90 | 90 / 70 / 86 |
+| The Met | ConvNeXt V2 Atto | 48,11% | 8/90 | 6/90 | 90 / 40 / 70 |
+| The Met | DINOv2 Small | 40,56% | 3/90 | 2/90 | 90 / 26 / 49 |
+
+Đo các lượt mã hóa 750 ảnh và biến thể ở tập Flowers lần lượt mất 6,53 giây cho ConvNeXt và 6,43 giây cho DINOv2, gồm thời gian xếp hạng. Cả hai ứng viên tăng P@10 ở một hoặc cả hai gallery. Sau khi hiệu chỉnh ngưỡng trên tập riêng, recall ảnh liên quan vẫn dưới mức 50% và recall ảnh đổi màu giảm quá 5 điểm phần trăm. Vì vậy hai cấu hình chưa đủ điều kiện tích hợp. Các nhãn chính thức của bảo tàng giúp kiểm tra chủ đề. Bài artist chọn ảnh đáng lưu vẫn cần kết quả riêng.
+
 ## Sàng lọc hiệu năng DINOv2 Small Q4
 
 Ngày 15/12/2026, chạy bản ONNX Q4 đã chốt revision `08c606e`, 16.861.104 byte, SHA-256 `0f4a7f7d8524f2959407d0f35b09281111bc90c6ed105509290e36da1c669314`. Trọng số gốc DINOv2 Small công bố theo Apache 2.0. Trên Windows x64, i7-14700KF, ONNX Runtime 1.23.2 và hai luồng CPU, đo 160 lượt trên tám ảnh RGB tổng hợp đã có sẵn trong RAM, sau 12 lượt làm nóng. Dùng kích thước cạnh ngắn 256, crop giữa 224, chuẩn hóa theo cấu hình model và lấy vector CLS 384 chiều. [DINOv2 Small](https://huggingface.co/facebook/dinov2-small) · [Bản ONNX](https://huggingface.co/onnx-community/dinov2-small-ONNX/tree/08c606e3123472a388efa59181b677d428f69bbd)
