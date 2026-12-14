@@ -1,5 +1,25 @@
 # R7 · Đánh giá tìm ảnh trên máy
 
+## Tìm motif trên tranh Brueghel
+
+Ngày 15/12/2026, dùng bộ ảnh Brueghel mà nhóm ArtMiner công bố cho nghiên cứu và 273 vùng được họ gán nhãn theo 10 motif. Khóa file nhãn theo commit `043e25e` và SHA-256. Mở ZIP ở chế độ chỉ đọc, giải mã trong RAM và loại 8 file trùng byte khỏi 1.587 ảnh. Không phân phối ảnh trong repo hoặc bộ cài. Giấy phép MIT của repo ArtMiner áp dụng cho mã nguồn, chưa xác minh quyền phân phối lại toàn bộ ảnh. [Bài báo CVPR 2019](https://openaccess.thecvf.com/content_CVPR_2019/papers/Shen_Discovering_Visual_Patterns_in_Art_Collections_With_Spatially-Consistent_Feature_Learning_CVPR_2019_paper.pdf) · [Dữ liệu ArtMiner](https://github.com/XiSHEN0220/ArtMiner/tree/043e25e7f2883c80661ab42a1ea1b5bcdeda5dff#dataset-and-model)
+
+Chia theo hash file ra hai gallery riêng, 407 ảnh để hiệu chỉnh và 1.172 ảnh để đánh giá. Loại chính tranh nguồn khi tìm tranh có motif chung. Truy vấn lần lượt bằng toàn bộ tranh và bằng vùng motif đã gán nhãn. Truy vấn bản sao, crop giữa ảnh và đổi màu vẫn giữ tranh nguồn trong gallery để kiểm tra khả năng tìm lại. Tỷ lệ gợi ý sai được tính sau khi bỏ tất cả ứng viên cùng nhãn. Tranh chưa gán nhãn có thể chứa motif chưa được đánh dấu. Đây là bài tìm tranh ở mức ảnh, không đo độ chính xác của bounding box như bài báo.
+
+| Tập đánh giá | Frame | MobileNetV2 | TinyCLIP |
+|---|---:|---:|---:|
+| P@10 tranh có motif chung, từ ảnh toàn tranh | 42,46% | 44,39% | 45,35% |
+| Có ít nhất một tranh đúng motif sau lọc, từ ảnh toàn tranh | 67/114 | 57/114 | 23/114 |
+| Gợi ý sau khi bỏ tranh cùng nhãn, từ ảnh toàn tranh | 8,77% | 19,30% | 3,51% |
+| P@10 khi truy vấn bằng vùng motif | 1,05% | 11,92% | 4,66% |
+| Có tranh đúng motif trong top 10 trước lọc, từ vùng motif | 19/219 | 116/219 | 50/219 |
+| Có tranh đúng motif trong top 10 sau lọc, từ vùng motif | 0/219 | 12/219 | 1/219 |
+| Gợi ý sau khi bỏ tranh cùng nhãn, từ vùng motif | 25,57% | 12,33% | 2,28% |
+| Tìm lại đúng ảnh nguồn sau crop và lọc | 4/114 | 97/114 | 36/114 |
+| Tìm lại đúng ảnh nguồn sau đổi màu và lọc | 114/114 | 59/114 | 20/114 |
+
+Mỗi phương pháp mã hóa 1.619 ảnh và biến thể trong tập đánh giá. Thời gian gồm tạo đặc trưng, tính khoảng cách và xếp hạng lần lượt là 1,605 / 7,549 / 15,307 giây. Không tính tải hoặc tạo phiên ONNX. MobileNetV2 tìm tốt hơn từ vùng chi tiết nhưng chưa vượt ngưỡng gợi ý sai 10% khi lọc. Cả hai model cải thiện dưới 3 điểm phần trăm ở truy vấn toàn tranh. Kết quả vẫn chưa đạt điều kiện tích hợp. Điểm này đo motif do nhà nghiên cứu xác định. Đánh giá ảnh nào đáng thêm vào board của artist vẫn dùng bài chấm riêng.
+
 ## Đối chiếu TinyCLIP với hai cách tìm ảnh hiện tại
 
 Ngày 14/12/2026, dùng hai tập 90 ảnh The Met đã định danh. Kiểm tra lại quyền public domain, tác giả và nhan đề. 41 tệp JPEG có SHA-256 mới. Dùng cùng lượt dữ liệu cho cả ba phương pháp và kiểm tra hai tập không có ảnh trùng hash. Chọn ngưỡng trên tập hiệu chỉnh trước khi tính điểm trên tập đánh giá. Giữ yêu cầu tối thiểu 45/90 ảnh mẫu có ít nhất một ảnh cùng nhãn trong kết quả sau lọc.

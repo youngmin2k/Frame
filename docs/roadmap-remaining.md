@@ -14,7 +14,7 @@ Mục tiêu là mở board lớn nhanh hơn, chuyển tab và đóng media mà k
 | R4 | F08–F10 | Chia sẻ offline, đóng gói và sửa nguồn | Đã chuyển bản chia sẻ giữa hai runner Windows riêng và Ubuntu |
 | R5 | F03, F16–F22 | Tách renderer và kiểm tra thao tác trên Windows | Đã tách bốn nhóm hành vi, còn QA bộ gõ và thao tác hệ thống |
 | R6 | F23–F26 | Lưu đặc trưng ảnh và cập nhật chỉ mục Library | Đã kiểm tra đến 50.000 thẻ và giới hạn giải mã trên Windows |
-| R7 | F27–F28 | Đánh giá tìm ảnh theo nội dung và model tùy chọn | [Đã đo 50.000 vector và chuẩn bị 12 lượt chấm ẩn tên. Chưa đạt điều kiện tích hợp](visual-evaluation.md) |
+| R7 | F27–F28 | Đánh giá tìm ảnh theo nội dung và model tùy chọn | [Đã đo 50.000 vector, đối chiếu 273 vùng motif do nhóm ArtMiner gán nhãn và chuẩn bị 12 lượt chấm ẩn tên. Model chưa đạt tiêu chí](visual-evaluation.md) |
 | R8 | F11, F30 | PureRef và các giới hạn tài nguyên | Đã thử các ngưỡng và hai model ở 32 MP. Đã đối chiếu mẫu Legacy và 2.1. Crop chữ nhật và xoay giữ đúng pixel. Nhóm lồng và liên kết ngoài có hướng dẫn chuyển đổi |
 | R9 | F15, F20, F29 | Kiểm tra tích hợp, máy khác và nền tảng | Đã chuyển file hai chiều với Ubuntu, thử WebView2 trên VM 4 vCPU và hai màn hình cùng DPI |
 
