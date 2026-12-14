@@ -14,6 +14,20 @@ Build the UI, then run `python -B scripts/bench/website_session.py`. It opens a 
 
 The SMB regression uses an existing writable share that aliases a local QA folder. Set `FRAME_TEST_SMB_LOCAL` to the absolute local folder and `FRAME_TEST_SMB_UNC` to its UNC path. Run `cargo test --locked --manifest-path src-tauri/Cargo.toml shared_file_rejects_a_stale_edit_through_smb -- --ignored --nocapture`. Two processes with separate profiles edit a disposable archive in a newly created subfolder. It tests a change already visible over SMB before the stale client saves. It does not require creating a share or changing permissions, and it does not test cloud sync or simultaneous replacement from two hosts.
 
+### Cloud conflict check across Windows clients
+
+On each machine, build the UI and use the same Frame commit. Choose the local path to one shared folder registered with the Windows sync provider. Set `FRAME_TEST_CLOUD_ROOT` to that path and `FRAME_TEST_CLOUD_SESSION` to the same fresh UUID on both machines. Set `FRAME_TEST_CLOUD_ROLE` to `host` on the first and `peer` on the second. Start both within three minutes.
+
+```powershell
+cargo test --locked --manifest-path src-tauri/Cargo.toml cloud_pair_rejects_stale_save -- --ignored --nocapture
+```
+
+The host exclusively creates `Frame-Cloud-QA-<UUID>` under the chosen folder. Both clients use separate local profiles and wait for an exact SHA-256 before opening a synchronized board. The host saves first. The peer verifies that update arrived, tries to save against its original revision, and saves a separate copy after the conflict. The host checks both archives, original media and the previous version. The peer waits for confirmation that its copy arrived at the host. Each phase polls for up to three minutes. Keep the printed hashes, then remove the named test folder after both clients exit.
+
+Setting `FRAME_TEST_CLOUD_REHEARSAL=1` on both clients permits a local rehearsal. Without it, the test checks for a registered Windows sync folder and different Windows machine names. A rehearsal checks the sequence and file contents. A two-machine run also checks delivery through the configured provider. Both exercise an update that arrived before the stale save.
+
+### Additional Windows QA
+
 Run `cargo test --locked --manifest-path src-tauri/Cargo.toml disconnected_drive_preserves_board_and_recovers_edits -- --ignored --nocapture` on Windows to exercise path loss during a save. It temporarily maps an unused drive letter to two test directories, checks interrupted staging, Recovery, Save, Versions and Library, then removes only its own mapping. This simulates losing a drive path without unplugging a physical device.
 
 Dispatch **Frame Windows volume recovery QA** to exercise a separate NTFS volume. The workflow creates a disposable VHDX on a hosted runner, starts a board save, and disconnects the volume after staging. It checks that the original survives, Recovery can open and save a local copy while the volume is unavailable, and the original can be saved again after reconnecting. The logs record whether the image detached or the runner had to take it offline. Only the workflow's own temporary image is attached, formatted and dismounted.

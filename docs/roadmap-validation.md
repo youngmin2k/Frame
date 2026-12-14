@@ -66,7 +66,7 @@ Kiểm tra lại trên máy chạy bài 8 giờ. Đã xác minh bản chia sẻ 
 | Máy yếu và ứng dụng đồ họa | Đã đối chứng Blender trên RTX 4070 SUPER và phát video trên Windows VM 4 vCPU | Lặp bài 16 video và 4 video 4K trên máy dùng GPU tích hợp với bộ render phù hợp |
 | Hai màn hình khác DPI | Đã chuyển cửa sổ ghim 100% → 150% → 100% trên hai màn hình thật. Camera, vùng chọn, Crop, menu, vị trí Open/Save và Eyedropper đều qua | — |
 | Ổ rời | Đã gán lại ký tự ổ trên NVMe và tháo volume NTFS VHDX trên runner, kiểm tra Save, Recovery, Versions và Library | Lặp trên ổ rời vật lý, rút ổ khi đang ghi và khi đã đóng gói xong |
-| Đồng bộ hai máy | Đã thử hai tiến trình qua SMB loopback và Dropbox thật trên một máy, có tải lại từ online-only và đối chứng nội dung thay đổi | Cùng mở một bản tổng hợp trên hai máy, sửa cả hai, chờ đồng bộ, kiểm tra cảnh báo, lịch sử và lưu riêng khi có xung đột |
+| Đồng bộ hai máy | Đã thử SMB loopback, Dropbox trên một máy và quy trình hai tiến trình với bản đồng bộ giả lập đến sai thứ tự. Bài kiểm tra thực đã có hai vai trò riêng | Chạy bài kiểm tra `cloud_pair_rejects_stale_save` trên hai máy Windows cùng đồng bộ vào một thư mục |
 | Bộ gõ và điều khiển Windows | OpenKey nhận mã quét do Windows gửi và ghép đúng tiếng Việt trong Frame. Đã thử Ctrl+Alt+F9 từ tiến trình khác, website công khai, bấm biểu tượng khay bằng chuột và hộp thoại thật | Bộ gõ Telex tích hợp Windows với bàn phím vật lý vẫn chưa được xác nhận |
 
 ### Bộ gõ Telex trên Windows Server ngày 15/12/2026
@@ -99,6 +99,12 @@ Kiểm tra lại trên máy chạy bài 8 giờ. Đã xác minh bản chia sẻ 
 - Sau bản sửa Dropbox, chạy lại ca tháo VHDX NTFS ở `0995b36`. Runner xác nhận đã tháo ổ khỏi máy ảo, bản gốc giữ SHA-256 `26fd7b1dd6ef97da2af3539e46cc70ddf2ac270d45ed11c33e982669f13d3e84` trong lượt này và lần lưu kế tiếp tự dọn tệp bị bỏ lại. Đã mở bản thử Windows có SHA-256 `31722F97E464A912BA507D2A3F03E07DBA799413470FB389527C006C3CB3FF02`. [Kết quả chạy lại trên Windows](https://github.com/youngmin2k/Frame/actions/runs/49365343073)
 - Kiểm tra thêm lệnh Go to của Library khi tab cloud đang mở. Trước sửa, sau lần lưu và quét lại Library, Dropbox chỉ đổi ChangeTime nhưng thao tác báo tab đang mở khác phiên bản. Bản sửa dùng dấu vân tay của tab để đối chiếu nội dung, rồi kiểm tra phiên bản tìm được vẫn trùng lần quét Library. Trong lượt thử Dropbox, SHA-256 board giữ `ad6cad3f247c6b3a3f3a4cbf11e86a95c9732b4d2f1b9b42892a3f772c273639` khi ChangeTime đổi, Go to chọn đúng thẻ ảnh. Lượt đối chứng thay board bằng nội dung khác cùng kích thước và mtime. Library từ chối nhảy tới thẻ trong tab cũ và giữ bản thay thế SHA-256 `824c4e22f2d04dda2977f9f6591d67caf71b14d5beb43a2fa52e76ba5a27d69b`. Byte của ảnh nguồn giữ nguyên trong cả hai lượt.
 - Qua 137 bài Rust mặc định, hai bài chạy riêng cho ký tự ổ và SMB, 77 JavaScript và 11 Python. Đã mở bản thử Windows có SHA-256 `5A27A8E23F49D6D233B5059DA7C53A14C8F0C1C6C56ECB63CDF303E0CE2BF25D`. Đã dọn board tổng hợp khỏi Dropbox và giữ log của hai lượt thử.
+
+### Bài kiểm tra cloud với hai tiến trình và hai bản sao thư mục
+
+Thêm bài kiểm tra Windows chạy theo hai vai trò. Mỗi tiến trình dùng profile tạm và chỉ thao tác với board trong thư mục thử mang UUID. Tiến trình nhận chỉ mở gói khi SHA-256 đã khớp thông báo. Khi bản mới đến, lần lưu từ phiên bản cũ phải báo xung đột và bản sửa phải lưu được thành file riêng. Máy gửi kiểm tra lại byte media, nội dung cả hai file và bản Versions trước chỉnh sửa. Chế độ hai máy yêu cầu đường dẫn đồng bộ đã đăng ký trong Windows và hai tên máy khác nhau.
+
+Đã chạy thử trên Dropbox trong cùng máy, kiểm tra revision chứa đúng SHA-256 của board gốc. Lượt này giữ board mới nhất `874796e929542820498fd590c787186a688c97e6a58fdb3bc88fdb9b9534e329` và bản sao `98a4faa75c6272eaa7a315dc44f8cbc5cc7f07ae78300f3f75e5f6fc83099077`. Lượt khác dùng hai thư mục độc lập và đưa ba thông báo đến trước file tương ứng, gồm bản đầu, bản cập nhật và bản sao. Cả hai lượt đều chặn ghi đè, giữ nguyên nguồn và mở lại được bản sao. Chế độ hai máy từ chối khi hai vai trò dùng cùng định danh Windows. Qua 137 kiểm thử Rust mặc định và 77 JavaScript. Đã dọn các board tổng hợp. Ca đồng bộ thực giữa hai máy đang chờ máy thứ hai. [Cách chạy](../scripts/bench/README.md#cloud-conflict-check-across-windows-clients)
 
 ### Kiểm tra website và ổ mạng ngày 14/12/2026
 

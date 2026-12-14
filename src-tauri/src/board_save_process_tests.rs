@@ -21,6 +21,10 @@ const MEDIA: &[u8] = b"synthetic shared clip";
 mod drive;
 
 #[cfg(windows)]
+#[path = "board_save_cloud_tests.rs"]
+mod cloud;
+
+#[cfg(windows)]
 #[test]
 fn lost_access_to_second_asset_keeps_previous_archive_and_allows_retry() {
     use std::os::windows::fs::OpenOptionsExt;
