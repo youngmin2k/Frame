@@ -1,5 +1,20 @@
 # R7 · Đánh giá tìm ảnh trên máy
 
+## Kết hợp tìm theo màu và MobileNetV2
+
+Ngày 15/12/2026, chia 500 ảnh TensorFlow Flowers thành hai tập 250 ảnh. Lấy xen kẽ các ảnh đã sắp theo hash trong mỗi nhóm, mỗi tập có 50 ảnh mỗi loại và không trùng SHA-256. Dùng ngưỡng không cùng nhãn của tập hiệu chỉnh để chuẩn hóa khoảng cách của Frame và MobileNetV2. Phương án thứ nhất lấy trung bình với trọng số 35% Frame và 65% MobileNetV2. Phương án thứ hai lấy khoảng cách nhỏ hơn của mỗi cặp. Ngưỡng lọc của mỗi phương án lấy riêng từ tập hiệu chỉnh theo cùng quy tắc 5%. Dùng mô tả ảnh từ `frame_scores`, vector MobileNetV2 float16 và các hàm `threshold_for`, `filtered` hiện có. Điều khoản sử dụng nằm trong file giấy phép đi kèm bộ ảnh. [TensorFlow Flowers](https://www.tensorflow.org/datasets/catalog/tf_flowers)
+
+| Tập đánh giá | Frame | MobileNetV2 | Trọng số 35/65 | Khoảng cách nhỏ hơn |
+|---|---:|---:|---:|---:|
+| P@10 khác ảnh cùng loại, trước lọc | 26,04% | 68,12% | 66,04% | 49,88% |
+| Có ít nhất một ảnh khác cùng loại sau lọc | 14/250 | 70/250 | 49/250 | 55/250 |
+| Có gợi ý khi bỏ ảnh cùng loại | 2,40% | 5,60% | 2,80% | 4,00% |
+| Tìm lại bản sao sau lọc | 250/250 | 250/250 | 250/250 | 250/250 |
+| Tìm lại ảnh crop sau lọc | 14/250 | 245/250 | 232/250 | 241/250 |
+| Tìm lại ảnh đổi màu sau lọc | 250/250 | 160/250 | 245/250 | 250/250 |
+
+Cả hai cách kết hợp giữ được nhiều ảnh đổi màu hơn MobileNetV2 và tìm lại ảnh crop tốt hơn Frame. Khả năng tìm ảnh khác cùng loại sau lọc vẫn dưới yêu cầu tìm được ảnh liên quan ở ít nhất một nửa số truy vấn. Lượt lấy bộ ảnh The Met dừng khi API trả HTTP 403, nên chưa có kết quả tương ứng cho tác phẩm nghệ thuật. Bài chấm ẩn tên không đổi và model vẫn nằm ngoài ứng dụng.
+
 ## Tìm motif trên tranh Brueghel
 
 Ngày 15/12/2026, dùng bộ ảnh Brueghel mà nhóm ArtMiner công bố cho nghiên cứu và 273 vùng được họ gán nhãn theo 10 motif. Khóa file nhãn theo commit `043e25e` và SHA-256. Mở ZIP ở chế độ chỉ đọc, giải mã trong RAM và loại 8 file trùng byte khỏi 1.587 ảnh. Không phân phối ảnh trong repo hoặc bộ cài. Giấy phép MIT của repo ArtMiner áp dụng cho mã nguồn, chưa xác minh quyền phân phối lại toàn bộ ảnh. [Bài báo CVPR 2019](https://openaccess.thecvf.com/content_CVPR_2019/papers/Shen_Discovering_Visual_Patterns_in_Art_Collections_With_Spatially-Consistent_Feature_Learning_CVPR_2019_paper.pdf) · [Dữ liệu ArtMiner](https://github.com/XiSHEN0220/ArtMiner/tree/043e25e7f2883c80661ab42a1ea1b5bcdeda5dff#dataset-and-model)
