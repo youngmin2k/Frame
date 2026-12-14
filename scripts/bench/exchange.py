@@ -28,7 +28,14 @@ EDIT = """
     const media = clip.media;
     check(media.muted && media.paused, 'Video must start muted and paused');
     setSelection([clip]);
-    await until(() => !media.paused && media.videoWidth && media.currentTime > .4, 'H.264 did not play');
+    try {
+      await until(() => !media.paused && media.videoWidth && media.currentTime > .4, 'H.264 did not play');
+    } catch (error) {
+      const evidence = {code: media.error?.code, message: media.error?.message,
+        ready: media.readyState, time: media.currentTime, visible: clip.videoVisible,
+        h264: media.canPlayType('video/mp4; codecs="avc1.42E01E"')};
+      throw new Error(error.message + ': ' + JSON.stringify(evidence));
+    }
     check(media.muted, 'Playback changed the default mute state');
     setPlayback(clip, false);
     await until(() => media.paused, 'Pause did not stop the video');
@@ -133,12 +140,12 @@ def signatures(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("role", choices=("send", "recipient", "edit", "return"))
-    parser.add_argument("--verify-mac-media", action="store_true")
+    parser.add_argument("--verify-media", action="store_true")
     args = parser.parse_args()
     if os.name != "nt" and args.role != "edit":
         parser.error("Only the editor is platform independent")
-    if args.verify_mac_media and (args.role != "edit" or sys.platform != "darwin"):
-        parser.error("The media check expects the macOS editor")
+    if args.verify_media and (args.role != "edit" or sys.platform not in ("darwin", "linux")):
+        parser.error("The media check expects the Linux or macOS editor")
     parent = run.ROOT / "out/bench"
     parent.mkdir(parents=True, exist_ok=True)
     if parent.resolve() != parent:
@@ -165,7 +172,7 @@ def main():
         if digest.hex() != os.environ["FRAME_EXCHANGE_SHA"]:
             raise RuntimeError("Unexpected handoff digest")
         before = signatures(source)
-        share.execute(home, args.role, 0, options={"verifyMedia": args.verify_mac_media})
+        share.execute(home, args.role, 0, options={"verifyMedia": args.verify_media})
         if share.board_digest(source) != digest:
             raise RuntimeError("Source modified")
         if args.role != "edit":
