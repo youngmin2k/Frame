@@ -1,5 +1,6 @@
 """Explicit Windows-only native smoke/benchmark runner. See README.md."""
 import argparse
+from contextlib import nullcontext
 import json
 import math
 import os
@@ -229,7 +230,11 @@ def execute(home, name, args):
     cpu = {}
     gpu_tool = shutil.which("nvidia-smi") if args.soak_minutes else None
     next_sample = start
-    with subprocess.Popen([home / "frame-bench.exe"], env=env, cwd=home) as process:
+    gpu_capture = nullcontext()
+    if getattr(args, "gpu_engines", False):
+        from gpu_engines import GpuProbe
+        gpu_capture = GpuProbe(home / "gpu.jsonl", name)
+    with gpu_capture as gpu, subprocess.Popen([home / "frame-bench.exe"], env=env, cwd=home) as process:
         try:
             while process.poll() is None:
                 if time.monotonic() - start > args.timeout + args.soak_minutes * 60:
@@ -238,6 +243,8 @@ def execute(home, name, args):
                     try:
                         app = psutil.Process(process.pid)
                         group = [app] + app.children(recursive=True)
+                        if gpu:
+                            gpu.sample({p.pid for p in group})
                         sizes = [p.memory_info().private for p in group]
                         private = sum(sizes)
                         peak = max(peak, private)
@@ -276,6 +283,10 @@ def execute(home, name, args):
     if not rows or rows[-1]["stage"] != "done" or (home / "rejected.frame").exists():
         raise RuntimeError(f"Failed {name}: {rows[-1:]}, see {home}")
     summary = dict(name=name, peakPrivateMiB=round(peak / 2**20, 1) if peak else None)
+    if gpu:
+        browser_flags = env.get("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "").split()
+        no_accelerated_decode = "--disable-accelerated-video-decode" in browser_flags
+        summary["gpu"] = dict(gpu.report(rows), disableAcceleratedVideoDecode=no_accelerated_decode)
     if cpu:
         summary["sampledCpuSeconds"] = round(sum(cpu.values()), 3)
     for row in rows:
@@ -307,6 +318,7 @@ def main():
     parser.add_argument("--quality", action="store_true", help="Check source fidelity on 5000 and mixed")
     parser.add_argument("--limits", action="store_true", help="Exercise large selection exports and simulated Pinterest sections")
     parser.add_argument("--lifetime-cycles", type=int, default=0, help="Compare repeated blank and loaded sessions in one process")
+    parser.add_argument("--gpu-engines", action="store_true", help="Sample Windows GPU engines for the benchmark process tree")
     parser.add_argument("--soak-minutes", type=int, default=0, help="Repeat playback in one process for this many minutes")
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--timeout", type=int, default=180, help="Seconds per running native session")
@@ -321,6 +333,8 @@ def main():
     if args.soak_minutes and (args.soak_minutes < 0 or args.full or args.repeat != 1 or
                               len(args.cases) != 1 or args.cases[0] not in ("1080p", "4k")):
         parser.error("Soak requires one video case and a positive duration")
+    if args.gpu_engines and (psutil is None or args.full or not set(args.cases) <= {"1080p", "4k"}):
+        parser.error("GPU engine sampling requires psutil and explicit video cases")
     if os.name != "nt" or args.repeat < 1 or args.timeout < 1:
         parser.error("Windows and positive repeat/timeout values required")
     parent = ROOT / "out/bench"

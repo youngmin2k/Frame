@@ -46,6 +46,20 @@ Run `python -B scripts/bench/windows_interactions.py --monitors` on a desktop wi
 
 Dispatch **Frame playback on a hosted Windows runner** for a second Windows environment. It runs four cycles each of 16 × 1080p and 4 × 4K with WebView2 defaults and again with hardware video decode disabled. Only the synthetic measurements and session logs are uploaded. The workflow reports the actual CPU and video adapter. A virtual display adapter can already be using software decode in the default run.
 
+#### GPU engine attribution during playback
+
+Use a Windows desktop with a visible benchmark window and psutil. Run the default case first from a fresh PowerShell session, then run the same controls with accelerated video decoding disabled for that process.
+
+```powershell
+python -B scripts/bench/run.py --cases 1080p 4k --lifetime-cycles 4 --gpu-engines --timeout 240
+$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--disable-accelerated-video-decode'
+python -B scripts/bench/run.py --cases 1080p 4k --lifetime-cycles 4 --gpu-engines --timeout 240
+```
+
+`gpu.jsonl` keeps Windows GPU Engine intervals for the benchmark process tree only. The summary matches adapter LUIDs to DXGI descriptions and reports D3D12 UMA for node zero when available. Each row preserves the physical GPU index and engine number. `busyPercent` sums the benchmark processes on that one engine. It is not a total across engines or across GPUs. [Windows GPU engine counters](https://learn.microsoft.com/en-us/windows/win32/api/pdh/nf-pdh-pdhgetformattedcounterarrayw) · [D3D12 UMA](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/ns-d3d12-d3d12_feature_data_architecture)
+
+`coveredWindows` counts the steady playback windows containing at least one complete interval with a valid benchmark-owned counter. Use `steadyEngines` to check whether `videodecode` was active on a named adapter during those windows. An adapter listed by DXGI may be unused by Frame. A missing counter, an uncovered window or a silent decoder counter on a virtual adapter leaves decode attribution unverified. The hosted playback workflow also uploads these samples.
+
 ### Offline retrieval measurements
 
 Use Python 3.11 with the dependencies listed in [the evaluation notes](../../docs/visual-evaluation.md). The following probes use the hash-pinned MobileNetV2-12 model and public data. They run separately from Frame.

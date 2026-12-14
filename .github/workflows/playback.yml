@@ -26,12 +26,12 @@ jobs:
           Get-CimInstance Win32_VideoController | Select-Object Name,DriverVersion | Format-List
           python -m pip install psutil==7.2.2
       - name: Check 1080p and 4K groups with the runner defaults
-        run: python -B scripts/bench/run.py --cases 1080p 4k --lifetime-cycles 4 --timeout 240
+        run: python -B scripts/bench/run.py --cases 1080p 4k --lifetime-cycles 4 --gpu-engines --timeout 240
       - name: Run the same controls with software video decode
         if: success()
         env:
           WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--disable-accelerated-video-decode"
-        run: python -B scripts/bench/run.py --cases 1080p 4k --lifetime-cycles 4 --timeout 240
+        run: python -B scripts/bench/run.py --cases 1080p 4k --lifetime-cycles 4 --gpu-engines --timeout 240
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -39,6 +39,7 @@ jobs:
           path: |
             out/bench/run-*/events.jsonl
             out/bench/run-*/lifetime.jsonl
+            out/bench/run-*/gpu.jsonl
             out/bench/run-*/summary.jsonl
           if-no-files-found: ignore
           retention-days: 2

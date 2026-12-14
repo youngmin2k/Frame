@@ -165,8 +165,10 @@
     const first = quality();
     delete globalThis.__benchVideoBudget;
     const startup = key => first.reduce((sum, q, i) => sum + q[key] - initial[i][key], 0);
+    const steadyFrom = Date.now();
     await delay(2500);
     const last = quality();
+    const steadyUntil = Date.now();
     const delta = key => last.reduce((sum, q, i) => sum + q[key] - first[i][key], 0);
     const total = delta('totalVideoFrames');
     check(videos.every(playing) && last.every((q, i) => q.totalVideoFrames > first[i].totalVideoFrames),
@@ -179,7 +181,7 @@
     view.x = 0;
     renderView();
     await until(() => videos.every(v => v.media.readyState >= 1), 'Video reload failed');
-    await log('video', { groupMs, total, dropped: delta('droppedVideoFrames'),
+    await log('video', { groupMs, total, dropped: delta('droppedVideoFrames'), steadyFrom, steadyUntil,
       startupTotal: startup('totalVideoFrames'), startupDropped: startup('droppedVideoFrames'), budgets });
     if (lifetime) await checkVideoControls(videos);
   }
