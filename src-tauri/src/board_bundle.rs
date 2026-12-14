@@ -73,6 +73,7 @@ struct ArchiveWriter<W> {
     inner: W,
     position: u64,
     length: u64,
+    failed: bool,
 }
 
 impl<W> ArchiveWriter<W> {
@@ -81,20 +82,37 @@ impl<W> ArchiveWriter<W> {
             inner,
             position: 0,
             length: 0,
+            failed: false,
         }
+    }
+
+    fn access<T>(&mut self, operation: impl FnOnce(&mut W) -> io::Result<T>) -> io::Result<T> {
+        // ZIP retries finalization on drop. A failed header update can leave its
+        // file cursor before the current entry's data, so block any further I/O.
+        if self.failed {
+            return Err(io::Error::other("An earlier archive operation failed."));
+        }
+        let result = operation(&mut self.inner);
+        if let Err(error) = &result {
+            self.failed = error.kind() != io::ErrorKind::Interrupted;
+        }
+        result
     }
 }
 
 impl<W: Write> Write for ArchiveWriter<W> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        let written = self.inner.write(bytes)?;
+        let written = self.access(|sink| match sink.write(bytes)? {
+            0 if !bytes.is_empty() => Err(io::ErrorKind::WriteZero.into()),
+            written => Ok(written),
+        })?;
         self.position += written as u64;
         self.length = self.length.max(self.position);
         Ok(written)
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        self.inner.flush()
+        self.access(Write::flush)
     }
 }
 
@@ -105,12 +123,15 @@ impl<W: Seek> Seek for ArchiveWriter<W> {
             SeekFrom::Current(offset) => self.position.checked_add_signed(offset),
             SeekFrom::End(offset) => self.length.checked_add_signed(offset),
         };
-        let actual = self.inner.seek(from)?;
-        if expected != Some(actual) {
-            return Err(io::Error::other(
-                "The archive position changed while saving. Check the destination drive and try again.",
-            ));
-        }
+        let actual = self.access(|sink| {
+            let actual = sink.seek(from)?;
+            if expected != Some(actual) {
+                return Err(io::Error::other(
+                    "The archive position changed while saving. Check the destination drive and try again.",
+                ));
+            }
+            Ok(actual)
+        })?;
         self.position = actual;
         Ok(actual)
     }
@@ -789,16 +810,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rejects_an_unexpected_seek_position_during_zip_finalization() {
+    fn a_failed_archive_io_operation_prevents_zip_from_retrying_finalization() {
         use std::cell::Cell;
 
         struct Volume<'a> {
             file: io::Cursor<Vec<u8>>,
             detached: &'a Cell<bool>,
+            wrong_seek_position: bool,
         }
 
         impl Write for Volume<'_> {
             fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                if self.detached.get() {
+                    return Err(io::Error::other("The drive disappeared."));
+                }
                 self.file.write(bytes)
             }
 
@@ -809,27 +834,37 @@ mod tests {
 
         impl Seek for Volume<'_> {
             fn seek(&mut self, from: SeekFrom) -> io::Result<u64> {
-                if self.detached.get() {
+                if self.detached.get() && self.wrong_seek_position {
                     return Ok(0);
                 }
                 self.file.seek(from)
             }
         }
 
-        let detached = Cell::new(false);
-        let mut zip = ZipWriter::new(ArchiveWriter::new(Volume {
-            file: io::Cursor::default(),
-            detached: &detached,
-        }));
-        zip.start_file("first", SimpleFileOptions::default()).unwrap();
-        zip.write_all(b"original bytes").unwrap();
-        detached.set(true);
-        let error = zip
-            .finish()
-            .map_err(archive_write_error)
-            .err()
-            .expect("unexpected offset must fail staging");
-        assert!(error.contains("archive position changed"));
+        for (wrong_seek_position, expected_error) in [
+            (true, "archive position changed"),
+            (false, "The drive disappeared"),
+        ] {
+            let detached = Cell::new(false);
+            let mut zip = ZipWriter::new(ArchiveWriter::new(Volume {
+                file: io::Cursor::default(),
+                detached: &detached,
+                wrong_seek_position,
+            }));
+            zip.start_file(
+                "first",
+                SimpleFileOptions::default().compression_method(CompressionMethod::Stored),
+            )
+            .unwrap();
+            zip.write_all(b"original bytes").unwrap();
+            detached.set(true);
+            let error = zip
+                .finish()
+                .map_err(archive_write_error)
+                .err()
+                .expect("an unavailable drive must fail staging");
+            assert!(error.contains(expected_error), "{error}");
+        }
     }
     use serde_json::json;
     use std::io::Write;
