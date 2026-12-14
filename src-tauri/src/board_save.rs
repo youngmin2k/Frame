@@ -210,14 +210,15 @@ fn commit(
         }
     } else {
         // Windows may deny replacement while the old file has an open handle.
-        // Close the history reader and recheck for external changes before commit.
+        // Close the history reader before attempting the replacement.
         warning = crate::versions::Versions::open(profile)
             .and_then(|mut history| history.capture(target, File::open(target).map_err(err)?))
             .err();
-        if !expected.check(target)? {
+        let Some(file) = replace_checked(&mut staged, target, &mut expected, checksum.is_some())?
+        else {
             return Ok(Outcome::Conflict);
-        }
-        staged.persist(target, true).map_err(err)?
+        };
+        file
     };
     let current = edit_revision::token(file_revision(&saved)?.0, checksum.as_deref());
     drop(saved);
@@ -226,6 +227,42 @@ fn commit(
         return Err("Could not verify the saved board. Save a copy.".into());
     }
     Ok(Outcome::Saved(verification.confirmed_token().unwrap_or(current), warning))
+}
+
+fn replace_checked(
+    staged: &mut StagedArchive,
+    target: &Path,
+    expected: &mut ExpectedRevision<'_>,
+    _sync_folder: bool,
+) -> Result<Option<File>, String> {
+    #[cfg(windows)]
+    let mut delays = [50, 100, 200, 400].into_iter();
+    loop {
+        // A sync client may deliver different bytes while releasing its handle.
+        if !expected.check(target)? {
+            return Ok(None);
+        }
+        match staged.persist(target, true) {
+            Ok(file) => return Ok(Some(file)),
+            Err(error) => {
+                #[cfg(windows)]
+                {
+                    use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION};
+                    // MoveFileExW can also report access denied for a handle that disallows deletion.
+                    let code = error.raw_os_error().map(|code| code as u32);
+                    if _sync_folder
+                        && (code == Some(ERROR_SHARING_VIOLATION.0)
+                            || code == Some(ERROR_ACCESS_DENIED.0))
+                        && let Some(delay) = delays.next()
+                    {
+                        std::thread::sleep(std::time::Duration::from_millis(delay));
+                        continue;
+                    }
+                }
+                return Err(err(error));
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -239,6 +276,62 @@ mod tests {
 
     fn board(label: &str) -> Value {
         json!({"elements":[{"type":"text","path":label}]})
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn sync_replacement_retries_a_shared_reader_and_checks_the_revision_again() {
+        use std::{
+            io::Write,
+            os::windows::fs::OpenOptionsExt,
+            thread::{self, sleep},
+            time::Duration,
+        };
+        use windows::Win32::{
+            Foundation::{ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION},
+            Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE},
+        };
+
+        for external_edit in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().join("board.frame");
+            fs::write(&path, b"original bytes").unwrap();
+            let metadata = revision(&path).unwrap().unwrap();
+            let checksum = edit_revision::checksum(&mut File::open(&path).unwrap()).unwrap();
+            let token = edit_revision::token(metadata, Some(&checksum));
+            let mut expected = ExpectedRevision::new(Some(&token));
+            let mut staged = StagedArchive::new(root.path(), None).unwrap();
+            staged.as_file_mut().write_all(b"frame save").unwrap();
+            let read = File::options()
+                .read(true)
+                .share_mode((FILE_SHARE_READ | FILE_SHARE_WRITE).0)
+                .open(&path)
+                .unwrap();
+            let blocked = staged.persist(&path, true).unwrap_err();
+            assert!([
+                Some(ERROR_SHARING_VIOLATION.0 as i32),
+                Some(ERROR_ACCESS_DENIED.0 as i32)
+            ]
+            .contains(&blocked.raw_os_error()));
+
+            thread::scope(|scope| {
+                let path = &path;
+                scope.spawn(move || {
+                    sleep(Duration::from_millis(120));
+                    if external_edit {
+                        fs::write(path, b"external save").unwrap();
+                    }
+                    drop(read);
+                });
+                let saved = replace_checked(&mut staged, path, &mut expected, true).unwrap();
+                assert_eq!(saved.is_some(), !external_edit);
+            });
+            if external_edit {
+                assert_eq!(fs::read(&path).unwrap(), b"external save");
+            } else {
+                assert_eq!(fs::read(&path).unwrap(), b"frame save");
+            }
+        }
     }
 
     #[test]

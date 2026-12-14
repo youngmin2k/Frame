@@ -40,6 +40,8 @@ jobs:
             $_.reason -eq 'compiler-artifact' -and $_.profile.test -and $_.executable -and $_.target.name -eq 'frame'
           })
           if ($testExecutables.Count -ne 1) { throw "Expected one Frame test executable" }
+          & $testExecutables[0].executable sync_replacement_retries_a_shared_reader_and_checks_the_revision_again
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item -LiteralPath $testExecutables[0].executable -Destination "$env:RUNNER_TEMP/frame-cloud-test.exe"
           $relays = python -B scripts/bench/windows_cloud_pair.py "$env:RUNNER_TEMP" select-relays
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

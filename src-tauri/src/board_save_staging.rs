@@ -47,7 +47,7 @@ impl StagedArchive {
         self.file.as_mut().expect("live archive").as_file_mut()
     }
 
-    pub(crate) fn persist(mut self, target: &Path, replace: bool) -> io::Result<File> {
+    pub(crate) fn persist(&mut self, target: &Path, replace: bool) -> io::Result<File> {
         let temp = self.file.take().expect("live archive");
         let result = if replace {
             temp.persist(target)
