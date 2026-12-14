@@ -179,10 +179,12 @@ def check(workspace, test_exe, role, session, evidence):
                    FRAME_TEST_CLOUD_ROLE=role)
         env.pop("FRAME_TEST_CLOUD_REHEARSAL", None)
         with registered_root(root, session), tempfile.TemporaryFile(mode="w+b") as sync_log:
+            # Run in the foreground so terminate() shuts down the process that owns the sync root.
+            sync_env = dict(env, STMONITORED="1")
             process = subprocess.Popen(
                 [workspace / "syncthing.exe", "serve", "--home", workspace / "client",
                  "--no-restart", "--no-upgrade", "--no-browser", "--log-file", "-"],
-                env=env, stdout=sync_log, stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NO_WINDOW,
+                env=sync_env, stdout=sync_log, stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NO_WINDOW,
             )
             try:
                 transport = await_connection(process, api_key, other_id)

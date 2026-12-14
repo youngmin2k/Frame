@@ -26,6 +26,8 @@ The host exclusively creates `Frame-Cloud-QA-<UUID>` under the chosen folder. Bo
 
 Setting `FRAME_TEST_CLOUD_REHEARSAL=1` on both clients permits a local rehearsal. Without it, the test checks for a registered Windows sync folder and different Windows machine names. A rehearsal checks the sequence and file contents. A two-machine run also checks delivery through the configured provider. Both exercise an update that arrived before the stale save.
 
+Dispatch **Frame sync between two Windows clients** to run the same strict checks without a personal cloud account. The workflow builds one test executable and runs it on separate Windows runners. Each registers its own temporary, fully hydrated Cloud Files folder for the revision checks. Syncthing carries the synthetic board and handshake between runners over its authenticated connection. GitHub artifacts exchange only the test executable, public device IDs and pass reports. Only the two configured devices can participate. This workflow exercises real cross-machine delivery, without testing online-only placeholders or the behavior of a specific managed cloud client.
+
 ### Additional Windows QA
 
 Run `cargo test --locked --manifest-path src-tauri/Cargo.toml disconnected_drive_preserves_board_and_recovers_edits -- --ignored --nocapture` on Windows to exercise path loss during a save. It temporarily maps an unused drive letter to two test directories, checks interrupted staging, Recovery, Save, Versions and Library, then removes only its own mapping. This simulates losing a drive path without unplugging a physical device.
