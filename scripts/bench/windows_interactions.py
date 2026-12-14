@@ -32,7 +32,8 @@ SIZE = '''        "bench-size" => {
                 Ok(json!({"x":work.position.x,"y":work.position.y,"width":work.size.width,"height":work.size.height,
                     "scale":monitor.scale_factor()}))
             } else {
-                Ok(json!({"count":monitors.len(),"scale":window.scale_factor().map_err(err)?,
+                Ok(json!({"hwnd":window.hwnd().map_err(err)?.0 as usize,
+                    "count":monitors.len(),"scale":window.scale_factor().map_err(err)?,
                     "position":window.outer_position().map_err(err)?,
                     "pinned":window.is_always_on_top().map_err(err)?}))
             }
@@ -42,6 +43,14 @@ SIZE = '''        "bench-size" => {
 PROBE = '''
     const keyAt = (target, key, code, options = {}) => target.dispatchEvent(
       new KeyboardEvent('keydown', { key, code, bubbles: true, cancelable: true, ...options }));
+    const checkDialogs = async (scope, hwnd) => {
+      await log('dialog-scope', {scope, hwnd});
+      const open = await invoke('select-board');
+      check(open == null, 'Open did not cancel');
+      const save = await invoke('save-board', { path:'', benchCancel:true, saveAs:true });
+      check(save == null, 'Save did not cancel');
+      check((await invoke('window-state')).pinned, 'Dialog changed pin');
+    };
     await document.fonts.ready;
     if ((await invoke('bench-options')).monitors) {
       await openSource();
@@ -52,7 +61,7 @@ PROBE = '''
       check(initial.count >= 2, 'Two active displays are required');
       if (!initial.pinned) await invoke('window-action', {action:'pin'});
       const screens = [];
-      for (const index of [0, 1, 0]) {
+      for (const [leg, index] of [0, 1, 0].entries()) {
         const expected = await invoke('bench-monitors', {index});
         const started = performance.now();
         let current;
@@ -65,6 +74,27 @@ PROBE = '''
         } while (true);
         check(current.pinned && sameCamera(view, camera) && selected.has(card),
           'Move changed pin, camera or selection');
+        element('selection-more').click();
+        const menu = element('selection-menu');
+        await until(() => menu.matches(':popover-open'), 'Selection menu did not open');
+        await tick();
+        const box = menu.getBoundingClientRect();
+        check(box.width > 0 && box.height > 0 && box.left >= -1 && box.top >= -1 &&
+          box.right <= innerWidth + 1 && box.bottom <= innerHeight + 1, 'Selection menu escaped the viewport');
+        menu.hidePopover();
+        const crop = element('image-crop');
+        const original = card.imageView;
+        await editImageView(card, 'image-crop');
+        await tick();
+        const outline = crop.querySelector('.crop-outline');
+        const width = outline.getBoundingClientRect().width;
+        keyAt(outline.querySelector('[data-crop-handle="e"]'), 'ArrowLeft', 'ArrowLeft');
+        check(crop.open && width > 0 && outline.getBoundingClientRect().width < width,
+          'Crop handle did not resize the visible selection');
+        crop.close();
+        check(card.imageView === original, 'Cancelling crop modified the image');
+        await checkDialogs('display' + leg, current.hwnd);
+        await log('monitor-controls', {leg, index, scale:current.scale, crop:true, menu:true});
         screens.push({index, width:expected.width, height:expected.height, scale:expected.scale});
       }
       await log('monitors', {screens, mixedDpi: new Set(screens.map(screen => screen.scale)).size > 1});
@@ -154,11 +184,8 @@ PROBE = '''
     if (!(await invoke('window-state')).pinned) await invoke('window-action',{ action:'pin' });
     check((await invoke('window-state')).pinned, 'Pin failed');
     try {
-      const open = await invoke('select-board');
-      check(open == null, 'Open did not cancel');
-      const save = await invoke('save-board', { path:'', benchCancel:true, saveAs:true });
-      check(save == null, 'Save did not cancel');
-      check((await invoke('window-state')).pinned, 'Dialog changed pin');
+      const {hwnd} = await invoke('bench-monitors');
+      await checkDialogs('initial', hwnd);
     } finally {
       if ((await invoke('window-state')).pinned) await invoke('window-action',{ action:'pin' });
     }
@@ -281,6 +308,10 @@ def execute(home, monitors=False, tray=False):
     user = ctypes.windll.user32
     user.GetWindow.restype = wintypes.HWND
     user.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
+    user.MonitorFromWindow.restype = wintypes.HANDLE
+    user.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+    user.GetDpiForWindow.argtypes = [wintypes.HWND]
+    user.GetDpiForWindow.restype = wintypes.UINT
     user.SetProcessDPIAware()
     env = dict(os.environ, FRAME_BENCH_ID=home.name,
                FRAME_BENCH_SETTINGS=json.dumps(dict(name="100", count=100, monitors=monitors, tray=tray)),
@@ -290,6 +321,7 @@ def execute(home, monitors=False, tray=False):
     dialogs = set()
     images = set()
     owner = None
+    dialog_scope = None
     tray_clicked = False
     with subprocess.Popen([home/"frame-bench.exe"], env=env, cwd=home) as proc:
         def owned(hwnd):
@@ -305,15 +337,18 @@ def execute(home, monitors=False, tray=False):
             if name.value != "#32770":
                 return True
             user.GetWindowTextW(hwnd, name, 128)
-            if name.value not in ("Save board", "Open board") or name.value in dialogs:
+            case = (dialog_scope, name.value)
+            if name.value not in ("Save board", "Open board") or case in dialogs or dialog_scope is None:
                 return True
             if user.IsWindowEnabled(owner) or not user.IsWindowEnabled(hwnd):
                 return True
             above = user.GetWindow(hwnd, 2)
             while above and above != owner:
                 above = user.GetWindow(above, 2)
-            if above == owner:
-                dialogs.add(name.value)
+            if above == owner and user.MonitorFromWindow(hwnd, 2) == user.MonitorFromWindow(owner, 2):
+                dialogs.add(case)
+                print({"scope": dialog_scope, "dialog": name.value, "owner_dpi": user.GetDpiForWindow(owner),
+                       "dialog_dpi": user.GetDpiForWindow(hwnd)}, flush=True)
                 user.PostMessageW(hwnd, 0x10, 0, 0)
             return True
 
@@ -337,6 +372,10 @@ def execute(home, monitors=False, tray=False):
                                 assert label.isalnum()
                                 capture(owner).save(home/(label+".png"))
                                 images.add(label)
+                            if row["stage"] == "dialog-scope":
+                                owner = row["hwnd"]
+                                assert owned(owner)
+                                dialog_scope = row["scope"]
                             if row["stage"] == "tray-click-ready":
                                 if not tray or tray_clicked:
                                     raise RuntimeError("Unexpected Frame tray click request")
@@ -349,7 +388,8 @@ def execute(home, monitors=False, tray=False):
             if proc.poll() is None:
                 proc.terminate()
     last = json.loads(log.read_text(encoding="utf8").splitlines()[-1])
-    if last["stage"] != "done" or len(dialogs) != 2 or len(images) != 12 or tray != tray_clicked:
+    expected_dialogs = 8 if monitors else 2
+    if last["stage"] != "done" or len(dialogs) != expected_dialogs or len(images) != 12 or tray != tray_clicked:
         raise RuntimeError((last, dialogs, images))
     print("Owned modal dialogs above pinned parent, cancelled:", sorted(dialogs))
 

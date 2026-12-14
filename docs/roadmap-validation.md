@@ -64,15 +64,20 @@ Kiểm tra lại trên máy chạy bài 8 giờ. Đã xác minh bản chia sẻ 
 | Trường hợp | Điều kiện hiện có | Phép thử tiếp theo |
 |---|---|---|
 | Máy yếu và ứng dụng đồ họa | Đã đối chứng Blender trên RTX 4070 SUPER và phát video trên Windows VM 4 vCPU | Lặp bài 16 video và 4 video 4K trên máy dùng GPU tích hợp với bộ render phù hợp |
-| Hai màn hình khác DPI | Đã chuyển cửa sổ ghim qua hai màn hình 1920 × 1080 cùng 96 DPI, giữ camera và thẻ chọn | Chuyển cửa sổ thử giữa 100% và 150%. Kiểm tra crop, eyedropper, menu và vị trí Open/Save ở cả hai chiều |
+| Hai màn hình khác DPI | Đã chuyển cửa sổ ghim 100% → 150% → 100% trên hai màn hình thật. Kiểm tra camera, vùng chọn, Crop, menu và vị trí Open/Save | Đối chiếu thao tác eyedropper trên cả hai màn hình |
 | Ổ rời | Đã mô phỏng mất và gán lại ký tự ổ trên NVMe, kiểm tra Save, Recovery, Versions và Library | Lặp trên ổ rời vật lý, rút ổ khi đang ghi và khi đã đóng gói xong |
 | Đồng bộ hai máy | Đã thử hai tiến trình truy cập một board qua SMB loopback. Runner chuyển tệp tĩnh. Chưa có thư mục cloud thử chung từ hai máy | Cùng mở một bản tổng hợp, sửa cả hai, chờ đồng bộ, kiểm tra cảnh báo, lịch sử và lưu riêng khi có xung đột |
-| Bộ gõ và điều khiển Windows | Đã thử IME mô phỏng, nhập Unicode, Ctrl+Alt+F9 từ tiến trình khác, website công khai, đăng ký và thông điệp khay Win32, hộp thoại thật | Kiểm tra Telex thật và nhấp biểu tượng khay |
+| Bộ gõ và điều khiển Windows | Đã thử IME mô phỏng, nhập Unicode, Ctrl+Alt+F9 từ tiến trình khác, website công khai, bấm biểu tượng khay bằng chuột trên runner và hộp thoại thật | Gõ Telex bằng bàn phím thật trong desktop có bộ gõ hoạt động |
 
 ### Bộ gõ Telex trên Windows Server ngày 15/12/2026
 
 - Lượt đầu kích hoạt bộ gõ Vietnamese Telex trong tiến trình Frame. WebView2 158 nhận 17 sự kiện phím và 15 sự kiện nhập do hệ điều hành gửi, Ctrl+Enter chốt note, chưa có sự kiện ghép chữ. Note lưu `tieengs vieetj` thay vì “tiếng việt”. Hồ sơ Windows trên máy người dùng vẫn chỉ có cấu hình tiếng Anh ban đầu. [Lượt thử Telex](https://github.com/youngmin2k/Frame/actions/runs/49349010707)
-- Khi kích hoạt Telex cho toàn phiên máy ảo, cả luồng Frame và luồng WebView2 đang nhận phím đều báo ngôn ngữ `0x042A`. Kết quả note vẫn là `tieengs vieetj` với 0 lượt ghép chữ. Ô `EDIT` chuẩn của Windows trên cùng desktop cũng nhận chuỗi ASCII. Chưa có bằng chứng lỗi riêng của note Frame. Lượt tiếp theo dùng mã quét phím qua `SendInput` thay cho phím ảo của `keybd_event`. [Lượt thử cấp phiên](https://github.com/youngmin2k/Frame/actions/runs/49350261175) · [Lượt đối chứng](https://github.com/youngmin2k/Frame/actions/runs/49351324906)
+- Khi kích hoạt Telex cho toàn phiên máy ảo, cả luồng Frame và luồng WebView2 đang nhận phím đều báo ngôn ngữ `0x042A`. Note vẫn lưu `tieengs vieetj` với 0 lượt ghép chữ và ô `EDIT` chuẩn của Windows trên cùng desktop cũng nhận chuỗi ASCII. Kết quả giống nhau với phím ảo qua `keybd_event` và mã quét qua `SendInput`. Chưa xác nhận Telex qua bàn phím thật và chưa thấy khác biệt giữa note Frame với ô nhập chuẩn trong phép thử này. [Lượt đối chứng](https://github.com/youngmin2k/Frame/actions/runs/49351324906) · [Lượt dùng mã quét](https://github.com/youngmin2k/Frame/actions/runs/49352696524)
+
+### Hai màn hình khác DPI và bấm khay ngày 15/12/2026
+
+- `windows_interactions.py --monitors` chạy trên hai màn hình Dell 1920 × 1080 với WebView2 158. Cửa sổ ghim đi theo vòng 96 → 144 → 96 DPI, giữ camera và thẻ chọn. Menu Selection nằm trong vùng nhìn thấy ở cả ba lượt. Phím mũi tên thu được khung Crop, hủy Crop giữ nguyên ảnh. Tám hộp thoại Open/Save được xác nhận nằm trên cửa sổ cha, cùng màn hình với cha và có cùng DPI. Tất cả được hủy trên board tổng hợp. Đã trả màn hình phụ về 100% và đóng tiến trình thử.
+- Runner tìm biểu tượng Frame qua tên hiển thị trong Shell, bấm bằng chuột và xác nhận Windows bỏ xuyên chuột, trả alpha về 255/255 và gỡ biểu tượng khỏi khay. [Lượt bấm khay](https://github.com/youngmin2k/Frame/actions/runs/49351920829)
 
 ### Đường dẫn ổ đĩa biến mất ngày 15/12/2026
 
