@@ -8,6 +8,12 @@ To reproduce locally, build the UI first. Run `python -B scripts/bench/exchange.
 
 ## Local tests
 
+### Public website and SMB checks on Windows
+
+Build the UI, then run `python -B scripts/bench/website_session.py`. It opens a board with the public [WCAG 2.2 specification](https://www.w3.org/TR/WCAG22/) inside a separate Frame profile. The probe verifies the real WebView2 snapshot, keyboard and wheel input, Escape, shortcut focus, and session cleanup. It needs Internet access. If the page changes and starts producing screenshots larger than Frame's limits, use a stable public page with scrolling and update the fixture.
+
+The SMB regression uses an existing writable share that aliases a local QA folder. Set `FRAME_TEST_SMB_LOCAL` to the absolute local folder and `FRAME_TEST_SMB_UNC` to its UNC path. Run `cargo test --locked --manifest-path src-tauri/Cargo.toml shared_file_rejects_a_stale_edit_through_smb -- --ignored --nocapture`. Two processes with separate profiles edit a disposable archive in a newly created subfolder. It tests a change already visible over SMB before the stale client saves. It does not require creating a share or changing permissions, and it does not test cloud sync or simultaneous replacement from two hosts.
+
 ### Offline retrieval measurements
 
 Use Python 3.11 with the dependencies listed in [the evaluation notes](../../docs/visual-evaluation.md). These probes do not run on application startup. They use the hash-pinned MobileNetV2-12 model and public data only.

@@ -155,12 +155,12 @@ def fixture(home):
     return source
 
 
-def execute(home, role, port):
+def execute(home, role, port, *, options=None):
     (home / "temp").mkdir(exist_ok=True)
     log = home / "events.jsonl"
     offset = log.stat().st_size if log.exists() else 0
     env = dict(os.environ, FRAME_BENCH_ID=home.name, SHARE_PORT=str(port),
-               FRAME_BENCH_SETTINGS=json.dumps(dict(role=role, port=port)),
+               FRAME_BENCH_SETTINGS=json.dumps(dict(role=role, port=port, **(options or {}))),
                TEMP=str(home / "temp"), TMP=str(home / "temp"), TMPDIR=str(home / "temp"),
                WEBVIEW2_USER_DATA_FOLDER=str(home / "webview"))
     if os.name != "nt":

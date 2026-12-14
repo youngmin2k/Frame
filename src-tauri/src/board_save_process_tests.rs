@@ -82,6 +82,128 @@ fn check_copy(root: &Path, path: &Path, label: &str) {
     assert_eq!(data, scene(&media, label));
 }
 
+#[cfg(windows)]
+#[test]
+#[ignore = "requires an existing writable SMB alias of the local QA directory"]
+fn shared_file_rejects_a_stale_edit_through_smb() {
+    const TEST: &str = "board_save::process_tests::shared_file_rejects_a_stale_edit_through_smb";
+    const CLIENT: &str = "FRAME_TEST_SMB_CLIENT";
+    if std::env::var_os(CLIENT).is_some() {
+        let root = std::env::current_dir().unwrap();
+        assert!(root.join("synthetic-smb-test").is_file());
+        let unc = PathBuf::from(std::env::var_os("FRAME_TEST_SMB_BOARD").unwrap());
+        let expected = revision(&unc).unwrap().unwrap();
+        let (board, extracted) = board_bundle::open(&unc, &root).unwrap();
+        assert_eq!(board["elements"][1]["path"], "initial");
+        let clip = extracted
+            .unwrap()
+            .join(board["elements"][0]["path"].as_str().unwrap());
+        let allowed = HashSet::from([clip.clone()]);
+        fs::write(root.join("client-read"), []).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while !root.join("server-saved").exists() {
+            assert!(Instant::now() < deadline, "Missing server commit");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let profile = root.join("client-profile");
+        let edit = scene(&clip, "client edit");
+        assert!(matches!(
+            save(&profile, &unc, Some(&expected), edit.clone(), &allowed).unwrap(),
+            Outcome::Conflict
+        ));
+        assert!(matches!(
+            save(
+                &profile,
+                &unc.with_file_name("client-copy.frame"),
+                None,
+                edit,
+                &allowed
+            )
+            .unwrap(),
+            Outcome::Saved(_, None)
+        ));
+        return;
+    }
+
+    let local_root = PathBuf::from(std::env::var_os("FRAME_TEST_SMB_LOCAL").unwrap());
+    let remote_root = PathBuf::from(std::env::var_os("FRAME_TEST_SMB_UNC").unwrap());
+    assert!(remote_root.as_os_str().to_string_lossy().starts_with(r"\\"));
+    let dir = tempfile::Builder::new()
+        .prefix("smb-qa-")
+        .tempdir_in(local_root)
+        .unwrap();
+    let root = dir.path();
+    let file = root.join("shared.frame");
+    let unc = remote_root
+        .join(root.file_name().unwrap())
+        .join("shared.frame");
+    fs::write(root.join("synthetic-smb-test"), []).unwrap();
+    let clip = root.join("clip.mp4");
+    fs::write(&clip, MEDIA).unwrap();
+    let allowed = HashSet::from([clip.clone()]);
+    board_bundle::save(&file, scene(&clip, "initial"), &allowed).unwrap();
+    let before = fs::read(&file).unwrap();
+    assert_eq!(
+        fs::read(&unc).unwrap(),
+        before,
+        "SMB alias must see the test archive"
+    );
+    let revision = revision(&file).unwrap().unwrap();
+
+    let mut client = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", TEST, "--ignored", "--nocapture"])
+        .env(CLIENT, "1")
+        .env("FRAME_TEST_SMB_BOARD", &unc)
+        .current_dir(root)
+        .spawn()
+        .unwrap();
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while !root.join("client-read").exists() {
+            assert!(Instant::now() < deadline && client.try_wait().unwrap().is_none());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(matches!(
+            save(
+                &root.join("server-profile"),
+                &file,
+                Some(&revision),
+                scene(&clip, "server edit"),
+                &allowed
+            )
+            .unwrap(),
+            Outcome::Saved(_, None)
+        ));
+        fs::write(root.join("server-saved"), []).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            if let Some(status) = client.try_wait().unwrap() {
+                assert!(status.success(), "SMB client failed: {status}");
+                break;
+            }
+            assert!(Instant::now() < deadline, "SMB client stalled");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(fs::read(&file).unwrap(), fs::read(&unc).unwrap());
+        check_copy(root, &file, "server edit");
+        check_copy(root, &root.join("client-copy.frame"), "client edit");
+        let mut history = Versions::open(&root.join("server-profile")).unwrap();
+        let list = history.info(&file, "version-list", &Value::Null).unwrap();
+        let id = list["versions"][0]["id"].as_str().unwrap();
+        let (board, restored) = history.restore(&file, id, root).unwrap();
+        assert_eq!(board["elements"][1]["path"], "initial");
+        let media = restored.join(board["elements"][0]["path"].as_str().unwrap());
+        assert_eq!(fs::read(media).unwrap(), MEDIA);
+    }));
+    if result.is_err() {
+        let _ = client.kill();
+        let _ = client.wait();
+    }
+    if let Err(panic) = result {
+        std::panic::resume_unwind(panic);
+    }
+}
+
 fn worker(root: &Path, name: &str) {
     assert!(matches!(name, "left" | "right" | "interrupted"));
     let source = root.join("board.frame");
