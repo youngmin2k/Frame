@@ -1,0 +1,90 @@
+name: Frame sync between two Windows clients
+on: workflow_dispatch
+
+permissions:
+  actions: read
+  contents: read
+
+env:
+  ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+  PYTHONUTF8: "1"
+
+jobs:
+  build-fixture:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    outputs:
+      session: ${{ steps.fixture.outputs.session }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci
+      - run: npm run build:ui
+      - name: Build one native test executable for both clients
+        id: fixture
+        shell: pwsh
+        run: |
+          $cargoMessages = cargo test --locked --manifest-path src-tauri/Cargo.toml --no-run --message-format json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $testExecutables = @($cargoMessages | ForEach-Object { ConvertFrom-Json $_ } | Where-Object {
+            $_.reason -eq 'compiler-artifact' -and $_.profile.test -and $_.executable -and $_.target.name -eq 'frame'
+          })
+          if ($testExecutables.Count -ne 1) { throw "Expected one Frame test executable" }
+          Copy-Item -LiteralPath $testExecutables[0].executable -Destination "$env:RUNNER_TEMP/frame-cloud-test.exe"
+          "session=$([Guid]::NewGuid())" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cloud-fixture-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/frame-cloud-test.exe
+          if-no-files-found: error
+          retention-days: 1
+
+  sync:
+    needs: build-fixture
+    runs-on: windows-latest
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        role: [host, peer]
+    env:
+      CLOUD_ROLE: ${{ matrix.role }}
+      CLOUD_SESSION: ${{ needs.build-fixture.outputs.session }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          name: cloud-fixture-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/frame-cloud-fixture
+      - name: Generate a distinct temporary sync identity
+        shell: pwsh
+        run: python -B scripts/bench/windows_cloud_pair.py "$env:RUNNER_TEMP/frame-cloud-client" prepare
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cloud-device-${{ matrix.role }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/frame-cloud-client/device.txt
+          if-no-files-found: error
+          retention-days: 1
+      - name: Verify the synchronized update and reject a stale save
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python -B scripts/bench/windows_cloud_pair.py "$env:RUNNER_TEMP/frame-cloud-client" check $env:CLOUD_ROLE $env:CLOUD_SESSION "$env:RUNNER_TEMP/frame-cloud-fixture/frame-cloud-test.exe" "$env:RUNNER_TEMP/frame-cloud-result.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cloud-result-${{ matrix.role }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/frame-cloud-result.json
+          if-no-files-found: error
+          retention-days: 1
