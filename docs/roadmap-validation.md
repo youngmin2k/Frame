@@ -236,6 +236,8 @@ Trước sửa, cả 16 lần chậm đều trùng với 1–2 khung rơi trên 
 
 [GitHub Actions 49088933591](https://github.com/youngmin2k/Frame/actions/runs/49088933591) chạy thành công tại `aee00d9`. Ba máy ảo riêng, chỉ chuyển file .frame tổng hợp. Không chia sẻ profile, thư mục nguồn hay cache media. Máy Windows nhận dùng WebView2 với proxy ngoài ứng dụng trỏ đến cổng cục bộ không phục vụ. Không ngắt mạng toàn hệ điều hành. Máy gửi chạy máy chủ thử ở loopback riêng nên máy nhận không truy cập được nguồn đó.
 
+Lặp lại sau bản sửa luồng lưu tại `e062a41`. Ubuntu qua các bước mở, sửa, undo, redo, lưu và mở bản sao. Hai file chuyển đến máy Windows có đủ 8 thẻ và 7 tài sản. SHA-256 bản Windows gửi là `7db6e4be68fc6681a0d2333f1afa73968b3915319d24f114253a081a81c0469f`, SHA-256 bản Ubuntu lưu là `28309a8722d21451f98e19029563f414f8ee3c82211e69d9d58e069bd89d2a80`. SHA-256 của media và thứ tự nguồn từng thẻ giữ nguyên qua lần sửa. [GitHub Actions 49347337223](https://github.com/youngmin2k/Frame/actions/runs/49347337223)
+
 | Gói | Số thẻ Windows đọc được | Tài nguyên giữ nguyên | SHA-256 khớp trước và sau truyền |
 |---|---:|---:|---|
 | Windows gửi | 6 | 7 | `53e2f656a7c84359f4a0905249ae391b163e275f1a02dc4f3a288e29edc38c71` |

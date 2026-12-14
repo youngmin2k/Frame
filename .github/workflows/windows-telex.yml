@@ -1,5 +1,14 @@
-name: Frame Windows Telex QA
-on: workflow_dispatch
+name: Frame Windows desktop QA
+on:
+  workflow_dispatch:
+    inputs:
+      check:
+        description: Windows interaction to test
+        type: choice
+        options:
+          - telex
+          - tray
+        default: telex
 
 permissions:
   contents: read
@@ -11,6 +20,7 @@ env:
 
 jobs:
   telex:
+    if: inputs.check == 'telex'
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -50,5 +60,25 @@ jobs:
         with:
           name: telex-evidence
           path: out/bench/telex-*/events.jsonl
+          if-no-files-found: ignore
+          retention-days: 2
+
+  tray:
+    if: inputs.check == 'tray'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/exchange-setup
+      - run: python -m pip install pywinauto==0.6.9
+      - name: Click the Frame notification icon and verify overlay recovery
+        run: python -B scripts/bench/windows_interactions.py --tray
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tray-evidence
+          path: out/bench/interaction-*/events.jsonl
           if-no-files-found: ignore
           retention-days: 2

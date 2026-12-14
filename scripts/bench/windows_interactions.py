@@ -162,6 +162,28 @@ PROBE = '''
     } finally {
       if ((await invoke('window-state')).pinned) await invoke('window-action',{ action:'pin' });
     }
+    if ((await invoke('bench-options')).tray) {
+      await api.setOverlay(80, true);
+      try {
+        let state = await invoke('bench-overlay');
+        check(state.pass && state.alpha === 204, 'Click-through did not start');
+        for (let i = 0; !state.tray && i < 15; i++) {
+          await delay(100);
+          state = await invoke('bench-overlay');
+        }
+        check(state.tray, 'The Shell did not register the Frame icon');
+        await log('tray-click-ready');
+        const deadline = performance.now() + 16000;
+        do {
+          await delay(120);
+          state = await invoke('bench-overlay');
+        } while ((state.pass || state.tray) && performance.now() < deadline);
+        check(!state.pass && state.alpha === 255 && !state.tray, 'Clicking the notification icon did not restore Frame');
+        await log('tray-click-restored', state);
+      } finally {
+        await api.setOverlay(100, false);
+      }
+    }
     check(!errors.length, errors.join(' / '));
     await log('done');
     return;
@@ -226,19 +248,49 @@ def capture(hwnd):
         user.ReleaseDC(h, source)
 
 
-def execute(home, monitors=False):
+def click_tray():
+    from pywinauto import Desktop
+
+    desktop = Desktop(backend="uia")
+    caption = "Frame · Click to exit click-through (Ctrl+Alt+F9)"
+    shell_classes = ("Shell_TrayWnd", "NotifyIconOverflowWindow", "TopLevelWindowForOverflowXamlIsland")
+    deadline = time.monotonic() + 12
+    opened_overflow = False
+    while time.monotonic() < deadline:
+        shells = [window for name in shell_classes for window in desktop.windows(class_name=name)]
+        icons = [element for window in shells for element in window.descendants()
+                 if element.element_info.name == caption and element.is_visible()]
+        if len(icons) > 1:
+            raise RuntimeError("The desktop exposes more than one matching Frame icon")
+        if icons:
+            icons[0].click_input()
+            return
+        if not opened_overflow:
+            chevrons = [button for shell in desktop.windows(class_name="Shell_TrayWnd")
+                        for button in shell.descendants(control_type="Button")
+                        if (button.element_info.name or "").strip().casefold() in ("show hidden icons", "notification chevron")
+                        and button.is_visible()]
+            if len(chevrons) == 1:
+                chevrons[0].click_input()
+                opened_overflow = True
+        time.sleep(.15)
+    raise RuntimeError("Could not locate the Frame notification icon on the hosted desktop")
+
+
+def execute(home, monitors=False, tray=False):
     user = ctypes.windll.user32
     user.GetWindow.restype = wintypes.HWND
     user.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
     user.SetProcessDPIAware()
     env = dict(os.environ, FRAME_BENCH_ID=home.name,
-               FRAME_BENCH_SETTINGS=json.dumps(dict(name="100", count=100, monitors=monitors)),
+               FRAME_BENCH_SETTINGS=json.dumps(dict(name="100", count=100, monitors=monitors, tray=tray)),
                TEMP=str(home/"temp"), TMP=str(home/"temp"), WEBVIEW2_USER_DATA_FOLDER=str(home/"webview"))
     log = home / "events.jsonl"
     consumed = log.stat().st_size if log.exists() else 0
     dialogs = set()
     images = set()
     owner = None
+    tray_clicked = False
     with subprocess.Popen([home/"frame-bench.exe"], env=env, cwd=home) as proc:
         def owned(hwnd):
             pid = wintypes.DWORD()
@@ -285,6 +337,11 @@ def execute(home, monitors=False):
                                 assert label.isalnum()
                                 capture(owner).save(home/(label+".png"))
                                 images.add(label)
+                            if row["stage"] == "tray-click-ready":
+                                if not tray or tray_clicked:
+                                    raise RuntimeError("Unexpected Frame tray click request")
+                                click_tray()
+                                tray_clicked = True
                 if owner:
                     user.EnumWindows(callback, 0)
                 time.sleep(.06)
@@ -292,7 +349,7 @@ def execute(home, monitors=False):
             if proc.poll() is None:
                 proc.terminate()
     last = json.loads(log.read_text(encoding="utf8").splitlines()[-1])
-    if last["stage"] != "done" or len(dialogs) != 2 or len(images) != 12:
+    if last["stage"] != "done" or len(dialogs) != 2 or len(images) != 12 or tray != tray_clicked:
         raise RuntimeError((last, dialogs, images))
     print("Owned modal dialogs above pinned parent, cancelled:", sorted(dialogs))
 
@@ -300,9 +357,12 @@ def execute(home, monitors=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--monitors", action="store_true", help="Move the pinned test board between two displays")
+    parser.add_argument("--tray", action="store_true", help="Click the real Frame notification icon on a hosted runner")
     args = parser.parse_args()
     if os.name != "nt":
         raise SystemExit("Windows required")
+    if args.tray and (os.getenv("GITHUB_ACTIONS") != "true" or os.getenv("RUNNER_ENVIRONMENT") != "github-hosted"):
+        raise SystemExit("Run the tray mouse test on a disposable GitHub-hosted Windows runner")
     parent = run.ROOT / "out/bench"
     parent.mkdir(parents=True, exist_ok=True)
     if parent.resolve() != parent:
@@ -315,4 +375,4 @@ if __name__ == "__main__":
     run.build(home)
     (home/"temp").mkdir()
     run.generate(home, "100")
-    execute(home, monitors=args.monitors)
+    execute(home, monitors=args.monitors, tray=args.tray)
