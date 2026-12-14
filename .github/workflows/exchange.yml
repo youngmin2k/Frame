@@ -69,7 +69,7 @@ jobs:
             exec setpriv --reuid "$SUDO_UID" --regid "$SUDO_GID" --init-groups \
               -- env -i "$@" dbus-run-session -- xvfb-run -a python -B scripts/bench/exchange.py edit
           ' frame-offline \
-            "PATH=$PATH" "HOME=$HOME" \
+            "PATH=$PATH" "HOME=$HOME" "LANG=${LANG:-C.UTF-8}" "LD_LIBRARY_PATH=${LD_LIBRARY_PATH:-}" \
             "CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}" "RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}" \
             "CARGO_TERM_COLOR=$CARGO_TERM_COLOR" "CARGO_PROFILE_RELEASE_OPT_LEVEL=$CARGO_PROFILE_RELEASE_OPT_LEVEL" \
             "CARGO_NET_OFFLINE=true" "PYTHONUTF8=$PYTHONUTF8" "GITHUB_OUTPUT=$GITHUB_OUTPUT" \
