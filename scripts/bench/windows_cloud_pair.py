@@ -5,14 +5,17 @@ from contextlib import contextmanager
 import ctypes
 import hashlib
 from io import BytesIO
+from ipaddress import ip_address
 import json
 import os
 from pathlib import Path
 import re
+import socket
 import subprocess
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from uuid import UUID
 import xml.etree.ElementTree as ET
@@ -22,6 +25,7 @@ SYNCTHING_VERSION = "v2.2.0"
 SYNCTHING_ARCHIVE = f"syncthing-windows-amd64-{SYNCTHING_VERSION}"
 SYNCTHING_SHA256 = "b1d231de3656f3f0160f0cac88c6652da8e568827971a7b418b2c07de3184315"
 DEVICE_ID = re.compile(r"[A-Z2-7]{7}(?:-[A-Z2-7]{7}){7}")
+RELAY_POOL = "https://relays.syncthing.net/endpoint"
 
 
 class SyncRegistration(ctypes.Structure):
@@ -118,7 +122,35 @@ def wait_for_artifact(name, output, timeout):
     raise TimeoutError(f"Timed out waiting for workflow artifact {name}: {result.stderr.strip()}")
 
 
-def configure(workspace, root, session, own_id, other_id):
+def relay_address(uri):
+    parsed = urllib.parse.urlsplit(uri)
+    identity = urllib.parse.parse_qs(parsed.query).get("id", [])
+    if (parsed.scheme != "relay" or not parsed.hostname or not parsed.port
+            or not ip_address(parsed.hostname).is_global
+            or parsed.username or len(identity) != 1 or not DEVICE_ID.fullmatch(identity[0])):
+        raise ValueError("Expected an authenticated public Syncthing relay")
+    return parsed.hostname, parsed.port
+
+
+def choose_relays():
+    with urllib.request.urlopen(RELAY_POOL, timeout=15) as response:
+        candidates = json.load(response)["relays"]
+    relays = []
+    for entry in candidates[:20]:
+        uri = entry["url"]
+        try:
+            with socket.create_connection(relay_address(uri), timeout=1.5):
+                relays.append(uri)
+        except (OSError, ValueError):
+            continue
+        if len(relays) == 3:
+            break
+    if not relays:
+        raise RuntimeError("No public Syncthing relay could be reached")
+    print(json.dumps(relays, separators=(",", ":")))
+
+
+def configure(workspace, root, session, own_id, other_id, relays):
     file = workspace / "client" / "config.xml"
     tree = ET.parse(file)
     config = tree.getroot()
@@ -126,7 +158,6 @@ def configure(workspace, root, session, own_id, other_id):
         config.remove(folder)
     config.find("device").set("name", "Frame QA")
     other = ET.SubElement(config, "device", id=other_id, name="Frame QA peer")
-    ET.SubElement(other, "address").text = "dynamic"
     folder = ET.SubElement(config, "folder", {
         "id": session.hex, "path": str(root), "type": "sendreceive", "rescanIntervalS": "3",
         "fsWatcherEnabled": "false", "ignorePerms": "true",
@@ -134,7 +165,13 @@ def configure(workspace, root, session, own_id, other_id):
     for device in [own_id, other_id]:
         ET.SubElement(folder, "device", id=device)
     options = config.find("options")
-    for name in ["localAnnounceEnabled", "natEnabled", "startBrowser", "crashReportingEnabled",
+    for address in options.findall("listenAddress"):
+        options.remove(address)
+    for relay in relays:
+        relay_address(relay)
+        ET.SubElement(other, "address").text = relay
+        ET.SubElement(options, "listenAddress").text = relay
+    for name in ["globalAnnounceEnabled", "localAnnounceEnabled", "natEnabled", "startBrowser", "crashReportingEnabled",
                  "announceLANAddresses"]:
         options.find(name).text = "false"
     tree.write(file, encoding="utf-8")
@@ -163,6 +200,9 @@ def await_connection(process, api_key, remote):
 def check(workspace, test_exe, role, session, evidence):
     other = "peer" if role == "host" else "host"
     attempt = os.environ["GITHUB_RUN_ATTEMPT"]
+    relays = json.loads(os.environ["FRAME_CLOUD_RELAYS"])
+    if not isinstance(relays, list) or not 1 <= len(relays) <= 3:
+        raise ValueError("Expected one to three shared relay addresses")
     own_id = (workspace / "device.txt").read_text(encoding="ascii")
     other_config = workspace / "other"
     wait_for_artifact(f"cloud-device-{other}-{attempt}", other_config, 180)
@@ -173,7 +213,7 @@ def check(workspace, test_exe, role, session, evidence):
     with tempfile.TemporaryDirectory(prefix="frame-cloud-pair-") as scratch:
         root = Path(scratch) / "sync"
         root.mkdir()
-        api_key = configure(workspace, root, session, own_id, other_id)
+        api_key = configure(workspace, root, session, own_id, other_id, relays)
         env = client_environment()
         env.update(FRAME_TEST_CLOUD_ROOT=str(root), FRAME_TEST_CLOUD_SESSION=str(session),
                    FRAME_TEST_CLOUD_ROLE=role)
@@ -216,6 +256,7 @@ def main():
     parser.add_argument("workspace", type=Path)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("prepare")
+    commands.add_parser("select-relays")
     run = commands.add_parser("check")
     run.add_argument("role", choices=["host", "peer"])
     run.add_argument("session", type=UUID)
@@ -225,6 +266,8 @@ def main():
     workspace = args.workspace.resolve()
     if args.command == "prepare":
         prepare(workspace, workspace / "device.txt")
+    elif args.command == "select-relays":
+        choose_relays()
     else:
         check(workspace, args.test_exe.resolve(), args.role, args.session, args.evidence)
 
