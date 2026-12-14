@@ -18,28 +18,12 @@ use windows::{
 struct Delivery {
     archives: [Vec<u8>; 2],
     online: AtomicBool,
+    available_bytes: AtomicUsize,
     completed: AtomicUsize,
     unavailable: AtomicUsize,
 }
 
-unsafe extern "system" fn fetch(
-    info: *const CF_CALLBACK_INFO,
-    params: *const CF_CALLBACK_PARAMETERS,
-) {
-    // Cloud Files supplies valid structures for the registered FETCH_DATA callback.
-    let info = unsafe { &*info };
-    let request = unsafe { (*params).Anonymous.FetchData };
-    let delivery = unsafe { &*info.CallbackContext.cast::<Delivery>() };
-    let payload = if delivery.online.load(Ordering::SeqCst) && info.FileIdentityLength == 1 {
-        let index = usize::from(unsafe { *info.FileIdentity.cast::<u8>() });
-        delivery.archives.get(index).and_then(|bytes| {
-            let from = usize::try_from(request.RequiredFileOffset).ok()?;
-            let size = usize::try_from(request.RequiredLength).ok()?;
-            bytes.get(from..from.checked_add(size)?.min(bytes.len()))
-        })
-    } else {
-        None
-    };
+fn transfer(info: &CF_CALLBACK_INFO, offset: i64, length: i64, payload: Option<&[u8]>) -> bool {
     let operation = CF_OPERATION_INFO {
         StructSize: size_of::<CF_OPERATION_INFO>() as u32,
         Type: CF_OPERATION_TYPE_TRANSFER_DATA,
@@ -60,19 +44,52 @@ unsafe extern "system" fn fetch(
                     STATUS_CLOUD_FILE_NETWORK_UNAVAILABLE
                 },
                 Buffer: payload.map_or(ptr::null(), |bytes| bytes.as_ptr().cast()),
-                Offset: request.RequiredFileOffset,
-                Length: payload.map_or(request.RequiredLength, |bytes| bytes.len() as i64),
+                Offset: offset,
+                Length: length,
             },
         },
     };
-    match unsafe { CfExecute(&operation, &mut data) } {
-        Ok(()) if payload.is_some() => {
-            delivery.completed.fetch_add(1, Ordering::SeqCst);
+    if let Err(error) = unsafe { CfExecute(&operation, &mut data) } {
+        eprintln!("Cloud Files transfer failed: {error}");
+        return false;
+    }
+    true
+}
+
+unsafe extern "system" fn fetch(
+    info: *const CF_CALLBACK_INFO,
+    params: *const CF_CALLBACK_PARAMETERS,
+) {
+    // Cloud Files supplies valid structures for the registered FETCH_DATA callback.
+    let info = unsafe { &*info };
+    let request = unsafe { (*params).Anonymous.FetchData };
+    let delivery = unsafe { &*info.CallbackContext.cast::<Delivery>() };
+    let mut offset = request.RequiredFileOffset;
+    let mut length = request.RequiredLength;
+    if delivery.online.load(Ordering::SeqCst)
+        && info.FileIdentityLength == 1
+        && let Ok(from) = usize::try_from(offset)
+        && let Ok(size) = usize::try_from(length)
+    {
+        let index = usize::from(unsafe { *info.FileIdentity.cast::<u8>() });
+        if let Some(bytes) = delivery.archives.get(index) {
+            let end = from.saturating_add(size).min(bytes.len());
+            let available = end.min(delivery.available_bytes.load(Ordering::SeqCst));
+            if let Some(payload) = bytes.get(from..available).filter(|range| !range.is_empty()) {
+                let sent = payload.len() as i64;
+                if transfer(info, offset, sent, Some(payload)) {
+                    delivery.completed.fetch_add(1, Ordering::SeqCst);
+                    if available == end {
+                        return;
+                    }
+                    offset += sent;
+                    length -= sent;
+                }
+            }
         }
-        Ok(()) => {
-            delivery.unavailable.fetch_add(1, Ordering::SeqCst);
-        }
-        Err(error) => eprintln!("Cloud Files transfer failed: {error}"),
+    }
+    if transfer(info, offset, length, None) {
+        delivery.unavailable.fetch_add(1, Ordering::SeqCst);
     }
 }
 
@@ -117,6 +134,7 @@ impl Provider {
             delivery: Some(Box::new(Delivery {
                 archives,
                 online: AtomicBool::new(true),
+                available_bytes: AtomicUsize::new(usize::MAX),
                 completed: AtomicUsize::new(0),
                 unavailable: AtomicUsize::new(0),
             })),
@@ -381,4 +399,61 @@ fn online_only_cloud_revision_protects_local_and_remote_edits() {
     println!(
         "Offline open: {unavailable}. Original {original_hash}; remote {remote_hash}; verified copy and Versions."
     );
+}
+
+#[test]
+#[ignore = "registers a disposable NTFS Cloud Files sync root and provider"]
+fn online_only_cloud_revision_rejects_an_incomplete_transfer() {
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path();
+    let clip = root.join("clip.mp4");
+    let bytes = (0..256 * 1024)
+        .map(|value| (value % 251) as u8)
+        .collect::<Vec<_>>();
+    fs::write(&clip, &bytes).unwrap();
+    let archive = root.join("fixture.frame");
+    let allowed = HashSet::from([clip.clone()]);
+    board_bundle::save(&archive, scene(&clip, "original"), &allowed).unwrap();
+    let data = fs::read(archive).unwrap();
+    assert!(data.len() > 128 * 1024);
+    let checksum = hash(&data);
+    let sync = root.join("online");
+    let mut provider = Provider::register(&sync, [data, Vec::new()]);
+    provider.create("partial.frame", 0);
+    let board = sync.join("partial.frame");
+    provider
+        .delivery()
+        .available_bytes
+        .store(4096, Ordering::SeqCst);
+    let failure = opening_revision(&board).unwrap_err();
+    assert!(provider.delivery().completed.load(Ordering::SeqCst) > 0);
+    assert!(provider.delivery().unavailable.load(Ordering::SeqCst) > 0);
+    assert!(online_only(&board));
+    assert!(matches!(
+        save(
+            &root.join("profile"),
+            &board,
+            None,
+            scene(&clip, "overwrite"),
+            &allowed
+        )
+        .unwrap(),
+        Outcome::Conflict
+    ));
+
+    provider
+        .delivery()
+        .available_bytes
+        .store(usize::MAX, Ordering::SeqCst);
+    let revision = opening_revision(&board).unwrap();
+    assert_eq!(revision.split_once('|').unwrap().1, checksum);
+    let (data, folder) = board_bundle::open(&board, root).unwrap();
+    assert_eq!(data["elements"][1]["path"], "original");
+    let media = folder
+        .unwrap()
+        .join(data["elements"][0]["path"].as_str().unwrap());
+    assert_eq!(fs::read(media).unwrap(), bytes);
+    provider.cleanup().unwrap();
+    assert!(!crate::board_save::edit_revision::is_sync_folder(&sync));
+    println!("Partial hydration: {failure}. Retried and verified {checksum}.");
 }

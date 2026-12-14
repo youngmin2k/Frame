@@ -80,6 +80,29 @@ test('Reload cannot erase edits made while waiting for a new package', async () 
   assert.equal(s.revision, 4);
 });
 
+test('An unavailable cloud board keeps the open edit available for Save As', async () => {
+  const { s, calls, status } = setup();
+  const offline = Error('The cloud sync provider is unavailable');
+  s.api.confirmDiscard = async () => true;
+  s.api.read = async () => { throw offline; };
+  s.api.saveBoard = async () => { throw offline; };
+
+  await assert.rejects(s.openBoardPath('A.frame', true), error => error === offline);
+  await assert.rejects(s.save(), error => error === offline);
+  assert.equal(status.hidden, true);
+  assert.deepEqual([s.boardPath, s.packageLease, s.revision, s.savedRevision, s.diskRevision],
+    ['A.frame', 'A', 3, 2, 'a']);
+  assert.deepEqual(calls, []);
+
+  s.api.saveBoard = async (path, scene, saveAs, revision) => {
+    assert.deepEqual([path, scene, saveAs, revision], ['A.frame', { id: 1 }, true, 'a']);
+    return { filePath: 'offline-copy.frame', diskRevision: 'copy' };
+  };
+  await s.save(true);
+  assert.deepEqual([s.boardPath, s.packageLease, s.savedRevision, s.diskRevision],
+    ['offline-copy.frame', 'A', 3, 'copy']);
+});
+
 test('Conflicting save can retry as copy and supports a legacy path result', async () => {
   const { s, calls } = setup('copy');
   const attempts = [];
