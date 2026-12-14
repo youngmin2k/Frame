@@ -1,0 +1,39 @@
+name: Frame large-board performance on hosted Windows
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+env:
+  ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+  CARGO_TERM_COLOR: never
+  PYTHONUTF8: "1"
+
+jobs:
+  staged-open:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/exchange-setup
+      - name: Record runner hardware and available disk space
+        shell: pwsh
+        run: |
+          Get-CimInstance Win32_Processor | Select-Object Name,NumberOfLogicalProcessors | Format-List
+          Get-CimInstance Win32_ComputerSystem | Select-Object TotalPhysicalMemory | Format-List
+          Get-CimInstance Win32_VideoController | Select-Object Name,DriverVersion | Format-List
+          Get-PSDrive -PSProvider FileSystem | Select-Object Name,Free,Used | Format-Table
+          python -m pip install psutil==7.2.2
+      - name: Verify cold and warm opens, fit-to-view and save safety
+        run: python -B scripts/bench/open_stages.py --cases 1000 5000 10000 --repeat 3
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: staged-open-measurements
+          path: |
+            out/bench/open-*/events.jsonl
+            out/bench/open-*/summary.jsonl
+          if-no-files-found: ignore
+          retention-days: 2
