@@ -314,6 +314,8 @@ Tại `ab4c299`, lặp bài chuyển file với macOS 15.8.3 ARM64 ở giữa ha
 
 Ở `d7333ef`, kiểm tra lại đúng gói trên macOS sau khi sửa đường dẫn file phụ của model. H.264 qua phát, pause, tua và loop. OBJ có texture màu cam và đổi phối cảnh khi zoom. PDF vẫn được giữ làm tệp đính kèm. Bản thử Windows mở gói tổng hợp trong profile riêng và vẽ đúng texture, SHA-256 của bản thử là `412d2ec1abe2003e2060b2959a6ddfef845b092e8ffe8a6aa7e9d270f58aa97c`. Qua 77 kiểm thử JavaScript. [Kết quả kiểm tra media trên macOS](https://github.com/youngmin2k/Frame/actions/runs/49403797371)
 
+Ubuntu offline qua kiểm tra media tại `4c850be` sau khi thêm nguồn HTTP loopback có chữ ký và cấu hình thiết bị âm thanh, video cho Xvfb. H.264 1080p phát, pause, tua, loop và dừng khi bỏ chọn. Phản hồi byte range đúng, chữ ký sai bị từ chối. Texture OBJ hiển thị và đổi hình khi zoom, PDF giữ dạng tệp đính kèm. Bản đã chỉnh mở lại với 8 thẻ và đúng SHA-256 của 7 tài nguyên. Qua 139 kiểm thử Rust mặc định, 77 JavaScript và 16 Python trên Windows. Đã mở bản xem thử trong profile riêng và đóng preview cũ qua lệnh đóng cửa sổ. [Kết quả kiểm tra media trên Ubuntu](https://github.com/youngmin2k/Frame/actions/runs/49408440906)
+
 | Gói | Số thẻ Windows đọc được | Tài nguyên giữ nguyên | SHA-256 khớp trước và sau truyền |
 |---|---:|---:|---|
 | Windows gửi | 6 | 7 | `53e2f656a7c84359f4a0905249ae391b163e275f1a02dc4f3a288e29edc38c71` |
