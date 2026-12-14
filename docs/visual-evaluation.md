@@ -1,5 +1,24 @@
 # R7 · Đánh giá tìm ảnh trên máy
 
+## Giữ kết quả hiện tại và bổ sung ảnh cùng chủ đề
+
+Ngày 15/12/2026, thử giữ các kết quả theo màu đã qua lọc của Frame ở đầu danh sách, rồi dùng MobileNetV2 hoặc DINOv2 Small Q4 56 px cho các vị trí còn lại. So sánh khoảng cách cosine trực tiếp với khoảng cách chia cho trung vị của gallery ứng viên. Hiệu chỉnh hai ngưỡng riêng trên tập hiệu chỉnh đã chốt, mỗi ngưỡng giới hạn 5% truy vấn gợi ý sai khi loại nhãn đúng. Ở phép đo ảnh không liên quan, loại nhãn đúng trước khi tính lại trung vị. Với phép đo ảnh cùng chủ đề, loại chính ảnh truy vấn trước khi tính trung vị và xếp hạng. Dùng cùng ảnh và các biến thể trên hai tập bên dưới. Đây là lần thử bổ sung trên gallery đã dùng trước đó.
+
+| Tập đánh giá | Phương pháp | P@10 cùng nhãn trước lọc | Có ảnh cùng nhãn sau lọc | Gợi ý khi bỏ nhãn đúng | Tìm đúng nguồn sau bản sao / crop / đổi màu |
+|---|---|---:|---:|---:|---:|
+| The Met | Frame hiện tại | 26,78% | 2/90 | 2/90 | 90 / 4 / 90 |
+| The Met | Frame + MobileNetV2, cosine | 50,89% | 8/90 | 4/90 | 90 / 70 / 90 |
+| The Met | Frame + MobileNetV2, chuẩn hóa theo trung vị | 50,89% | 15/90 | 6/90 | 90 / 76 / 90 |
+| The Met | Frame + DINOv2, cosine | 40,56% | 5/90 | 4/90 | 90 / 28 / 90 |
+| The Met | Frame + DINOv2, chuẩn hóa theo trung vị | 40,56% | 5/90 | 4/90 | 90 / 33 / 90 |
+| Flowers | Frame hiện tại | 26,04% | 14/250 | 6/250 | 250 / 14 / 250 |
+| Flowers | Frame + MobileNetV2, cosine | 68,00% | 73/250 | 19/250 | 250 / 245 / 250 |
+| Flowers | Frame + MobileNetV2, chuẩn hóa theo trung vị | 68,00% | 68/250 | 17/250 | 250 / 249 / 250 |
+| Flowers | Frame + DINOv2, cosine | 65,76% | 91/250 | 19/250 | 250 / 192 / 250 |
+| Flowers | Frame + DINOv2, chuẩn hóa theo trung vị | 65,76% | 81/250 | 17/250 | 250 / 184 / 250 |
+
+Giữ lớp lọc hiện tại giúp tìm đủ bản sao và ảnh đổi màu ở cả hai tập. Trên The Met, chuẩn hóa MobileNetV2 theo trung vị tăng từ 8 lên 15 truy vấn có kết quả cùng chủ đề. Tỷ lệ cao nhất sau lọc vẫn dưới ngưỡng 50% ở cả hai tập. Thử nghiệm này chưa thay đổi điều kiện tích hợp model hoặc thay thế bài artist đánh giá độ hữu ích.
+
 ## ConvNeXt V2 Atto và DINOv2 với đầu vào nhỏ hơn
 
 Ngày 15/12/2026, thử hai cấu hình thoả bước sàng lọc CPU trên i7-14700KF, Windows x64, ONNX Runtime 1.23.2, hai luồng. ConvNeXt V2 Atto uint8 dùng ảnh 128 px và vector 320 chiều sau LayerNorm cuối. DINOv2 Small Q4 dùng ảnh 56 px, vector CLS 384 chiều và `accuracy_level=4` cho 72 toán tử `MatMulNBits`. Cả hai lấy crop giữa sau khi resize cạnh ngắn theo tỷ lệ 0,875, rồi chuẩn hóa ImageNet và L2. Đây là kích thước đầu vào để lập chỉ mục, dữ liệu ảnh nguồn giữ nguyên.
