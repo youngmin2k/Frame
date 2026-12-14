@@ -154,7 +154,7 @@ def flower_images(archive):
     return [originals[split::2] for split in (0, 1)]
 
 
-def color_then_model(color, learned, color_limit, model_limit, labels):
+def color_then_model(color, learned, color_limit, model_limit, labels, *, missing_label_distances=None):
     count = len(labels)
     same_label = labels[:, None] == labels[None, :]
 
@@ -177,7 +177,8 @@ def color_then_model(color, learned, color_limit, model_limit, labels):
     originals = slice(0, count)
     ranks = list(orders(color[originals], learned[originals], exclude_self, model_limit))
     unfiltered = orders(color[originals], learned[originals], exclude_self, np.inf)
-    missing = orders(color[originals], learned[originals], same_label, model_limit)
+    missing_distances = learned[originals] if missing_label_distances is None else missing_label_distances
+    missing = orders(color[originals], missing_distances, same_label, model_limit)
     output = dict(p10=round(related(unfiltered) / (count * 10), 4),
                   related=sum(any(labels[i] == labels[j] for j in row) for i, row in enumerate(ranks)),
                   withoutRelated=sum(bool(row) for row in missing))

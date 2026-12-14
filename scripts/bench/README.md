@@ -66,6 +66,18 @@ python -B scripts/bench/perception_search.py soak out/bench/pe-check/pe-192-int8
 
 Use the size that passed the short screen in the last two commands. The quality run scores the held-out galleries with thresholds from the calibration galleries. The soak uses 10,000 encodes of eight synthetic RGB inputs and reports session memory, process CPU time and timing with preprocessing. Keep the JSON results and remove the exported models and data from the scratch directory when done. [Measured results](../../docs/visual-evaluation.md#pe-core-t16-int8)
 
+#### Pooled MobileNetV2 regions
+
+Use the same Flowers archive and Met catalog and credits as the PE-Core comparison. Use the pinned MobileNetV2-12 weights from the earlier retrieval probes. The gallery comparison keeps the same threshold splits and evaluates the global descriptor alongside four pooled regions. For the motif comparison, use the byte-identical public ArtMiner archive linked in the authors' download script. [Authors' download script](https://github.com/XiSHEN0220/ArtMiner/blob/043e25e7f2883c80661ab42a1ea1b5bcdeda5dff/data/download_dataset.sh)
+
+```powershell
+python -B scripts/bench/regional_search.py out/visual-eval/net.onnx gallery --met out/bench/met-tinyclip.jsonl --catalog out/bench/pe-check/openaccess.csv.gz --flowers out/bench/pe-check/flower_photos.tgz
+python -B scripts/bench/regional_search.py out/visual-eval/net.onnx motifs --archive Brueghel.zip --labels brueghelTest.json
+python -B scripts/bench/regional_search.py out/visual-eval/net.onnx soak
+```
+
+Keep the JSON measurements and remove the scratch copies of the source data. [Measured results](../../docs/visual-evaluation.md#so-khớp-theo-vùng-trong-cùng-lượt-suy-luận)
+
 ### Compare with PureRef 2.1.4
 
 Build the UI, install the normal Python benchmark dependencies and close PureRef before starting. Run `python -B scripts/bench/pureref.py --pureref "C:\Program Files\PureRef\PureRef.exe"` on Windows. This opt-in check starts the installed application via its documented CLI with four temporary scenes derived from the [MIT fixture](../../src-tauri/src/pur_test_data/README.md). It uses a synthetic gradient, never opens a personal board and exits if it detects an existing PureRef process. PureRef may list test paths in recent files.

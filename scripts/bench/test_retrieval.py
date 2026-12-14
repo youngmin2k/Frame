@@ -67,3 +67,32 @@ class IndexTests(unittest.TestCase):
             rows.tofile(path)
             with self.assertRaises(ValueError):
                 top_ten(path, len(rows), query)
+
+
+@unittest.skipIf(np is None, "needs the optional retrieval dependencies")
+class RegionalTests(unittest.TestCase):
+    def test_recomputes_gallery_median_after_removing_relevant_items(self):
+        from perception_search import color_then_model
+        from regional_search import calibrated_distances
+
+        originals = np.array([
+            [0, .01, .40, .50], [.01, 0, .50, .40],
+            [.40, .50, 0, .01], [.50, .40, .01, 0],
+        ])
+        labels = np.array(["a", "a", "b", "b"])
+        ranked, missing = calibrated_distances(np.tile(originals, (3, 1)), labels)
+        self.assertAlmostEqual(ranked[0, 2], 1)
+        self.assertAlmostEqual(missing[0, 2], .40 / .45)
+        result = color_then_model(np.ones_like(ranked), ranked, 0, .95, labels,
+                                  missing_label_distances=missing)
+        self.assertEqual(result["withoutRelated"], len(labels))
+
+    def test_regional_score_accepts_rearranged_regions_but_penalizes_one_match(self):
+        from regional_search import distances
+
+        parts = np.eye(7, 320, dtype=np.int8)
+        whole = np.ones(1, dtype=np.float16)
+        images = [(whole, parts[:4]), (whole, parts[:4][::-1]), (whole, parts[[0, 4, 5, 6]])]
+        global_distances, joined, _ = distances(lambda item: item, images, 1)
+        np.testing.assert_allclose(global_distances[:, 0], [0, 0, 0])
+        np.testing.assert_allclose(joined[:, 0], [0, 0, .375])

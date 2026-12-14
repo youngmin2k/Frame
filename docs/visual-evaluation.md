@@ -1,5 +1,39 @@
 # R7 · Đánh giá tìm ảnh trên máy
 
+## So khớp theo vùng trong cùng lượt suy luận
+
+Ngày 15/12/2026, thử lấy thêm bốn vùng 4 × 4 chồng nhau trên bản đồ đặc trưng 7 × 7 của MobileNetV2-12. Một lượt suy luận ở 224 px lấy cả đặc trưng toàn ảnh 1.280 chiều và bốn vùng 320 chiều. Lưu vùng bằng int8 đối xứng và chuẩn hóa L2 khi tính khoảng cách. Điểm vùng là trung bình cosine của vùng gần nhất theo hai chiều. Điểm cuối lấy trung bình của điểm vùng và điểm toàn ảnh. Bốn vùng là vùng của bản đồ đặc trưng, mỗi vùng có thể chịu ảnh hưởng của ngữ cảnh xung quanh. [Cách chạy phép thử](../scripts/bench/README.md#pooled-mobilenetv2-regions)
+
+Giữ gallery Flowers 250/250 và The Met 90/90, cùng quy tắc lấy ngưỡng 5% trên gallery hiệu chỉnh. Thử khoảng cách trực tiếp và khoảng cách chia cho trung vị gallery. Trong ca bỏ toàn bộ ảnh cùng nhãn, tính lại trung vị trên các ảnh còn lại. Giữ các kết quả theo màu qua lọc ở đầu và dùng model điền vị trí còn trống. P@10 trong bảng bỏ ngưỡng của model, còn các cột sau tính đủ ngưỡng.
+
+| Tập đánh giá | Đặc trưng / ngưỡng | P@10 cùng nhãn | Có ảnh cùng nhãn sau lọc | Gợi ý khi bỏ nhãn đúng | Tìm nguồn sau bản sao / crop / đổi màu |
+|---|---|---:|---:|---:|---:|
+| Flowers | Toàn ảnh / trực tiếp | 67,88% | 73/250 | 20/250 | 250 / 245 / 250 |
+| Flowers | Toàn ảnh / trung vị | 67,88% | 68/250 | 17/250 | 250 / 249 / 250 |
+| Flowers | Toàn ảnh + vùng / trực tiếp | 70,36% | 64/250 | 15/250 | 250 / 246 / 250 |
+| Flowers | Toàn ảnh + vùng / trung vị | 70,36% | 56/250 | 14/250 | 250 / 248 / 250 |
+| The Met | Toàn ảnh / trực tiếp | 50,78% | 8/90 | 4/90 | 90 / 71 / 90 |
+| The Met | Toàn ảnh / trung vị | 50,78% | 15/90 | 6/90 | 90 / 76 / 90 |
+| The Met | Toàn ảnh + vùng / trực tiếp | 49,44% | 6/90 | 6/90 | 90 / 75 / 90 |
+| The Met | Toàn ảnh + vùng / trung vị | 49,44% | 18/90 | 7/90 | 90 / 79 / 90 |
+
+Trên The Met, dùng vùng với ngưỡng trung vị giữ thêm 3 truy vấn có ảnh cùng chủ đề và tìm lại thêm 3 ảnh crop. P@10 giảm 1,34 điểm phần trăm. Trên Flowers, P@10 tăng nhưng cả hai cách đặt ngưỡng đều giữ ít ảnh cùng chủ đề hơn toàn ảnh. Tỷ lệ tốt nhất của phương pháp theo vùng sau lọc là 18/90 và 64/250, còn dưới yêu cầu 50%.
+
+Nhánh ONNX có 8.844.200 byte. Trên i7-14700KF với ONNX Runtime 1.23.2, hai luồng CPU và 10.000 lượt, trung vị là 4,695 ms, p95 là 5,314 ms và tổng thời gian CPU là 94,83 giây. Private bytes đạt đỉnh 105,48 MiB từ mốc 26,98 MiB trước khi nạp model, chênh lệch trung vị giữa hai nửa là 0,06 MiB. Ước tính 193.600.000 byte cho 50.000 mục, gồm đặc trưng toàn ảnh float16, đặc trưng vùng int8 và SHA-256. Đây là phép đo mã hóa và mức lưu trữ theo định dạng thử. Chưa đo đọc ghi chỉ mục vùng ở 50.000 mục.
+
+### Chi tiết trong tranh Brueghel
+
+Dùng lại đúng archive và nhãn ArtMiner đã khóa SHA-256. Kiểm tra toàn tranh và vùng motif trên gallery hiệu chỉnh 407 tranh và gallery đánh giá 1.172 tranh. Mỗi phương pháp lấy ngưỡng khoảng cách trực tiếp riêng cho từng loại truy vấn, với giới hạn 5% gợi ý sai trên gallery hiệu chỉnh. Lượt này đo riêng model và đặc trưng vùng nên không dùng tìm theo màu.
+
+| Truy vấn đánh giá | Phương pháp | P@10 cùng motif | Có tranh cùng motif sau lọc | Gợi ý khi bỏ tranh cùng motif |
+|---|---|---:|---:|---:|
+| Toàn tranh | Toàn ảnh | 44,39% | 57/114 | 22/114 |
+| Toàn tranh | Toàn ảnh + vùng | 47,89% | 69/114 | 31/114 |
+| Vùng motif | Toàn ảnh | 11,92% | 12/219 | 27/219 |
+| Vùng motif | Toàn ảnh + vùng | 13,11% | 22/219 | 42/219 |
+
+Với 114 truy vấn nguồn ở mỗi nhóm, toàn ảnh tìm lại 114 bản sao, 97 ảnh crop và 59 ảnh đổi màu. Thêm vùng cho 114 bản sao, 90 ảnh crop và 71 ảnh đổi màu. Hai phương pháp dùng chung 1.619 lượt mã hóa mất 7,55 giây và hai lượt xếp hạng mất tổng 0,331 giây. Việc thêm vùng giúp giữ thêm tranh đúng, nhưng tỷ lệ gợi ý khi gallery đã bỏ motif phù hợp tăng lên 27,19% với toàn tranh và 19,18% với vùng motif. Cả hai cao hơn giới hạn 10%. Cấu hình theo vùng chưa đạt điều kiện tích hợp. Các nhãn motif do tác giả bộ dữ liệu đánh dấu. Bài artist chọn ảnh đáng thêm vào board vẫn chờ kết quả. [Ảnh và nhãn ArtMiner](https://github.com/XiSHEN0220/ArtMiner/tree/043e25e7f2883c80661ab42a1ea1b5bcdeda5dff#dataset-and-model)
+
 ## PE-Core T16 INT8
 
 Ngày 15/12/2026, thử nhánh ảnh PE-Core T16 theo Apache 2.0. Dùng tệp safetensors tại revision `29e4ebb`, SHA-256 `d97f3436c9bf0cf067d92954d868012df87b74d438d153e386a4d2295166c253`. Xuất ONNX ở từng kích thước cố định bằng timm 1.0.32 và PyTorch CPU 2.9.1. Lượng tử hóa trọng số INT8 theo kênh cho MatMul và Gemm với ONNX Runtime 1.23.2. Tiền xử lý theo cấu hình PE-Core là resize ảnh RGB thành hình vuông bằng bilinear và chuẩn hóa về −1 đến 1. Điều kiện cấp phép của MobileCLIP2 giới hạn ở nghiên cứu phi thương mại và loại trừ phát triển sản phẩm. [PE-Core T16](https://huggingface.co/facebook/PE-Core-T16-384) · [Trọng số nhánh ảnh](https://huggingface.co/timm/vit_pe_core_tiny_patch16_384.fb/tree/29e4ebb6cc0502b84ba432add45499f4ffa44238) · [Cấu hình PE-Core](https://huggingface.co/timm/PE-Core-T-16-384/blob/7fe539ed578ac49a1c2b4f946e4b0747704c825a/open_clip_config.json) · [Giấy phép MobileCLIP2](https://huggingface.co/apple/MobileCLIP2-S0/blob/3136ea51c8ed56b9f9abfab04cb816735aaad6cb/LICENSE)

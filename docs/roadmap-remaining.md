@@ -14,7 +14,7 @@ Mục tiêu là mở board lớn nhanh hơn, chuyển tab và đóng media mà k
 | R4 | F08–F10 | Chia sẻ offline, đóng gói và sửa nguồn | Đã chuyển bản chia sẻ giữa hai runner Windows riêng và Ubuntu |
 | R5 | F03, F16–F22 | Tách renderer và kiểm tra thao tác trên Windows | Đã tách bốn nhóm hành vi, qua kiểm tra DPI, hộp thoại, khay và nhập Telex bằng OpenKey |
 | R6 | F23–F26 | Lưu đặc trưng ảnh và cập nhật chỉ mục Library | Đã kiểm tra đến 50.000 thẻ và giới hạn giải mã trên Windows |
-| R7 | F27–F28 | Đánh giá tìm ảnh theo nội dung và model tùy chọn | [Đã đo 50.000 vector, kiểm tra motif ArtMiner và chấm ConvNeXt, DINOv2, PE-Core T16 trên hai tập ảnh thật. Các ứng viên còn dưới chuẩn chất lượng. Còn 12 lượt chấm ẩn tên cần người đánh giá](visual-evaluation.md) |
+| R7 | F27–F28 | Đánh giá tìm ảnh theo nội dung và model tùy chọn | [Đã đo 50.000 vector và thử so khớp toàn ảnh, theo vùng trên Flowers, The Met và motif ArtMiner. Các ứng viên còn dưới chuẩn chất lượng. Còn 12 lượt chấm ẩn tên cần người đánh giá](visual-evaluation.md) |
 | R8 | F11, F30 | PureRef và các giới hạn tài nguyên | Đã thử các ngưỡng và hai model ở 32 MP. Đã đối chiếu mẫu Legacy và 2.1. Crop chữ nhật và xoay giữ đúng pixel. Nhóm lồng và liên kết ngoài có hướng dẫn chuyển đổi |
 | R9 | F15, F20, F29 | Kiểm tra tích hợp, máy khác và nền tảng | Đã thử chuyển file hai chiều với Ubuntu, Windows VM 4 vCPU, hai màn hình 100% và 150% DPI, SMB loopback, tháo VHDX NTFS cả khi đang ghi và khi đã đóng gói xong, và lưu board trong Dropbox trên một máy. Còn thử ổ rời vật lý, GPU tích hợp và đồng bộ cloud giữa hai máy |
 
