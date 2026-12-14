@@ -1,5 +1,11 @@
 # R7 · Đánh giá tìm ảnh trên máy
 
+## Sàng lọc hiệu năng DINOv2 Small Q4
+
+Ngày 15/12/2026, chạy bản ONNX Q4 đã chốt revision `08c606e`, 16.861.104 byte, SHA-256 `0f4a7f7d8524f2959407d0f35b09281111bc90c6ed105509290e36da1c669314`. Trọng số gốc DINOv2 Small công bố theo Apache 2.0. Trên Windows x64, i7-14700KF, ONNX Runtime 1.23.2 và hai luồng CPU, đo 160 lượt trên tám ảnh RGB giải mã sẵn sau 12 lượt làm nóng. Dùng kích thước cạnh ngắn 256, crop giữa 224, chuẩn hóa theo cấu hình model và lấy vector CLS 384 chiều. [DINOv2 Small](https://huggingface.co/facebook/dinov2-small) · [Bản ONNX](https://huggingface.co/onnx-community/dinov2-small-ONNX/tree/08c606e3123472a388efa59181b677d428f69bbd)
+
+Trung vị 91,44 ms, p95 102,81 ms, tính cả resize và chuẩn hóa. Phiên mất 66,2 ms để khởi tạo, private bytes tăng 41,66 MiB sau làm nóng. Chỉ mục 50.000 vector float16 kèm SHA-256 ước tính 40.000.000 byte. Lượt sàng lọc vượt cả ngân sách trung vị 10 ms và p95 25 ms nên dừng trước bài dài hạn và bài chấm chất lượng ảnh. Kết quả chỉ loại cấu hình Q4 này trên CPU đã thử.
+
 ## Kết hợp tìm theo màu và MobileNetV2
 
 Ngày 15/12/2026, chia 500 ảnh TensorFlow Flowers thành hai tập 250 ảnh. Lấy xen kẽ các ảnh đã sắp theo hash trong mỗi nhóm, mỗi tập có 50 ảnh mỗi loại và không trùng SHA-256. Dùng ngưỡng không cùng nhãn của tập hiệu chỉnh để chuẩn hóa khoảng cách của Frame và MobileNetV2. Phương án thứ nhất lấy trung bình với trọng số 35% Frame và 65% MobileNetV2. Phương án thứ hai lấy khoảng cách nhỏ hơn của mỗi cặp. Ngưỡng lọc của mỗi phương án lấy riêng từ tập hiệu chỉnh theo cùng quy tắc 5%. Dùng mô tả ảnh từ `frame_scores`, vector MobileNetV2 float16 và các hàm `threshold_for`, `filtered` hiện có. Điều khoản sử dụng nằm trong file giấy phép đi kèm bộ ảnh. [TensorFlow Flowers](https://www.tensorflow.org/datasets/catalog/tf_flowers)
