@@ -1,5 +1,22 @@
 # R7 · Đánh giá tìm ảnh trên máy
 
+## Chuẩn hóa khoảng cách theo lân cận
+
+Ngày 15/12/2026, dùng lại MobileNetV2-12 đã khóa SHA-256, cùng gallery hiệu chỉnh và đánh giá của Flowers và The Met. Với mỗi ảnh, lấy khoảng cách cosine tới kết quả gần thứ bảy làm bán kính. Thử chia khoảng cách cho bán kính truy vấn, hoặc cho trung bình nhân của bán kính truy vấn và bán kính ứng viên. Khi chính ảnh truy vấn nằm trong gallery, bỏ nó khỏi phép tính bán kính. Khi mô phỏng gallery thiếu chủ đề đúng, tính lại cả hai bán kính chỉ từ ảnh còn hiện diện. Vẫn hiệu chỉnh ở 5% gợi ý sai trên tập riêng và giữ kết quả tìm theo màu đã qua lọc ở đầu. [Lệnh chạy](../scripts/bench/README.md#pooled-mobilenetv2-regions)
+
+| Tập đánh giá | Đặc trưng / bán kính | P@10 trước lọc | Có ảnh cùng nhãn sau lọc | Gợi ý khi bỏ nhãn đúng | Tìm nguồn sau crop |
+|---|---|---:|---:|---:|---:|
+| Flowers | Toàn ảnh / truy vấn | 67,88% | 54/250 | 23/250 | 247/250 |
+| Flowers | Toàn ảnh / hai phía | 68,92% | 64/250 | 24/250 | 247/250 |
+| Flowers | Toàn ảnh + vùng / truy vấn | 70,36% | 49/250 | 21/250 | 248/250 |
+| Flowers | Toàn ảnh + vùng / hai phía | 70,04% | 60/250 | 23/250 | 248/250 |
+| The Met | Toàn ảnh / truy vấn | 50,78% | 19/90 | 7/90 | 80/90 |
+| The Met | Toàn ảnh / hai phía | 51,11% | 17/90 | 5/90 | 79/90 |
+| The Met | Toàn ảnh + vùng / truy vấn | 49,44% | 19/90 | 8/90 | 82/90 |
+| The Met | Toàn ảnh + vùng / hai phía | 52,11% | 18/90 | 4/90 | 80/90 |
+
+Mọi cấu hình giữ đủ bản sao và ảnh đổi màu. Mốc tốt nhất trước đó cho tỷ lệ có ảnh cùng nhãn sau lọc là 73/250 trên Flowers và 18/90 trên The Met. Chuẩn hóa theo lân cận nâng The Met lên 19/90, trong khi Flowers chỉ đạt tối đa 64/250. Cả hai dưới ngưỡng ít nhất một ảnh cùng chủ đề cho 50% truy vấn. Phép thử này chỉ xếp hạng lại các vector đã tính, chưa đo chi phí bán kính ở chỉ mục 50.000 ảnh. Bài chấm ẩn tên tiếp tục dùng tập ứng viên đã chốt.
+
 ## So khớp theo vùng trong cùng lượt suy luận
 
 Ngày 15/12/2026, thử lấy thêm bốn vùng 4 × 4 chồng nhau trên bản đồ đặc trưng 7 × 7 của MobileNetV2-12. Một lượt suy luận ở 224 px lấy cả đặc trưng toàn ảnh 1.280 chiều và bốn vùng 320 chiều. Lưu vùng bằng int8 đối xứng và chuẩn hóa L2 khi tính khoảng cách. Điểm vùng là trung bình cosine của vùng gần nhất theo hai chiều. Điểm cuối lấy trung bình của điểm vùng và điểm toàn ảnh. Bốn vùng là vùng của bản đồ đặc trưng, mỗi vùng có thể chịu ảnh hưởng của ngữ cảnh xung quanh. [Cách chạy phép thử](../scripts/bench/README.md#pooled-mobilenetv2-regions)

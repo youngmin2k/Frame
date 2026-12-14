@@ -16,6 +16,7 @@ from photo_search import frame_scores, memory, variants
 from similarity import SHA
 
 INDEX_ROW_BYTES = 32 + 1280 * 2 + 4 * 320
+LOCAL_NEIGHBORS = 7
 
 
 def unit(vectors):
@@ -89,7 +90,52 @@ def calibrated_distances(matrix, labels):
     return ranked, without_label
 
 
-def compare_galleries(encode, name, galleries):
+def neighbor_radius(matrix, neighbors=LOCAL_NEIGHBORS):
+    if matrix.shape[1] < neighbors:
+        raise ValueError("Too few candidates for local scaling")
+    radius = np.partition(matrix, neighbors - 1, axis=1)[:, neighbors - 1]
+    if not np.isfinite(radius).all():
+        raise ValueError("Too few unmasked candidates for local scaling")
+    return np.maximum(radius, 1e-8)
+
+
+def gallery_radius(matrix):
+    gallery = matrix.copy()
+    np.fill_diagonal(gallery, np.inf)
+    return neighbor_radius(gallery)
+
+
+def locally_scaled_distances(matrix, labels):
+    count = len(labels)
+    # Small float16 rounding errors can make the cosine distance negative for an exact match.
+    matrix = np.maximum(matrix, 0)
+    gallery = matrix[:count]
+    query_neighbors = matrix.copy()
+    np.fill_diagonal(query_neighbors[:count], np.inf)
+    query_radius = neighbor_radius(query_neighbors)[:, None]
+    candidate_radius = gallery_radius(gallery)
+    both = matrix / np.sqrt(query_radius * candidate_radius)
+    # A query that came from the gallery must not help estimate the density of its candidates.
+    for index in range(count):
+        keep = np.arange(count) != index
+        radius = gallery_radius(gallery[np.ix_(keep, keep)])
+        both[index, keep] = matrix[index, keep] / np.sqrt(query_radius[index] * radius)
+    without_query = np.full_like(gallery, np.inf)
+    without_both = np.full_like(gallery, np.inf)
+    for label in np.unique(labels):
+        missing = labels == label
+        remaining = ~missing
+        candidates = np.ix_(missing, remaining)
+        distances = gallery[candidates]
+        query = neighbor_radius(distances)[:, None]
+        candidate = gallery_radius(gallery[np.ix_(remaining, remaining)])
+        without_query[candidates] = distances / query
+        without_both[candidates] = distances / np.sqrt(query * candidate)
+    return (("local-query", matrix / query_radius, without_query),
+            ("local-both", both, without_both))
+
+
+def compare_galleries(encode, name, galleries, local_scale=False):
     limits = {}
     for split, originals in enumerate(galleries):
         labels, original_images = zip(*originals)
@@ -103,8 +149,10 @@ def compare_galleries(encode, name, galleries):
         print(json.dumps(dict(dataset=name, split=split, encodes=len(images), **timing)), flush=True)
         for method, values in (("global", full), ("regional", regional)):
             median_scaled, without_label = calibrated_distances(values, labels)
-            for mode, ranked, missing in (("absolute", values, values[:count]),
-                                          ("median", median_scaled, without_label)):
+            modes = (("absolute", values, values[:count]), ("median", median_scaled, without_label))
+            if local_scale:
+                modes += locally_scaled_distances(values, labels)
+            for mode, ranked, missing in modes:
                 if not split:
                     limits[method, mode] = threshold_for(missing, labels)
                 limit = limits[method, mode]
@@ -164,6 +212,7 @@ def main():
     gallery.add_argument("--met", type=Path, required=True)
     gallery.add_argument("--catalog", type=Path, required=True)
     gallery.add_argument("--flowers", type=Path, required=True)
+    gallery.add_argument("--local-scale", action="store_true")
     motifs = commands.add_parser("motifs")
     motifs.add_argument("--archive", type=Path, required=True)
     motifs.add_argument("--labels", type=Path, required=True)
@@ -172,8 +221,8 @@ def main():
     before = memory()
     encode, length = regional_encoder(args.model)
     if args.command == "gallery":
-        compare_galleries(encode, "Flowers", flower_images(args.flowers))
-        compare_galleries(encode, "Met", met_images(args.met, args.catalog))
+        compare_galleries(encode, "Flowers", flower_images(args.flowers), args.local_scale)
+        compare_galleries(encode, "Met", met_images(args.met, args.catalog), args.local_scale)
     elif args.command == "motifs":
         compare_motifs(encode, args.archive, args.labels)
     else:

@@ -102,7 +102,7 @@ python -B scripts/bench/regional_search.py out/visual-eval/net.onnx motifs --arc
 python -B scripts/bench/regional_search.py out/visual-eval/net.onnx soak
 ```
 
-Keep the JSON measurements and remove the scratch copies of the source data. [Measured results](../../docs/visual-evaluation.md#so-khớp-theo-vùng-trong-cùng-lượt-suy-luận)
+Pass `--local-scale` to the `gallery` command to compare seventh-neighbor query and candidate radii with the absolute and median thresholds. The probe recomputes those radii when the query itself or its class is removed. Keep the JSON measurements and remove the scratch copies of the source data. [Regional results](../../docs/visual-evaluation.md#so-khớp-theo-vùng-trong-cùng-lượt-suy-luận) · [Local scaling results](../../docs/visual-evaluation.md#chuẩn-hóa-khoảng-cách-theo-lân-cận)
 
 ### Compare with PureRef 2.1.4
 
