@@ -259,6 +259,25 @@ pub fn save(path: &Path, data: Value, allowed: &HashSet<PathBuf>) -> Result<(), 
     stage(path, data, allowed, None)?.persist(path, true).map(drop).map_err(err)
 }
 
+#[cfg(all(test, windows))]
+pub(crate) mod stage_test {
+    use super::Path;
+    use std::cell::RefCell;
+
+    type Checkpoint = Box<dyn FnOnce(&Path)>;
+    thread_local! {
+        static PARTIAL_ARCHIVE: RefCell<Option<Checkpoint>> = const { RefCell::new(None) };
+    }
+
+    pub(crate) fn after_first_asset(checkpoint: impl FnOnce(&Path) + 'static) {
+        PARTIAL_ARCHIVE.with(|slot| assert!(slot.replace(Some(Box::new(checkpoint))).is_none()));
+    }
+
+    pub(super) fn take() -> Option<Checkpoint> {
+        PARTIAL_ARCHIVE.with(|slot| slot.take())
+    }
+}
+
 pub(crate) fn stage(
     path: &Path,
     mut data: Value,
@@ -318,9 +337,15 @@ pub(crate) fn stage(
     serde_json::to_writer(&mut manifest_size, &data).map_err(err)?;
     crate::board_save::check_space(required.saturating_add(manifest_size.0), crate::board_save::free_space(&parent))?;
     let mut temp = crate::board_save::StagedArchive::new(&parent, profile).map_err(err)?;
+    #[cfg(all(test, windows))]
+    let mut checkpoint = stage_test::take().map(|pause| (pause, temp.path().to_path_buf()));
     let mut zip = ZipWriter::new(temp.as_file_mut());
     for (source, name) in &entries {
         write_asset(&mut zip, source, name)?;
+        #[cfg(all(test, windows))]
+        if let Some((pause, path)) = checkpoint.take() {
+            pause(&path);
+        }
     }
     zip.start_file(
         MANIFEST,

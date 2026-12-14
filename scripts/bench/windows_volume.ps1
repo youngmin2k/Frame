@@ -1,3 +1,9 @@
+[CmdletBinding()]
+param(
+    [ValidateSet('writing', 'staged')]
+    [string]$Phase = 'staged'
+)
+
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
     throw 'Run the volume test on a disposable GitHub-hosted Windows runner.'
@@ -59,11 +65,12 @@ try {
     [IO.File]::WriteAllText((Join-Path $frameVolume 'fixture-id'), $frameId)
     $env:FRAME_TEST_VHD_QA = $frameWork.FullName
     $env:FRAME_TEST_VHD_VOLUME = $frameVolume
+    $env:FRAME_TEST_VHD_PHASE = $Phase
     $frameChild = Start-Process -FilePath (Get-Command cargo.exe).Source -ArgumentList @(
         'test', '--locked', '--manifest-path', 'src-tauri/Cargo.toml',
         'detached_vhd_preserves_board_and_recovers_edits', '--', '--ignored', '--nocapture'
     ) -WindowStyle Hidden -RedirectStandardOutput $frameStdout -RedirectStandardError $frameStderr -PassThru
-    Wait-FrameMarker 'stage-ready'
+    Wait-FrameMarker 'interruption-ready'
     $detached = $true
     try {
         Dismount-DiskImage -ImagePath $frameVhd

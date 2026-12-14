@@ -11,6 +11,10 @@ jobs:
   mounted-volume:
     runs-on: windows-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        phase: [writing, staged]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -24,11 +28,11 @@ jobs:
       - run: npm run build:ui
       - name: Verify board recovery after an NTFS volume disappears
         shell: pwsh
-        run: ./scripts/bench/windows_volume.ps1
+        run: ./scripts/bench/windows_volume.ps1 -Phase ${{ matrix.phase }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: volume-evidence
+          name: volume-evidence-${{ matrix.phase }}
           path: ${{ runner.temp }}/frame-vhd-*/volume-*.log
           if-no-files-found: ignore
           retention-days: 2

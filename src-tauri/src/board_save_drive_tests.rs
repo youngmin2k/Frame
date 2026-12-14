@@ -272,6 +272,11 @@ fn detached_vhd_preserves_board_and_recovers_edits() {
     );
     let root = PathBuf::from(std::env::var_os("FRAME_TEST_VHD_QA").unwrap());
     let volume = PathBuf::from(std::env::var_os("FRAME_TEST_VHD_VOLUME").unwrap());
+    let during_write = match std::env::var("FRAME_TEST_VHD_PHASE").unwrap().as_str() {
+        "writing" => true,
+        "staged" => false,
+        phase => panic!("unknown VHD interruption phase: {phase}"),
+    };
     assert!(root.is_absolute() && volume.is_absolute() && volume.parent().is_none());
     let marker = fs::read(root.join("fixture-id")).unwrap();
     assert_eq!(fs::read(volume.join("fixture-id")).unwrap(), marker);
@@ -296,16 +301,39 @@ fn detached_vhd_preserves_board_and_recovers_edits() {
     let allowed = use_extracted_assets(&mut edited, &directory);
     let draft = Recovery::new(&profile).unwrap();
     draft.write(edited.clone(), "VHD draft", &allowed).unwrap();
-    let staged = board_bundle::stage(&board, edited.clone(), &allowed, Some(&profile)).unwrap();
-    let pending = volume.join(staged.path().file_name().unwrap());
-    assert!(pending.is_file());
-    fs::write(root.join("stage-ready"), []).unwrap();
-    wait_for(&root, "volume-offline");
+    let pending = if during_write {
+        let signals = root.clone();
+        board_bundle::stage_test::after_first_asset(move |path| {
+            let bytes = fs::metadata(path).unwrap().len();
+            assert!(bytes > MEDIA.len() as u64);
+            println!("VHD partial ZIP contains {bytes} bytes before the second asset");
+            fs::write(
+                signals.join("pending-name"),
+                path.file_name().unwrap().to_str().unwrap(),
+            )
+            .unwrap();
+            fs::write(signals.join("interruption-ready"), []).unwrap();
+            wait_for(&signals, "volume-offline");
+        });
+        let interrupted = board_bundle::stage(&board, edited.clone(), &allowed, Some(&profile));
+        let Err(error) = interrupted else {
+            panic!("archive staging succeeded after the volume went offline");
+        };
+        println!("VHD archive write failed before commit: {error}");
+        volume.join(fs::read_to_string(root.join("pending-name")).unwrap())
+    } else {
+        let staged = board_bundle::stage(&board, edited.clone(), &allowed, Some(&profile)).unwrap();
+        let pending = volume.join(staged.path().file_name().unwrap());
+        assert!(pending.is_file());
+        fs::write(root.join("interruption-ready"), []).unwrap();
+        wait_for(&root, "volume-offline");
+        assert!(!matches!(
+            commit(&profile, &board, ExpectedRevision::new(Some(&revision_before)), staged),
+            Ok(Outcome::Saved(..))
+        ));
+        pending
+    };
     assert!(!volume.is_dir());
-    assert!(!matches!(
-        commit(&profile, &board, ExpectedRevision::new(Some(&revision_before)), staged),
-        Ok(Outcome::Saved(..))
-    ));
     assert!(library.scan().is_err() && library.locate(&board, 2).is_err());
 
     drop(draft);
