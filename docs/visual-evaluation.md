@@ -1,5 +1,33 @@
 # R7 · Đánh giá tìm ảnh trên máy
 
+## PE-Core T16 INT8
+
+Ngày 15/12/2026, thử nhánh ảnh PE-Core T16 theo Apache 2.0. Dùng tệp safetensors tại revision `29e4ebb`, SHA-256 `d97f3436c9bf0cf067d92954d868012df87b74d438d153e386a4d2295166c253`. Xuất ONNX ở từng kích thước cố định bằng timm 1.0.32 và PyTorch CPU 2.9.1. Lượng tử hóa trọng số INT8 theo kênh cho MatMul và Gemm với ONNX Runtime 1.23.2. Tiền xử lý theo cấu hình PE-Core là resize ảnh RGB thành hình vuông bằng bilinear và chuẩn hóa về −1 đến 1. Điều kiện cấp phép của MobileCLIP2 giới hạn ở nghiên cứu phi thương mại và loại trừ phát triển sản phẩm. [PE-Core T16](https://huggingface.co/facebook/PE-Core-T16-384) · [Trọng số nhánh ảnh](https://huggingface.co/timm/vit_pe_core_tiny_patch16_384.fb/tree/29e4ebb6cc0502b84ba432add45499f4ffa44238) · [Cấu hình PE-Core](https://huggingface.co/timm/PE-Core-T-16-384/blob/7fe539ed578ac49a1c2b4f946e4b0747704c825a/open_clip_config.json) · [Giấy phép MobileCLIP2](https://huggingface.co/apple/MobileCLIP2-S0/blob/3136ea51c8ed56b9f9abfab04cb816735aaad6cb/LICENSE)
+
+Chọn kích thước lớn nhất đạt giới hạn tài nguyên trước khi chấm ảnh. Mỗi lượt sàng lọc có 160 phép mã hóa sau 12 lượt làm nóng, tính cả resize và chuẩn hóa trên i7-14700KF, Windows x64 và hai luồng CPU.
+
+| Kích thước | Nhánh ảnh | Trung vị / p95 | Cosine thấp nhất so với bản float trên 8 ảnh tổng hợp |
+|---|---:|---:|---:|
+| 384 px | 14.533.692 byte | 35,040 / 36,915 ms | 0,9795 |
+| 256 px | 10.355.772 byte | 13,652 / 14,498 ms | 0,9778 |
+| 224 px | 9.572.412 byte | 10,264 / 11,385 ms | 0,9697 |
+| 192 px | 8.893.500 byte | 7,757 / 8,303 ms | 0,9774 |
+
+Ở 10.000 lượt với bản 192 px, trung vị là 7,655 ms, p95 là 8,388 ms và tổng thời gian CPU là 153,11 giây. Private bytes từ 27,06 lên 58,82 MiB khi nạp phiên, đạt 70,30 MiB trong lúc đo. Trung vị của hai nửa lượt đo chênh 0,02 MiB. Mỗi embedding có 512 thành phần. Ước tính 52.800.000 byte cho 50.000 vector float16 kèm SHA-256, chưa tính metadata hoặc đo thao tác đọc và ghi trên đĩa bằng model này.
+
+Dùng bản 192 px với SHA-256 `a6122239731944560b7788ba822e64b3f7bd3472339f359ff112077b0a1f4fb1`. Giữ đúng hai cặp gallery Flowers 250/250 và The Met 90/90. Chỉ dùng tác phẩm có cờ public domain, đúng tác giả và trùng SHA-256 với manifest TinyCLIP. Hiệu chỉnh ngưỡng riêng cho Frame và PE-Core trên gallery hiệu chỉnh bằng quy tắc 5% gợi ý sai. Với kết hợp, giữ kết quả theo màu đã qua lọc ở đầu rồi điền các vị trí còn trống bằng PE-Core. P@10 trong bảng bỏ ngưỡng PE-Core để đo thứ hạng, còn các cột sau tính đủ ngưỡng.
+
+| Tập đánh giá | Phương pháp | P@10 cùng nhãn | Có ảnh cùng nhãn sau lọc | Gợi ý khi bỏ nhãn đúng | Tìm nguồn sau bản sao / crop / đổi màu |
+|---|---|---:|---:|---:|---:|
+| Flowers | Frame | 26,04% | 14/250 | 6/250 | 250 / 14 / 250 |
+| Flowers | PE-Core T16 | 59,24% | 39/250 | 8/250 | 250 / 148 / 28 |
+| Flowers | Frame + PE-Core T16 | 59,12% | 45/250 | 14/250 | 250 / 153 / 250 |
+| The Met | Frame | 26,78% | 2/90 | 2/90 | 90 / 4 / 90 |
+| The Met | PE-Core T16 | 41,89% | 10/90 | 2/90 | 90 / 17 / 10 |
+| The Met | Frame + PE-Core T16 | 41,89% | 10/90 | 4/90 | 90 / 20 / 90 |
+
+Kết hợp giữ đủ bản sao và ảnh đổi màu, nhưng tỷ lệ tìm được ít nhất một ảnh cùng chủ đề sau lọc là 18% trên Flowers và 11,11% trên The Met. Cả hai còn dưới yêu cầu 50%. MobileNetV2 chuẩn hóa theo trung vị vẫn cao hơn trên The Met với 15/90. PE-Core T16 chưa đủ điều kiện tích hợp. Chưa có kết quả mới cho bài artist chấm ẩn tên. [Cách chạy phép thử](../scripts/bench/README.md#pe-core-t16)
+
 ## Giữ kết quả hiện tại và bổ sung ảnh cùng chủ đề
 
 Ngày 15/12/2026, thử giữ các kết quả theo màu đã qua lọc của Frame ở đầu danh sách, rồi dùng MobileNetV2 hoặc DINOv2 Small Q4 56 px cho các vị trí còn lại. So sánh khoảng cách cosine trực tiếp với khoảng cách chia cho trung vị của gallery ứng viên. Hiệu chỉnh hai ngưỡng riêng trên tập hiệu chỉnh đã chốt, mỗi ngưỡng giới hạn 5% truy vấn gợi ý sai khi loại nhãn đúng. Ở phép đo ảnh không liên quan, loại nhãn đúng trước khi tính lại trung vị. Với phép đo ảnh cùng chủ đề, loại chính ảnh truy vấn trước khi tính trung vị và xếp hạng. Dùng cùng ảnh và các biến thể trên hai tập bên dưới. Đây là lần thử bổ sung trên gallery đã dùng trước đó.

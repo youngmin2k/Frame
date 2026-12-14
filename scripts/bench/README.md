@@ -30,7 +30,7 @@ Setting `FRAME_TEST_CLOUD_REHEARSAL=1` on both clients permits a local rehearsal
 
 Run `cargo test --locked --manifest-path src-tauri/Cargo.toml disconnected_drive_preserves_board_and_recovers_edits -- --ignored --nocapture` on Windows to exercise path loss during a save. It temporarily maps an unused drive letter to two test directories, checks interrupted staging, Recovery, Save, Versions and Library, then removes only its own mapping. This simulates losing a drive path without unplugging a physical device.
 
-Dispatch **Frame Windows volume recovery QA** to exercise a separate NTFS volume. The workflow creates a disposable VHDX on a hosted runner, starts a board save, and disconnects the volume after staging. It checks that the original survives, Recovery can open and save a local copy while the volume is unavailable, and the original can be saved again after reconnecting. The logs record whether the image detached or the runner had to take it offline. Only the workflow's own temporary image is attached, formatted and dismounted.
+Dispatch **Frame Windows volume recovery QA** to exercise a separate NTFS volume. Two hosted runners use disposable VHDX images and disconnect them while writing the archive or after staging. The tests check that the original survives, Recovery can open and save a local copy while the volume is unavailable, and the next save after reconnecting removes the abandoned temporary archive. The logs record whether the image detached or the runner had to take it offline. Only each runner's own temporary image is attached, formatted and dismounted.
 
 Run `python -B scripts/bench/windows_interactions.py --monitors` on a desktop with two active displays. The test moves a pinned synthetic board to each display and back, checks that Tauri's scale agrees with WebView2, and verifies selection and camera. The output reports whether each display used a distinct scale. It never changes the display settings. The same command also reruns the existing window capture and pinned dialog checks.
 
@@ -38,7 +38,7 @@ Dispatch **Frame playback on a hosted Windows runner** for a second Windows envi
 
 ### Offline retrieval measurements
 
-Use Python 3.11 with the dependencies listed in [the evaluation notes](../../docs/visual-evaluation.md). These probes do not run on application startup. They use the hash-pinned MobileNetV2-12 model and public data only.
+Use Python 3.11 with the dependencies listed in [the evaluation notes](../../docs/visual-evaluation.md). The following probes use the hash-pinned MobileNetV2-12 model and public data. They run separately from Frame.
 
 ```powershell
 python -B scripts/bench/vector_index.py --download --model out/visual-eval/net.onnx
@@ -53,6 +53,18 @@ The second command needs the credits file from `art_search.py` and a new output 
 Only `review.json` belongs in the blind review. It contains the query and candidate IDs and local WebP previews. Do not reveal the method or rank while collecting selections. Ask which images the artist would save as references alongside each query. The scorer expects a JSON object with one entry per query ID and a list of distinct selected candidate IDs as strings. An explicit empty list means none. Missing answers fail validation. Keep personal selections local.
 
 To measure retrieval against published human motif annotations, save ArtMiner's Brueghel archive from its [dataset section](https://github.com/XiSHEN0220/ArtMiner/tree/043e25e7f2883c80661ab42a1ea1b5bcdeda5dff#dataset-and-model) and the pinned [brueghelTest.json](https://raw.githubusercontent.com/XiSHEN0220/ArtMiner/043e25e7f2883c80661ab42a1ea1b5bcdeda5dff/data/brueghelTest.json) to an isolated location. Run `python -B scripts/bench/motif_search.py --archive Brueghel.zip --labels brueghelTest.json --mobilenet out/visual-eval/net.onnx --download-tinyclip`. It verifies both inputs, only reads the archive and downloads TinyCLIP into memory. It uses disjoint calibration and evaluation galleries. See [results and data scope](../../docs/visual-evaluation.md#tìm-motif-trên-tranh-brueghel).
+
+#### PE-Core T16
+
+Use a separate Python 3.11 environment with CPU PyTorch 2.9.1, torchvision 0.24.1, timm 1.0.32, ONNX 1.19.1, ONNX Runtime 1.23.2, NumPy, Pillow and psutil. Create a fresh `out/bench/pe-check` directory and save the pinned vision weights as `model.safetensors`, the CC0 Met catalog as `openaccess.csv.gz` and the Flowers archive as `flower_photos.tgz` there. The quality step expects the two 90-work galleries in the credits file emitted by `tinyclip_search.py`. Use the exact image digests from that run. [Vision weights](https://huggingface.co/timm/vit_pe_core_tiny_patch16_384.fb/tree/29e4ebb6cc0502b84ba432add45499f4ffa44238) · [Met catalog](https://huggingface.co/datasets/metmuseum/openaccess/tree/c65f8d6041aea7b3bc767a54d93772c3c6a365f6) · [Flowers archive](https://storage.googleapis.com/download.tensorflow.org/example_images/flower_photos.tgz)
+
+```powershell
+python -B scripts/bench/perception_search.py screen out/bench/pe-check/model.safetensors out/bench/pe-check
+python -B scripts/bench/perception_search.py quality out/bench/pe-check/pe-192-int8.onnx --met out/bench/met-tinyclip.jsonl --catalog out/bench/pe-check/openaccess.csv.gz --flowers out/bench/pe-check/flower_photos.tgz
+python -B scripts/bench/perception_search.py soak out/bench/pe-check/pe-192-int8.onnx
+```
+
+Use the size that passed the short screen in the last two commands. The quality run scores the held-out galleries with thresholds from the calibration galleries. The soak uses 10,000 encodes of eight synthetic RGB inputs and reports session memory, process CPU time and timing with preprocessing. Keep the JSON results and remove the exported models and data from the scratch directory when done. [Measured results](../../docs/visual-evaluation.md#pe-core-t16-int8)
 
 ### Compare with PureRef 2.1.4
 
