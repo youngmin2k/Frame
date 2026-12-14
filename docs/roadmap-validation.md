@@ -59,12 +59,12 @@ Qua bốn chu kỳ mỗi cấu hình, 160 lượt hover, pause, mute, tua và lo
 
 ## R9 · Các phép thử còn phụ thuộc thiết bị
 
-Kiểm tra lại trên máy chạy bài 8 giờ. Đã xác minh bản chia sẻ trên hai máy ảo Windows độc lập và một máy ảo Ubuntu. Các trường hợp dưới đây vẫn mở.
+Kiểm tra lại trên máy chạy bài 8 giờ. Đã xác minh bản chia sẻ trên hai máy ảo Windows độc lập và một máy ảo Ubuntu. Bảng ghi kết quả và các ca còn mở.
 
 | Trường hợp | Điều kiện hiện có | Phép thử tiếp theo |
 |---|---|---|
 | Máy yếu và ứng dụng đồ họa | Đã đối chứng Blender trên RTX 4070 SUPER và phát video trên Windows VM 4 vCPU | Lặp bài 16 video và 4 video 4K trên máy dùng GPU tích hợp với bộ render phù hợp |
-| Hai màn hình khác DPI | Đã chuyển cửa sổ ghim 100% → 150% → 100% trên hai màn hình thật. Kiểm tra camera, vùng chọn, Crop, menu và vị trí Open/Save | Đối chiếu thao tác eyedropper trên cả hai màn hình |
+| Hai màn hình khác DPI | Đã chuyển cửa sổ ghim 100% → 150% → 100% trên hai màn hình thật. Camera, vùng chọn, Crop, menu, vị trí Open/Save và Eyedropper đều qua | — |
 | Ổ rời | Đã mô phỏng mất và gán lại ký tự ổ trên NVMe, kiểm tra Save, Recovery, Versions và Library | Lặp trên ổ rời vật lý, rút ổ khi đang ghi và khi đã đóng gói xong |
 | Đồng bộ hai máy | Đã thử hai tiến trình truy cập một board qua SMB loopback. Runner chuyển tệp tĩnh. Chưa có thư mục cloud thử chung từ hai máy | Cùng mở một bản tổng hợp, sửa cả hai, chờ đồng bộ, kiểm tra cảnh báo, lịch sử và lưu riêng khi có xung đột |
 | Bộ gõ và điều khiển Windows | Đã thử IME mô phỏng, nhập Unicode, Ctrl+Alt+F9 từ tiến trình khác, website công khai, bấm biểu tượng khay bằng chuột trên runner và hộp thoại thật | Gõ Telex bằng bàn phím thật trong desktop có bộ gõ hoạt động |
@@ -78,6 +78,7 @@ Kiểm tra lại trên máy chạy bài 8 giờ. Đã xác minh bản chia sẻ 
 
 - `windows_interactions.py --monitors` chạy trên hai màn hình Dell 1920 × 1080 với WebView2 158. Cửa sổ ghim đi theo vòng 96 → 144 → 96 DPI, giữ camera và thẻ chọn. Menu Selection nằm trong vùng nhìn thấy ở cả ba lượt. Phím mũi tên thu được khung Crop, hủy Crop giữ nguyên ảnh. Tám hộp thoại Open/Save được xác nhận nằm trên cửa sổ cha, cùng màn hình với cha và có cùng DPI. Tất cả được hủy trên board tổng hợp. Đã trả màn hình phụ về 100% và đóng tiến trình thử.
 - Runner tìm biểu tượng Frame qua tên hiển thị trong Shell, bấm bằng chuột và xác nhận Windows bỏ xuyên chuột, trả alpha về 255/255 và gỡ biểu tượng khỏi khay. [Lượt bấm khay](https://github.com/youngmin2k/Frame/actions/runs/49351920829)
+- Bấm Eyedropper trong bộ chọn màu nền note rồi bấm vào ba ô màu trên Windows ở 100% → 150% → 100%. Đo trước một pixel ở tâm mỗi ô bằng `BitBlt` trong cửa sổ thử sau khi giao diện hiển thị ổn định và đưa con trỏ ra ngoài ô. Eyedropper trả lần lượt `#4162E3`, `#CA3B73`, `#379465`, đều trùng với pixel đo độc lập. Giá trị HEX, màu preview, giá trị gửi đến lệnh sao chép và màu nền note sau Apply đều khớp. Lệnh sao chép được ghi trong tiến trình thử để giữ clipboard của người dùng. Phép đối chiếu dùng RGB Windows hiển thị sau khi áp dụng profile màu, vì các màu khai báo trong CSS có thể khác màu hiển thị. Đã trả màn hình phụ về 100% và mở lại preview Frame.
 
 ### Đường dẫn ổ đĩa biến mất ngày 15/12/2026
 
