@@ -152,18 +152,38 @@ def instrument(home):
 
 def type_telex(window, pid, control=None):
     # This runs only on the dedicated GitHub runner and targets its own foreground window.
-    user = ctypes.WinDLL("user32")
+    user = ctypes.WinDLL("user32", use_last_error=True)
     user.GetForegroundWindow.restype = wintypes.HWND
     user.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
     user.GetKeyboardLayout.argtypes = [wintypes.DWORD]
     user.GetKeyboardLayout.restype = wintypes.HANDLE
-    user.keybd_event.argtypes = [wintypes.BYTE, wintypes.BYTE, wintypes.DWORD, ctypes.c_size_t]
+    user.MapVirtualKeyExW.argtypes = [wintypes.UINT, wintypes.UINT, wintypes.HANDLE]
+    user.MapVirtualKeyExW.restype = wintypes.UINT
 
     class GuiThreadInfo(ctypes.Structure):
         _fields_ = [("size", wintypes.DWORD), ("flags", wintypes.DWORD),
                     ("active", wintypes.HWND), ("focus", wintypes.HWND), ("capture", wintypes.HWND),
                     ("menu_owner", wintypes.HWND), ("move_size", wintypes.HWND),
                     ("caret", wintypes.HWND), ("caret_rect", wintypes.RECT)]
+
+    class KeyboardInput(ctypes.Structure):
+        _fields_ = [("vk", wintypes.WORD), ("scan", wintypes.WORD), ("flags", wintypes.DWORD),
+                    ("time", wintypes.DWORD), ("extra", ctypes.c_size_t)]
+
+    class MouseInput(ctypes.Structure):
+        _fields_ = [("dx", wintypes.LONG), ("dy", wintypes.LONG), ("data", wintypes.DWORD),
+                    ("flags", wintypes.DWORD), ("time", wintypes.DWORD), ("extra", ctypes.c_size_t)]
+
+    class InputData(ctypes.Union):
+        _fields_ = [("keyboard", KeyboardInput), ("mouse", MouseInput)]
+
+    class Input(ctypes.Structure):
+        _fields_ = [("type", wintypes.DWORD), ("data", InputData)]
+
+    user.SendInput.argtypes = [wintypes.UINT, ctypes.POINTER(Input), ctypes.c_int]
+    user.SendInput.restype = wintypes.UINT
+    input_keyboard, vk_to_scan = 1, 0
+    key_up, use_scan_code = 0x0002, 0x0008
 
     owner = wintypes.DWORD()
     ui_thread = user.GetWindowThreadProcessId(window, ctypes.byref(owner))
@@ -175,17 +195,25 @@ def type_telex(window, pid, control=None):
     if control is not None and info.focus != control:
         raise RuntimeError("The Windows text control lost focus before input")
     focus_thread = user.GetWindowThreadProcessId(info.focus, ctypes.byref(owner))
+    layout = user.GetKeyboardLayout(focus_thread)
     print({"host_language": hex((user.GetKeyboardLayout(ui_thread) or 0) & 0xffff),
-           "focus_language": hex((user.GetKeyboardLayout(focus_thread) or 0) & 0xffff),
-           "focus_in_frame_process": owner.value == pid}, flush=True)
+           "focus_language": hex((layout or 0) & 0xffff),
+           "focus_in_frame_process": owner.value == pid, "transport": "SendInput scan codes"}, flush=True)
 
     def keys(*virtual_keys):
         if user.GetForegroundWindow() != window:
             raise RuntimeError("Frame lost focus before input")
-        for key in virtual_keys:
-            user.keybd_event(key, 0, 0, 0)
-        for key in reversed(virtual_keys):
-            user.keybd_event(key, 0, 2, 0)
+        scans = [user.MapVirtualKeyExW(key, vk_to_scan, layout) for key in virtual_keys]
+        if not all(0 < scan < 0x100 for scan in scans):
+            raise RuntimeError(f"Unexpected scan codes for the Telex fixture: {scans}")
+        events = (Input * (len(scans) * 2))()
+        for index, scan in enumerate(scans + scans[::-1]):
+            events[index].type = input_keyboard
+            flags = use_scan_code if index < len(scans) else use_scan_code | key_up
+            events[index].data.keyboard = KeyboardInput(scan=scan, flags=flags)
+        inserted = user.SendInput(len(events), events, ctypes.sizeof(Input))
+        if inserted != len(events):
+            raise RuntimeError(f"Windows queued {inserted}/{len(events)} key events: {ctypes.get_last_error()}")
         time.sleep(.075)
 
     for character in "TIEENGS VIEETJ ":

@@ -72,7 +72,7 @@ Kiểm tra lại trên máy chạy bài 8 giờ. Đã xác minh bản chia sẻ 
 ### Bộ gõ Telex trên Windows Server ngày 15/12/2026
 
 - Lượt đầu kích hoạt bộ gõ Vietnamese Telex trong tiến trình Frame. WebView2 158 nhận 17 sự kiện phím và 15 sự kiện nhập do hệ điều hành gửi, Ctrl+Enter chốt note, chưa có sự kiện ghép chữ. Note lưu `tieengs vieetj` thay vì “tiếng việt”. Hồ sơ Windows trên máy người dùng vẫn chỉ có cấu hình tiếng Anh ban đầu. [Lượt thử Telex](https://github.com/youngmin2k/Frame/actions/runs/49349010707)
-- Khi kích hoạt Telex cho toàn phiên máy ảo, cả luồng Frame và luồng WebView2 đang nhận phím đều báo ngôn ngữ `0x042A`. Kết quả note vẫn là `tieengs vieetj` với 0 lượt ghép chữ. Lượt đối chứng dùng ô `EDIT` chuẩn của Windows trong cùng tiến trình thử để xác định liệu cùng chuỗi phím có được bộ gõ xử lý ở đó hay không. [Lượt thử cấp phiên](https://github.com/youngmin2k/Frame/actions/runs/49350261175) · [Lượt đối chứng](https://github.com/youngmin2k/Frame/actions/runs/49351324906)
+- Khi kích hoạt Telex cho toàn phiên máy ảo, cả luồng Frame và luồng WebView2 đang nhận phím đều báo ngôn ngữ `0x042A`. Kết quả note vẫn là `tieengs vieetj` với 0 lượt ghép chữ. Ô `EDIT` chuẩn của Windows trên cùng desktop cũng nhận chuỗi ASCII. Chưa có bằng chứng lỗi riêng của note Frame. Lượt tiếp theo dùng mã quét phím qua `SendInput` thay cho phím ảo của `keybd_event`. [Lượt thử cấp phiên](https://github.com/youngmin2k/Frame/actions/runs/49350261175) · [Lượt đối chứng](https://github.com/youngmin2k/Frame/actions/runs/49351324906)
 
 ### Đường dẫn ổ đĩa biến mất ngày 15/12/2026
 
