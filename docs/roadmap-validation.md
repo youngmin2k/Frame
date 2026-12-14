@@ -58,6 +58,15 @@ Kiểm tra lại trên máy chạy bài 8 giờ. Đã xác minh bản chia sẻ 
 
 ## R8 · Đối chiếu PureRef
 
+### Kiểm tra trực tiếp với PureRef 2.1.4 ngày 14/12/2026
+
+- Lỗi ban đầu tái hiện bằng `preserves_rectangular_crop_and_original_png`. Bộ đọc từ chối tất cả khung cắt khác toàn ảnh. Hiện chỉ nhận đường chữ nhật khép kín có bốn cạnh nằm trong ảnh. Kiểm thử cắt thiếu byte, đường cong, điểm sai thứ tự, vùng vượt biên, diện tích bằng không, NaN và vô cực. Dữ liệu không được hỗ trợ không bị thay bằng khung bao.
+- Chạy [bài đối chiếu](../scripts/bench/README.md#compare-with-pureref-214) tại `puropen-t0_lzgoi` bằng CLI chính thức của PureRef 2.1.4, Tauri và WebView2. Mỗi board thử tạo từ bản sao mẫu MIT 2.1.3, thay bằng ảnh 64 × 48 có các pixel riêng biệt rồi cho PureRef lưu sang tệp 2.1.4 mới. Frame mở bản đã lưu sau khi xóa thư mục nguồn. Không chứa tài nguyên của người dùng.
+- Vùng cắt (8, 6) đến (40, 30) cho 32 × 24 pixel, thẻ ở (125, 93,75) với kích thước 500 × 375. Xoay 90° cho 24 × 32 pixel, thẻ ở (406,25, 0) với kích thước 375 × 500. Sau khi lưu và mở lại `.frame`, từng byte của PNG gốc và toàn bộ 768 pixel hiển thị ở mỗi ca khớp nguồn. Đối chiếu thêm với ảnh xuất bằng PureRef. Khi xoay, từng điểm RGB của Frame cao hơn bản xuất PureRef lần lượt 1, 1, 2 mức trên 255, vẫn khớp tuyệt đối với điểm gốc.
+- Board nhóm hai tầng và board có nguồn liên kết bị tháo đều được PureRef đọc và lưu lại trước khi kiểm tra. Frame báo lý do và hướng dẫn Save As → Legacy, không tạo board thiếu nội dung. Không nhập nhóm, ghi chú, nét vẽ hay ảnh liên kết ngoài trực tiếp. Kiểm tra lại các mẫu bên ngoài 1.11.1 và 2.1.3, gồm tên đúng loại nội dung trong thông báo. Đọc lại các tệp nguồn sau kiểm tra, không có thay đổi. Qua 141 test Rust gồm 6 ca chạy riêng, 75 JS và 8 Python.
+
+### Đối chứng trước khi thêm hỗ trợ crop 2.1
+
 - Đã chạy thêm [kiểm thử năm file ngoài repo](../src-tauri/src/pur_test_data/README.md) bằng `external_pureref_interop -- --ignored`. Hai file của mnmly ghi phiên bản ứng dụng **1.11.1** trong định dạng **1.10**. Board thứ nhất có một ảnh ở (34,5, −221,5) và một note được báo bỏ qua. Board thứ hai giữ đúng thứ tự lớp của năm ảnh từ hai PNG, ba ảnh tham chiếu lại dữ liệu cũ. So khớp từng byte. Tên mẫu có “rot-90” nhưng ma trận không cho thấy góc xoay này. Kiểm tra 90°, crop một nửa và liên kết ngoài vẫn dựa trên dữ liệu tổng hợp.
 - Ba mẫu 2.1.3 có note, nhóm hoặc nét vẽ từ Vacyyyy đều dừng với hướng dẫn Legacy, không tạo board thiếu thẻ hoặc để lại thư mục ảnh. Kiểm tra lại năm file đầu vào sau đọc, không có thay đổi. Không phân phối các mẫu này. Chưa kiểm chứng nhóm lồng nhau bằng file thật.
 

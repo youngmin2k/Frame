@@ -15,7 +15,7 @@ Mục tiêu là mở board lớn nhanh hơn, chuyển tab và đóng media mà k
 | R5 | F03, F16–F22 | Tách renderer và kiểm tra thao tác trên Windows | Đã tách bốn nhóm hành vi, còn QA bộ gõ và thao tác hệ thống |
 | R6 | F23–F26 | Lưu đặc trưng ảnh và cập nhật chỉ mục Library | Đã kiểm tra đến 50.000 thẻ và giới hạn giải mã trên Windows |
 | R7 | F27–F28 | Đánh giá tìm ảnh theo nội dung và model tùy chọn | [500 ảnh thật, chưa đạt điều kiện tích hợp](visual-evaluation.md) |
-| R8 | F11, F30 | PureRef và các giới hạn tài nguyên | Đã thử các ngưỡng và hai model ở 32 MP, đối chiếu PNG 1.10, 2.1.3 và 2.1.4. Có mẫu từ ứng dụng 1.11.1, còn board có nhóm lồng, crop và nguồn liên kết thật |
+| R8 | F11, F30 | PureRef và các giới hạn tài nguyên | Đã thử các ngưỡng và hai model ở 32 MP. Đã đối chiếu mẫu Legacy và 2.1. Crop chữ nhật và xoay giữ đúng pixel. Nhóm lồng và liên kết ngoài có hướng dẫn chuyển đổi |
 | R9 | F15, F20, F29 | Kiểm tra tích hợp, máy khác và nền tảng | Đã chuyển file hai chiều với Ubuntu, còn kiểm tra trên thiết bị thật |
 
 Làm R1 trước các thay đổi đường mở và lưu. R2 và R3 đo riêng trên cùng máy. R4 và R5 có thể tiếp tục trong lúc chờ dữ liệu bên ngoài. R6 cung cấp chỉ mục cho R7. Tìm mẫu hợp lệ cho R7–R8 và kiểm kê thiết bị R9 từ sớm. Khi một ca thiếu điều kiện, tiếp tục các ca độc lập.
@@ -68,7 +68,7 @@ Ba lần mở 10.000 JPEG trên bản trước cho trung vị 2.509,6 ms ở bac
 
 ### R8 · PureRef và giới hạn
 
-- [ ] So mẫu 1.10/1.11 với PureRef thật, đánh giá note, nhóm lồng, ảnh liên kết, crop và thứ tự lớp. Với 2.x, kiểm tra quyền sử dụng và mẫu theo từng phiên bản trước khi triển khai đọc. Chỉ công bố phần đối chiếu được. Giữ hướng dẫn Legacy và không ghi vào file .pur.
+- [x] So mẫu 1.10/1.11 với PureRef thật, đánh giá note, nhóm lồng, ảnh liên kết, crop và thứ tự lớp. Với 2.x, kiểm tra quyền sử dụng và mẫu theo từng phiên bản trước khi triển khai đọc. Chỉ công bố phần đối chiếu được. Giữ hướng dẫn Legacy và không ghi vào file .pur.
 - [x] Đối chiếu ngay dưới, bằng và trên các ngưỡng Pinterest, Library, export, tải file, EPUB, OCR và tách nền trong roadmap. Ghi riêng thử logic và thử file thật. Xác minh thông báo, thao tác hủy, dọn tệp dở và bảo toàn nguồn.
 - [x] Thử ảnh có tóc, lông, cạnh bán trong suốt và nền gần màu chủ thể với model tách nền tùy chọn trong môi trường thử. So viền, đường nối, thời gian và RAM khi chia vùng gần 32 MP. Giữ giới hạn hiện tại đến khi có bằng chứng.
 

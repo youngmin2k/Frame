@@ -493,7 +493,12 @@ mod tests {
         ] {
             let before = std::fs::read_dir(scratch.path()).unwrap().count();
             let (_, result) = read(name, digest);
-            assert_eq!(result.err().as_deref(), Some(LEGACY), "{name}");
+            let message = result.err().expect("Unsupported scene was imported");
+            let kind = name.split_once('-').unwrap().1;
+            assert!(
+                message.contains(kind) && message.contains("Save As → Legacy"),
+                "{name}: {message}"
+            );
             assert_eq!(std::fs::read_dir(scratch.path()).unwrap().count(), before);
         }
     }

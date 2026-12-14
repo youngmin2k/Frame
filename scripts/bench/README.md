@@ -8,6 +8,12 @@ To reproduce locally, build the UI first. Run `python -B scripts/bench/exchange.
 
 ## Local tests
 
+### Compare with PureRef 2.1.4
+
+Build the UI, install the normal Python benchmark dependencies and close PureRef before starting. Run `python -B scripts/bench/pureref.py --pureref "C:\Program Files\PureRef\PureRef.exe"` on Windows. This opt-in check starts the installed application via its documented CLI with four temporary scenes derived from the [MIT fixture](../../src-tauri/src/pur_test_data/README.md). It uses a synthetic gradient, never opens a personal board and exits if it detects an existing PureRef process. PureRef may list test paths in recent files.
+
+PureRef exports an image and saves a separate scene. The test removes the source directory before starting an isolated Frame profile. It checks rectangular crop, clockwise rotation, coordinates, original PNG bytes, every rendered pixel after saving and reopening, and Legacy guidance for nested groups and missing linked images. The rotated PureRef export itself can differ by a constant of 1, 1 and 2 in RGB. The test requires an exact match between Frame and the source pixels in both cases.
+
 ### Playback during a Blender render
 
 On Windows with one NVIDIA GPU, OptiX, Blender 5.2, `nvidia-smi` and the normal benchmark dependencies, run

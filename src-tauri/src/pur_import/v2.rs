@@ -116,19 +116,35 @@ fn matrix(row: &rusqlite::Row<'_>, col: usize) -> Option<[f64; 6]> {
     (p == 0. && q == 0. && w == 1.).then_some([a, b, c, d, x, y])
 }
 
-fn full_bounds(data: &[u8], w: f64, h: f64) -> bool {
-    let Some(path) = data.strip_prefix(b"\0\0\x04\0\0\0\0\0\rQPainterPath\0\0\0\0\x05") else {
-        return false;
-    };
-    let corners = [(-w, -h), (w, -h), (w, h), (-w, h), (-w, -h)];
-    path.len() == 108
-        && path[100..] == [0; 8]
-        && corners.iter().enumerate().all(|(i, (x, y))| {
-            let point = &path[i * 20..][..20];
-            point[..4] == u32::from(i != 0).to_be_bytes()
-                && point[4..12] == x.to_be_bytes()
-                && point[12..20] == y.to_be_bytes()
-        })
+// Qt records a move followed by four lines in coordinates relative to the
+// original image center. Never approximate a mask by its bounding box.
+fn rectangular_crop(data: &[u8], w: f64, h: f64) -> Option<[f64; 4]> {
+    let path = data.strip_prefix(b"\0\0\x04\0\0\0\0\0\rQPainterPath\0\0\0\0\x05")?;
+    if path.len() != 108 || path[100..] != [0; 8] {
+        return None;
+    }
+    let mut corners = [(0., 0.); 5];
+    for (i, point) in path[..100].chunks_exact(20).enumerate() {
+        if point[..4] != u32::from(i != 0).to_be_bytes() {
+            return None;
+        }
+        corners[i] = (
+            f64::from_be_bytes(point[4..12].try_into().ok()?),
+            f64::from_be_bytes(point[12..20].try_into().ok()?),
+        );
+    }
+    let (left, top) = corners[0];
+    let (right, bottom) = corners[2];
+    (left >= -w
+        && left < right
+        && right <= w
+        && top >= -h
+        && top < bottom
+        && bottom <= h
+        && corners[1] == (right, top)
+        && corners[3] == (left, bottom)
+        && corners[4] == corners[0])
+        .then_some([left, top, right, bottom])
 }
 
 fn read_cards(db: &Connection, directory: &Path) -> Result<Vec<Value>> {
@@ -142,23 +158,34 @@ fn read_cards(db: &Connection, directory: &Path) -> Result<Vec<Value>> {
     if !supported {
         return Err(LEGACY.into());
     }
-    let (count, images, extras): (u32, u32, bool) = db
+    let (count, images, groups, notes, drawings): (u32, u32, bool, bool, bool) = db
         .query_row(
             "SELECT (SELECT COUNT(*) FROM items), (SELECT COUNT(*) FROM items_images),
-          EXISTS(SELECT 1 FROM items_groups) OR EXISTS(SELECT 1 FROM items_notes)
-          OR EXISTS(SELECT 1 FROM items_drawings)",
+          EXISTS(SELECT 1 FROM items_groups), EXISTS(SELECT 1 FROM items_notes),
+          EXISTS(SELECT 1 FROM items_drawings)",
             [],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
         )
         .map_err(|_| LEGACY)?;
-    if extras || count != images || !(1..=MAX_CARDS).contains(&(count as usize)) {
+    if groups || notes || drawings {
+        let kinds = [(groups, "groups"), (notes, "notes"), (drawings, "drawings")]
+            .into_iter()
+            .filter_map(|(present, label)| present.then_some(label))
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(format!(
+            "Frame can't import {kinds}. In PureRef, use Save As → Legacy for an image-only copy."
+        ));
+    }
+    if count != images || !(1..=MAX_CARDS).contains(&(count as usize)) {
         return Err(LEGACY.into());
     }
     let count = count as usize;
     let mut stmt = db
         .prepare(
             "SELECT i.id,i.z,i.transform,ii.image_transform,ii.image_bounds,ii.image,
-          substr(i.name,1,512) FROM items i JOIN items_images ii ON ii.id=i.id
+          substr(i.name,1,512),EXISTS(SELECT 1 FROM images a WHERE a.id=ii.image AND a.source_type=2)
+          FROM items i JOIN items_images ii ON ii.id=i.id
           WHERE i.parent=-1 AND i.opacity=1 AND i.locked=0 AND COALESCE(i.comment,'')=''
           AND ii.flags=1 AND ii.playback_state=0 AND ii.playback_frame=0
           AND length(CAST(i.transform AS BLOB))<=512
@@ -179,6 +206,12 @@ fn read_cards(db: &Connection, directory: &Path) -> Result<Vec<Value>> {
     let mut elements = Vec::new();
     let mut last_z = f64::NEG_INFINITY;
     while let Some(row) = rows.next().map_err(|_| INVALID)? {
+        if row.get::<_, bool>(7).map_err(|_| INVALID)? {
+            return Err(
+                "Embed linked images in PureRef, then use Save As → Legacy to create a copy."
+                    .into(),
+            );
+        }
         let id = row.get::<_, u32>(0).map_err(|_| INVALID)?;
         let z = row.get::<_, f64>(1).map_err(|_| INVALID)?;
         if !ids.insert(id) || !z.is_finite() || z <= last_z || elements.len() >= count {
@@ -186,7 +219,7 @@ fn read_cards(db: &Connection, directory: &Path) -> Result<Vec<Value>> {
         }
         last_z = z;
         let asset_id = row.get::<_, u32>(5).map_err(|_| INVALID)?;
-        let item = ImageItem {
+        let mut item = ImageItem {
             id,
             z,
             name: row
@@ -234,11 +267,10 @@ fn read_cards(db: &Connection, directory: &Path) -> Result<Vec<Value>> {
         }
         let (file, width, height) = &assets[&asset_id];
         let (w, h) = (f64::from(*width) / 2., f64::from(*height) / 2.);
-        if matrix(row, 3) != Some([1., 0., 0., 1., -w, -h])
-            || !full_bounds(&variant(row, 4).ok_or(LEGACY)?, w, h)
-        {
+        if matrix(row, 3) != Some([1., 0., 0., 1., -w, -h]) {
             return Err(LEGACY.into());
         }
+        item.crop = Some(rectangular_crop(&variant(row, 4).ok_or(LEGACY)?, w, h).ok_or(LEGACY)?);
         let mut card = geometry(&item, *width, *height).ok_or(LEGACY)?;
         card["path"] = json!(file);
         elements.push(card);
@@ -265,10 +297,100 @@ pub(super) fn import(reader: Reader, cache: &Path) -> Result<(Value, PathBuf, Om
 
 #[cfg(test)]
 mod tests {
+    use rusqlite::Connection;
     use std::fs;
+    use std::io::Read;
 
     const MODERN: &[u8] = include_bytes!("../pur_test_data/S1_redbar-new.pur");
     const LEGACY_SCENE: &[u8] = include_bytes!("../pur_test_data/S1_redbar.pur");
+
+    fn fixture_db() -> Connection {
+        let size = u64::from_be_bytes(MODERN[14..22].try_into().unwrap()) as usize;
+        let start = MODERN.len() - size;
+        let mut db = Connection::open_in_memory().unwrap();
+        db.deserialize_read_exact(
+            "main",
+            MODERN[size..].chain(&MODERN[start..size]),
+            size,
+            false,
+        )
+        .unwrap();
+        db
+    }
+
+    #[test]
+    fn refuses_non_rectangular_masks_and_invalid_crop_paths() {
+        let original = fixture_db()
+            .query_row("SELECT image_bounds FROM items_images", [], |r| {
+                Ok(super::variant(r, 0).unwrap())
+            })
+            .unwrap();
+        let read = |bytes: &[u8]| super::rectangular_crop(bytes, 32., 24.);
+        assert_eq!(read(&original), Some([-32., -24., 32., 24.]));
+        for end in 0..original.len() {
+            assert_eq!(read(&original[..end]), None);
+        }
+        for index in [25, 29, 49, 69, 89, 109, 133] {
+            let mut malformed = original.clone();
+            malformed[index] ^= 1;
+            assert_eq!(read(&malformed), None);
+        }
+        for (points, x) in [
+            (&[1][..], 31.),
+            (&[4], 0.),
+            (&[1, 2], 33.),
+            (&[1, 2], -32.),
+            (&[1, 2], f64::NAN),
+            (&[0, 3, 4], f64::NEG_INFINITY),
+        ] {
+            let mut path = original.clone();
+            for index in points {
+                let offset = 30 + 20 * index;
+                path[offset..offset + 8].copy_from_slice(&x.to_be_bytes());
+            }
+            assert_eq!(read(&path), None);
+        }
+    }
+
+    #[test]
+    fn preserves_rectangular_crop_and_original_png() {
+        let mut db = fixture_db();
+        let mut bounds = db
+            .query_row("SELECT image_bounds FROM items_images", [], |r| {
+                Ok(super::variant(r, 0).unwrap())
+            })
+            .unwrap();
+        // Source pixels (8,6)..(40,30) of a 64 × 48 PNG, in centered Qt coordinates.
+        let vertices = [
+            (-24f64, -18f64),
+            (8., -18.),
+            (8., 6.),
+            (-24., 6.),
+            (-24., -18.),
+        ];
+        for (point, (x, y)) in bounds[26..126].chunks_exact_mut(20).zip(vertices) {
+            point[4..12].copy_from_slice(&x.to_be_bytes());
+            point[12..20].copy_from_slice(&y.to_be_bytes());
+        }
+        let encoded: String = bounds.into_iter().map(char::from).collect();
+        db.execute("UPDATE items_images SET image_bounds=?1", [encoded])
+            .unwrap();
+        super::configure(&mut db).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let cards = super::read_cards(&db, temp.path()).unwrap();
+        let card = &cards[0];
+        assert_eq!(
+            card["imageView"]["crop"],
+            serde_json::json!({"x":0.125,"y":0.125,"w":0.5,"h":0.5})
+        );
+        for (key, value) in [("x", 125.), ("y", 93.75), ("width", 500.), ("height", 375.)] {
+            assert_eq!(card[key], value);
+        }
+        assert_eq!(
+            fs::read(card["path"].as_str().unwrap()).unwrap(),
+            &LEGACY_SCENE[224..381]
+        );
+    }
 
     #[test]
     fn v213_matches_legacy_scene_and_preserves_originals() {
@@ -308,11 +430,19 @@ mod tests {
     }
 
     #[test]
+    fn linked_images_request_embedding_without_extracting_assets() {
+        let mut db = fixture_db();
+        db.execute_batch("UPDATE images SET source_type=2,data=NULL")
+            .unwrap();
+        super::configure(&mut db).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let message = super::read_cards(&db, temp.path()).unwrap_err();
+        assert!(message.contains("linked images") && message.contains("Legacy"));
+        assert_eq!(temp.path().read_dir().unwrap().count(), 0);
+    }
+
+    #[test]
     fn rejects_unverified_content_without_returning_partial_cards() {
-        use rusqlite::Connection;
-        use std::io::Read;
-        let size = u64::from_be_bytes(MODERN[14..22].try_into().unwrap()) as usize;
-        let start = MODERN.len() - size;
         for change in [
             "UPDATE images SET source_type=99",
             "UPDATE items SET parent=3",
@@ -325,14 +455,7 @@ mod tests {
             "CREATE VIEW extra AS SELECT * FROM images",
         ] {
             let folder = tempfile::tempdir().unwrap();
-            let mut db = Connection::open_in_memory().unwrap();
-            db.deserialize_read_exact(
-                "main",
-                MODERN[size..].chain(&MODERN[start..size]),
-                size,
-                false,
-            )
-            .unwrap();
+            let mut db = fixture_db();
             db.execute_batch(change).unwrap();
             super::configure(&mut db).unwrap();
             assert!(db.execute_batch("DELETE FROM items").is_err());
