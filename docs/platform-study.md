@@ -4,6 +4,8 @@ Mốc kiểm tra tháng 12/2026. Bản phát hành hiện dùng Windows x64, Tau
 
 Linux đọc đủ sáu thẻ, giải mã ảnh, di chuyển ảnh, Undo, Redo, lưu crop và hai note vào một bản sao, sau đó mở lại. Windows đọc đủ tám thẻ, phát video và kiểm tra lại PDF cùng mô hình OBJ có texture. Cả bảy tài nguyên giữ nguyên SHA-256. Phép thử chỉ xác nhận luồng dữ liệu và các thao tác này. Chưa xác nhận phát video, render PDF hoặc 3D trên Linux.
 
+Lượt kiểm tra tại `f1a33cf` chạy WebKitGTK trong không gian mạng Linux riêng, chỉ có loopback. Bản sao sau khi chỉnh mở lại được trong môi trường này và giữ nguyên SHA-256 của cả bảy tài nguyên. Runner Windows khác mở được cả bản gốc và bản đã sửa trong profile sạch. [Kết quả chuyển máy qua Ubuntu offline](https://github.com/youngmin2k/Frame/actions/runs/49383170132)
+
 Mốc tiếp theo cho Linux là chạy bản thường trên cả Wayland và X11, kiểm tra file dialog, đường dẫn, codec, clipboard và lưu khi tắt ứng dụng. Có thể thử gói cục bộ với MIME `.frame` sau bước này. Trước khi phân phối cần xác định cách ký gói, xác minh nguồn cập nhật theo kiến trúc và xử lý rollback. Giữ updater Windows tách riêng.
 
 | Phần | Windows | Cần kiểm tra trước khi chuyển |

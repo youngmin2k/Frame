@@ -16,7 +16,7 @@ Mục tiêu là mở board lớn nhanh hơn, chuyển tab và đóng media mà k
 | R6 | F23–F26 | Lưu đặc trưng ảnh và cập nhật chỉ mục Library | Đã kiểm tra đến 50.000 thẻ và giới hạn giải mã trên Windows |
 | R7 | F27–F28 | Đánh giá tìm ảnh theo nội dung và model tùy chọn | [Đã đo 50.000 vector và thử so khớp toàn ảnh, theo vùng trên Flowers, The Met và motif ArtMiner. Các ứng viên còn dưới chuẩn chất lượng. Còn 12 lượt chấm ẩn tên cần người đánh giá](visual-evaluation.md) |
 | R8 | F11, F30 | PureRef và các giới hạn tài nguyên | Đã thử các ngưỡng và hai model ở 32 MP. Đã đối chiếu mẫu Legacy và 2.1. Crop chữ nhật và xoay giữ đúng pixel. Nhóm lồng và liên kết ngoài có hướng dẫn chuyển đổi |
-| R9 | F15, F20, F29 | Kiểm tra tích hợp, máy khác và nền tảng | Đã thử chuyển file hai chiều với Ubuntu, Windows VM 4 vCPU, hai màn hình 100% và 150% DPI, SMB loopback, tháo VHDX NTFS cả khi đang ghi và khi đã đóng gói xong, và lưu board trong Dropbox trên một máy. Còn thử ổ rời vật lý, GPU tích hợp và đồng bộ cloud giữa hai máy |
+| R9 | F15, F20, F29 | Kiểm tra tích hợp, máy khác và nền tảng | Đã thử chuyển file Windows → Ubuntu offline → Windows, Windows VM 4 vCPU, hai màn hình 100% và 150% DPI, SMB loopback, tháo VHDX NTFS ở hai mốc lưu và Dropbox trên một máy. Có quy trình kiểm tra NTFS USB. Còn thử ổ rời vật lý, GPU tích hợp và đồng bộ cloud giữa hai máy |
 
 Làm R1 trước các thay đổi đường mở và lưu. R2 và R3 đo riêng trên cùng máy. R4 và R5 có thể tiếp tục trong lúc chờ dữ liệu bên ngoài. R6 cung cấp chỉ mục cho R7. Tìm mẫu hợp lệ cho R7–R8 và kiểm kê thiết bị R9 từ sớm. Khi một ca thiếu điều kiện, tiếp tục các ca độc lập.
 

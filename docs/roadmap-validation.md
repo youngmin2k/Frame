@@ -281,6 +281,8 @@ Chạy lại tại `0995b36` sau bản sửa revision cho Dropbox. Máy Windows 
 
 Đã kiểm tra di chuyển ảnh, Undo, Redo, lưu và mở lại trên Linux với Xvfb. Crop, nhóm và Section được đưa vào dữ liệu khi lưu bằng kịch bản, không thao tác chuột. Máy Windows thứ hai kiểm tra cả hai gói gồm lật PDF, phát video, loop, note, OBJ, vật liệu, ảnh trùng, nguồn liên kết và các thay đổi sau chỉnh sửa. Xem [giới hạn phép thử](platform-study.md).
 
+Ở `f1a33cf`, Ubuntu nhận gói Windows có SHA-256 `5029435b9592aa0a4c9cbda51d4f6fce4c7e0fc405ce26ffe6a3145b91811db3`, rồi biên dịch và chạy bài thử trong không gian mạng riêng chỉ có loopback và không có tuyến mặc định IPv4 hoặc IPv6. WebKitGTK mở và chỉnh board, thực hiện Undo và Redo, lưu và mở lại gói tám thẻ có SHA-256 `c5accd4e5ce8689f0b94dc532dafeecd0336eac8690316c63f8b6b8580aba9a8`. SHA-256 board gốc, SHA-256 từng tài nguyên và thứ tự nguồn thẻ đều khớp khi đối chiếu. Runner Windows riêng mở cả bản gốc sáu thẻ và bản Ubuntu đã sửa tám thẻ trong profile sạch. Cả hai gói nhận có đúng SHA-256 và đủ bảy tài nguyên. [Kết quả Windows → Ubuntu offline → Windows](https://github.com/youngmin2k/Frame/actions/runs/49383170132)
+
 ### Các lượt đối chứng trên một máy
 
 - Bốn tiến trình độc lập trên một máy Windows, WebView2 158, chạy các vai trò `send`, `recipient`, `edit`, `return` trong `scripts/bench/exchange.py`. Gói 13.015.269 byte mở đủ 6 thẻ, lưu bản sao 13.015.914 byte và mở lại đủ 8 thẻ. Ảnh di chuyển từ x = 20 đến 62, Undo và Redo đúng, giữ crop 75%, hai note tiếng Việt chung nhóm và màu nền trong Section thu gọn. So SHA-256 cho bảy tài nguyên và từng đường dẫn theo thứ tự thẻ. Đã đối chiếu PDF, loop, note video, OBJ, MTL, texture, tên ảnh trùng và URL gốc. Đây là đối chứng cục bộ cho quy trình chuyển máy.
