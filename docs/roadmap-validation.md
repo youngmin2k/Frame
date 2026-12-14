@@ -54,13 +54,13 @@ Kiểm tra lại trên máy chạy bài 8 giờ. Đã xác minh bản chia sẻ 
 | Hai màn hình khác DPI | Hai màn hình 1920 × 1080 cùng 96 DPI | Chuyển cửa sổ thử giữa 100% và 150% khi đang ghim. Kiểm tra crop, eyedropper, menu và vị trí Open/Save ở cả hai chiều |
 | Ổ rời | Windows báo C và D là ổ cố định | Dùng ổ thử riêng, kiểm tra nguồn mất và nối lại, Library, lưu bản sao và SHA-256 trước/sau |
 | Đồng bộ hai máy | Runner chuyển tệp tĩnh. Chưa có thư mục cloud thử chung có thể chỉnh sửa từ hai máy | Cùng mở một bản tổng hợp, sửa cả hai, chờ đồng bộ, kiểm tra cảnh báo, lịch sử và lưu riêng khi có xung đột |
-| Bộ gõ và điều khiển Windows | Đã thử sự kiện IME mô phỏng, nhập Unicode, phím Ctrl+Alt+F9 qua Windows, thông điệp khay Win32 và hộp thoại thật | Kiểm tra Telex thật, website ngoài, phím thoát khi ứng dụng khác có focus và nhấp biểu tượng khay |
+| Bộ gõ và điều khiển Windows | Đã thử sự kiện IME mô phỏng, nhập Unicode, Ctrl+Alt+F9 từ tiến trình khác, thông điệp khay Win32 và hộp thoại thật | Kiểm tra Telex thật, website ngoài và nhấp biểu tượng khay |
 
 ### R5 · Window opacity ngày 14/12/2026
 
 - Đối chiếu [Checkbox](https://supply.family/ui/components/checkbox.md) và [Toaster](https://supply.family/ui/components/toaster.md) với ví dụ trực tiếp của Supply UI. Bản trước bị quy tắc grid của dialog đẩy nhãn xuống dưới. Dùng nhãn `ui-check`, liên kết hướng dẫn thoát với checkbox. Trên cửa sổ 1120 × 760, kiểm tra trực quan checkbox cùng hàng chữ và nhấp được vào nhãn.
 - Trên bản Windows x64 có SHA-256 `7F4B2A9DC5DF99A706110D0BDCBDD4A0905062475948B4B6B354CBB2D757FA93`, Ctrl+K → Window opacity → 65% → Click through to other apps → Apply. Xác nhận cửa sổ bán trong suốt và thông báo bật. Gửi Ctrl+Alt+F9 qua Windows, xác nhận cửa sổ đục trở lại, thông báo tắt 100% và mở được Ctrl+K. Đã sửa trường hợp thông báo bật còn hiển thị sau khi thoát. 76 kiểm thử JS qua, gồm hồi quy kiểm tra trạng thái khi mở lại.
-- Cửa sổ thứ hai bị thu nhỏ và công cụ báo có thao tác của người dùng khi kích hoạt, nên chưa xác minh phím thoát từ ứng dụng khác. Công cụ không liệt kê khay hệ thống. Gửi thông điệp Win32 tới handler khay ở lượt trước chỉ kiểm tra được xử lý bên trong.
+- Lượt kiểm tra thứ hai dùng hai tiến trình Frame với board trống. Đặt cửa sổ chính ở 50%, bật xuyên chuột, chuyển focus sang cửa sổ phụ rồi gửi Ctrl+Alt+F9 tới cửa sổ phụ. Xác nhận cửa sổ chính hết trong suốt sau khi đóng cửa sổ phụ, trước khi gửi thêm lệnh tới cửa sổ chính. Công cụ không liệt kê khay hệ thống. Gửi thông điệp Win32 tới handler khay ở lượt trước chỉ kiểm tra được xử lý bên trong.
 - Ô Ctrl+K nhận đủ văn bản Unicode “Phối cảnh ánh sáng – đường phố”. Có tiến trình UniKeyNT nhưng hai phím d riêng cho ra dd. Chưa xác định chế độ gõ hoặc mức hỗ trợ của công cụ nhập phím. Không đổi cấu hình bàn phím người dùng.
 
 ## R8 · Đối chiếu PureRef
