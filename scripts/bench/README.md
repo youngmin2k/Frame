@@ -8,6 +8,18 @@ To reproduce locally, build the UI first. Run `python -B scripts/bench/exchange.
 
 ## Local tests
 
+### Playback during a Blender render
+
+On Windows with one NVIDIA GPU, OptiX, Blender 5.2, `nvidia-smi` and the normal benchmark dependencies, run
+
+```powershell
+python -B scripts/bench/render_load.py --blender 'C:\Program Files\Blender Foundation\Blender 5.2\blender.exe' --cycles 4
+```
+
+Run `npm run build:ui` first. Keep the benchmark visible and allow about five minutes. This explicitly starts a background Blender process with factory settings, the default cube, a ground plane and 32 samples at 1280 × 720. Each render pauses for 200 ms before the next one. The script does not open an existing project or write rendered images. Each pair uses the same synthetic board and verifies its digest. Order is 1080p alone, 1080p with Blender, 4K with Blender, 4K alone. Each phase starts a fresh Frame process. The same private WebView2 profile is reused.
+
+Use `comparison.jsonl` for the four phase totals and `events.jsonl` for individual cycles. System GPU and VRAM samples include other processes. The count of completed renders covers each playback test session, including hover, seek, pause, loop and cleanup checks. Short runs exercise contention and cannot replace the 8-hour soak.
+
 The video soak report groups playback measurements by system GPU usage during the preceding idle period. It takes the median of available samples 30–45 seconds after closing the previous board, before starting the next one. The first cycle and cycles without a matching sample are counted as unmatched. Older recordings without GPU measurements or wall-clock timestamps return no breakdown. These exploratory bands (below 30%, 30% to below 60%, 60% and above) describe concurrent system load. They cannot identify the program using the GPU or explain why a frame dropped.
 
 Run `python -B scripts/bench/run.py --cases 100 --limits --timeout 360` for the separate resource checks. Allow at least 2 GiB for WebView2. The real exporter encodes six PNG blobs and checks output dimensions before the file dialog. The Pinterest test substitutes local photos and a simulated feed for the network, then exercises actual section creation, late cancellation, retry and undo. These tests do not contact Pinterest.

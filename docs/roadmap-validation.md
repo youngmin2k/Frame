@@ -31,13 +31,26 @@ Trung vị private MiB đo cùng giai đoạn nghỉ theo giờ là 809,35 / 823
 
 Trong bốn giờ cuối, trung vị mỗi giờ của cả cây tiến trình dao động 9,35 MiB. Trung vị từng 10 phút của renderer nằm trong 315,74–318,54 MiB. Không thấy mức tăng liên tục ở nửa sau. Dữ liệu chưa loại trừ rò rỉ nhỏ hoặc phân biệt hoàn toàn cache với bộ nhớ chưa được giải phóng.
 
+## R9 · Phát video đồng thời với Blender
+
+Ngày 14/12/2026, `render-w7hbrcss` trên mã ứng dụng tại `90d007b`, Windows x64, i7-14700KF, RTX 4070 SUPER, WebView2 158. Chạy [render_load.py](../scripts/bench/README.md#playback-during-a-blender-render) với Blender 5.2.2 LTS, Cycles OptiX 1280 × 720, 32 mẫu, nghỉ 200 ms giữa hai ảnh. Dùng cùng board theo SHA-256 trong mỗi cặp, bốn chu kỳ mỗi lượt, đổi thứ tự đối chứng ở 4K. Không mở dự án cá nhân.
+
+| Phép thử | Số ảnh render xong | GPU toàn máy p95 | Khởi động nhóm trung vị / tối đa (ms) | Khung rơi lúc mở | Khung rơi khi phát | Đỉnh private Frame (MiB) |
+|---|---:|---:|---:|---:|---:|---:|
+| 16 × 1080p | 0 | 33% | 678,90 / 715,3 | 28/1.149 | 5/4.820 | 1.222,8 |
+| 16 × 1080p cùng Blender | 100 | 95% | 694,85 / 724,0 | 34/1.148 | 3/4.839 | 1.163,4 |
+| 4 × 4K cùng Blender | 86 | 95% | 137,85 / 139,3 | 2/149 | 7/1.238 | 1.183,8 |
+| 4 × 4K | 0 | 12% | 125,70 / 143,9 | 5/138 | 3/1.238 | 1.208,5 |
+
+Đã kiểm tra 160 lượt hover, mute, pause, tua và quay lại đầu loop. Cả 16 lần đóng board đều trả bộ đếm media, nguồn đã giải mã và hàng đợi về nền. Khi thêm Blender, trung vị mở nhóm tăng khoảng 16 ms ở 1080p và 12 ms ở 4K. Đây là phép thử ngắn, tải theo đợt và không đại diện cho mọi dự án Blender. Chưa lặp 8 giờ với cùng cảnh render.
+
 ## R9 · Các phép thử còn phụ thuộc thiết bị
 
 Kiểm tra lại trên máy chạy bài 8 giờ. Đã xác minh bản chia sẻ trên hai máy ảo Windows độc lập và một máy ảo Ubuntu. Các trường hợp dưới đây vẫn mở.
 
 | Trường hợp | Điều kiện hiện có | Phép thử tiếp theo |
 |---|---|---|
-| Máy yếu và ứng dụng đồ họa | RTX 4070 SUPER. Có quan sát tải GPU thay đổi, chưa có đối chứng với cùng cảnh render | Lặp bài 16 video và 4 video 4K trên máy dùng GPU tích hợp. Trên từng máy, đo riêng khi rảnh và khi render cùng một cảnh cố định |
+| Máy yếu và ứng dụng đồ họa | Đã đối chứng cùng cảnh Blender trên RTX 4070 SUPER | Lặp bài 16 video và 4 video 4K trên máy dùng GPU tích hợp với bộ render phù hợp |
 | Hai màn hình khác DPI | Hai màn hình 1920 × 1080 cùng 96 DPI | Chuyển cửa sổ thử giữa 100% và 150% khi đang ghim. Kiểm tra crop, eyedropper, menu và vị trí Open/Save ở cả hai chiều |
 | Ổ rời | Windows báo C và D là ổ cố định | Dùng ổ thử riêng, kiểm tra nguồn mất và nối lại, Library, lưu bản sao và SHA-256 trước/sau |
 | Đồng bộ hai máy | Runner chuyển tệp tĩnh. Chưa có thư mục cloud thử chung có thể chỉnh sửa từ hai máy | Cùng mở một bản tổng hợp, sửa cả hai, chờ đồng bộ, kiểm tra cảnh báo, lịch sử và lưu riêng khi có xung đột |
