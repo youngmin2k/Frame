@@ -23,7 +23,12 @@ function setupWindowOverlay(dialog, api, notify) {
     queue = queue.catch(() => {}).then(() => api.setOverlay(value, through));
     return queue;
   };
-  api.onOverlayReset?.(() => { opacity = 100; active = false; });
+  api.onOverlayReset?.(() => {
+    const wasActive = active;
+    opacity = 100;
+    active = false;
+    if (wasActive) notify('Click-through off · Opacity 100%', 2200);
+  });
   alpha.addEventListener('input', () => {
     output.value = alpha.value + '%';
     set(alpha.valueAsNumber, false).catch(error => notify(String(error)));

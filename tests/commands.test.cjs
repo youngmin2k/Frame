@@ -6,6 +6,36 @@ const test = require('node:test');
 const { runInNewContext } = require('node:vm');
 const code = ['board-search.js', 'commands.js', 'canvas-view.js'].map(f => readFileSync(join(__dirname, '..', f), 'utf8')).join('\n');
 const { matchCommands, canUseWhenLocked } = runInNewContext(code + '\n;({ matchCommands, canUseWhenLocked })');
+
+test('native click-through exit clears the active hint and restores 100% opacity', async () => {
+  const setup = runInNewContext(code + '\n;setupWindowOverlay');
+  const element = () => ({ addEventListener(key, handler) { this[key] = handler; } });
+  const pass = element(), range = element(), apply = element(), output = {};
+  const fields = { 'input[type=checkbox]': pass, 'input[type=range]': range,
+    '#overlay-apply': apply, '#overlay-reset': element(), output };
+  const dialog = { ...element(), querySelector: key => fields[key], showModal() {}, close() {} };
+  let exit;
+  const calls = [], hints = [];
+  const overlay = setup(dialog, {
+    setOverlay: async (...args) => calls.push(args),
+    onOverlayReset: handler => { exit = handler; },
+  }, hint => hints.push(hint));
+  overlay.open();
+  pass.checked = true;
+  range.valueAsNumber = 65;
+  await apply.click();
+  assert.deepEqual(calls, [[65, true]]);
+  assert.equal(overlay.active, true);
+  assert.match(hints.at(-1), /Ctrl\+Alt\+F9/);
+  exit();
+  assert.equal(overlay.active, false);
+  assert.match(hints.at(-1), /Click-through off/);
+  exit();
+  assert.equal(hints.length, 2);
+  overlay.open();
+  assert.equal(output.value, '100%');
+  assert.equal(pass.checked, false);
+});
 test('commands match Vietnamese names, alternative terms and reassigned shortcuts', () => {
   const entries = [
     { action:'view-1', name:'Đèn trên đường' },

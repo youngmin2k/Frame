@@ -370,8 +370,8 @@
   <dialog id="window-overlay" class="ui-dialog board-tools" aria-labelledby="overlay-title">
     <header><h2 id="overlay-title">Window opacity</h2><output class="ui-mono" for="overlay-alpha">100%</output></header>
     <input class="ui-range" type="range" id="overlay-alpha" min="30" max="100" step="5" value="100" aria-label="Window opacity">
-    <label class="ui-row ui-gap-2"><input type="checkbox" class="ui-checkbox" id="overlay-pass">Click through to other apps</label>
-    <p class="ui-small ui-muted">Press <kbd class="ui-kbd">Ctrl Alt F9</kbd> or click Frame in the Windows tray to exit click-through and restore full opacity.</p>
+    <label class="ui-check"><input type="checkbox" class="ui-checkbox" id="overlay-pass" aria-describedby="overlay-exit"><span>Click through to other apps</span></label>
+    <p class="ui-small ui-muted" id="overlay-exit">Press <kbd class="ui-kbd">Ctrl+Alt+F9</kbd> or click Frame in the Windows tray to exit click-through and restore full opacity.</p>
     <div class="ui-dialog-footer">
       <button class="ui-btn ui-btn--sm ui-btn--default" type="button" id="overlay-reset">Reset</button>
       <button class="ui-btn ui-btn--sm ui-btn--primary" type="button" id="overlay-apply">Apply</button>
