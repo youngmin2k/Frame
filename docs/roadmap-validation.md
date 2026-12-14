@@ -362,6 +362,21 @@ Lặp bộ 10.000 JPEG trên i7-14700KF, mỗi cấu hình ba lượt với prof
 - Giảm 52,8% trung vị Fit All. Mốc ảnh nguyên bản đầu tiên trong scene đầy đủ ở cả ba cấu hình vẫn khoảng 2,8 giây. Cả 9 lượt kiểm tra 10.000 SHA-256, từ chối Save/Save As khi đang mở một phần, kiểm tra hit target sau pan/zoom và trả đúng kích thước JPEG nguồn khi chọn để zoom vào.
 - Đường RGB giữ cùng giá trị RGBA của tile 32 × 32 so với bộ lọc cũ. Đối chiếu ảnh cạnh lẻ, ảnh đúng kích thước tile và ảnh có chiều rộng lớn. Giữ kiểm tra ICC, giới hạn ảnh và đường giải mã gốc. Bản thử với giải mã JPEG thu nhỏ ngay trong decoder cho sai số trung bình 18,25 trên thang RGB 255 ở nhóm ảnh mẫu 320 × 180, nên loại.
 - Với bốn luồng CPU, canvas hiện nhưng thiếu focus chạy hai lô JPEG nhỏ. Canvas có focus được chạy tối đa ba. Khi đang kéo hay zoom, ngưỡng khởi động lại là một lô. Kiểm thử JS cũng kiểm tra canvas ẩn, ưu tiên tác vụ và tác vụ thường không dùng hạn mức JPEG.
+- Ở `0904b2f`, `--cases mixed 5000 --quality` xác minh SHA-256 của 5.128 tài nguyên và đối chiếu pixel PNG gốc, crop, blend, exposure, palette, ICC sRGB và snapshot video. `--cases 10000 --lifetime-cycles 3` hủy đủ 8 lô JPEG mỗi lần đóng board. Số tác vụ đang chạy và bitmap trở về 0 sau cả ba lần. Đã kiểm tra trực tiếp cửa sổ Frame với board tổng hợp 10.000 ảnh trong profile riêng, giữ bản xem thử mở.
+- Bỏ giới hạn affinity và chạy ba lượt trên chính máy 28 luồng. Fit All đủ pixel lần lượt 989,5 / 956,1 / 988,2 ms với 8 lô native. Qua kiểm tra đủ 10.000 SHA-256 mỗi lượt và không có lệnh ghi sớm. Qua 140 kiểm thử Rust mặc định và 77 JavaScript.
+
+### Đo lại trên runner Windows 4 vCPU
+
+Tại `0904b2f`, runner dùng AMD EPYC 9V74, 4 vCPU, 16 GiB RAM, Hyper-V Video và WebView2 158. Chạy cùng quy trình ba lượt cho mỗi cỡ board. Các cột thời gian ghi theo trung vị / chậm nhất, đơn vị ms. [Workflow và log số đo](https://github.com/youngmin2k/Frame/actions/runs/49410981492)
+
+| JPEG | Lớp xem trước | Ảnh đầu trong scene đầy đủ | Ảnh đầu khi mở lại | Fit All đủ pixel | Đỉnh private MiB |
+|---|---|---|---|---|---:|
+| 1.000 | Không dùng | 292 / 292 | 176 / 181 | Không đo đủ pixel | 208,1 |
+| 5.000 | 116 / 121 | 1.369 / 1.560 | 770 / 786 | 3.777 / 3.781 | 371,2 |
+| 10.000 | 141 / 142 | 2.305 / 2.320 | 1.403 / 1.408 | 4.485 / 4.541 | 588,1 |
+
+- Ở 10.000 ảnh, Frame thiếu focus và chạy hai lô đồng thời trong cả ba lượt. Pan và zoom p95 ở Fit All tối đa 16,7 ms. Ba lần gọi Save sớm đều có 0 lệnh ghi, và đối chiếu SHA-256 của 48.000 ảnh ở cả 9 lượt đều khớp.
+- Trung vị Fit All 10.000 ảnh trong hai đợt VM lần lượt là 11,36 và 4,49 giây. Đỉnh private bytes tương ứng 463,2 và 588,1 MiB. CPU của hai runner khác nhau. Phép đối chứng có giới hạn affinity ở trên dùng cùng CPU để đo tác động của thay đổi. Runner mới vẫn trên mốc 2 giây và dùng adapter hiển thị ảo.
 
 ### Sau điều chỉnh Fit All
 

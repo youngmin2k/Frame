@@ -10,7 +10,7 @@ Mục tiêu là mở board lớn nhanh hơn, chuyển tab và đóng media mà k
 |---|---|---|---|
 | R1 | F01–F07, F21–F22 | Bảo vệ dữ liệu qua nhiều cửa sổ, phiên và phiên bản | [Đã kiểm tra trên Windows](roadmap-validation.md) |
 | R2 | F12, F14–F15 | Vòng đời video, bộ nhớ và hủy tác vụ | Đã đo 60 phút và 8 giờ. p95 khởi động 16 video trong 494 chu kỳ là 937 ms. Còn rơi khung khi GPU bận |
-| R3 | F02, F13 | Mở board lớn và hiển thị ảnh đầu | Đạt trên máy Windows thử nghiệm, Fit All 10.000 ảnh tối đa 1,77 giây sau tối ưu |
+| R3 | F02, F13 | Mở board lớn và hiển thị ảnh đầu | Fit All 10.000 ảnh tối đa 0,99 giây trên máy thử 28 luồng và 4,54 giây trên runner 4 vCPU. Qua đối chiếu ảnh gốc và chặn ghi khi board đang mở một phần |
 | R4 | F08–F10 | Chia sẻ offline, đóng gói và sửa nguồn | Đã chuyển bản chia sẻ giữa hai runner Windows riêng và Ubuntu |
 | R5 | F03, F16–F22 | Tách renderer và kiểm tra thao tác trên Windows | Đã tách bốn nhóm hành vi, qua kiểm tra DPI, hộp thoại, khay và nhập Telex bằng OpenKey |
 | R6 | F23–F26 | Lưu đặc trưng ảnh và cập nhật chỉ mục Library | Đã kiểm tra đến 50.000 thẻ và giới hạn giải mã trên Windows |

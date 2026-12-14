@@ -1,5 +1,18 @@
 # R7 · Đánh giá tìm ảnh trên máy
 
+## Chấm lại bằng nhóm ảnh gần truy vấn
+
+Ngày 15/12/2026, dùng lại MobileNetV2-12 đã khóa SHA-256 và hai gallery Flowers 250/250, The Met 90/90. Thử giới hạn 32 ứng viên gần nhất theo cosine. Với mỗi ứng viên, giữ 75% khoảng cách tới truy vấn và cộng 25% khoảng cách trung bình tới bốn ảnh đứng đầu. Bỏ chính ứng viên khỏi trung bình để tránh tự tăng điểm. Khi giả lập gallery thiếu chủ đề đúng, bỏ chủ đề đó trước khi lập lại cả hai danh sách. Chốt ngưỡng trên tập hiệu chỉnh và giữ kết quả tìm theo màu đã qua lọc ở đầu như lượt đối chứng.
+
+| Tập đánh giá | Xếp hạng | P@10 trước ngưỡng model | Có ảnh cùng chủ đề | Gợi ý sai khi chủ đề vắng mặt | Tìm lại crop |
+|---|---|---:|---:|---:|---:|
+| Flowers | Cosine | 68,00% | 73/250 | 19/250 | 245/250 |
+| Flowers | Chấm lại theo nhóm gần | 68,92% | 58/250 | 17/250 | 225/250 |
+| The Met | Cosine | 50,89% | 8/90 | 4/90 | 70/90 |
+| The Met | Chấm lại theo nhóm gần | 50,44% | 6/90 | 4/90 | 59/90 |
+
+Cả hai phương án giữ đủ bản sao và ảnh đổi màu. Chấm lại theo nhóm gần làm giảm tỷ lệ tìm được ảnh cùng chủ đề và ảnh crop trên cả hai tập. Kết quả dưới ngưỡng tích hợp, bài chấm độ hữu ích bởi artist vẫn đang chờ. [Nguồn Flowers](https://www.tensorflow.org/datasets/catalog/tf_flowers) · [Danh mục The Met](https://huggingface.co/datasets/metmuseum/openaccess/tree/c65f8d6041aea7b3bc767a54d93772c3c6a365f6)
+
 ## Chuẩn hóa khoảng cách theo lân cận
 
 Ngày 15/12/2026, dùng lại MobileNetV2-12 đã khóa SHA-256, cùng gallery hiệu chỉnh và đánh giá của Flowers và The Met. Với mỗi ảnh, lấy khoảng cách cosine tới kết quả gần thứ bảy làm bán kính. Thử chia khoảng cách cho bán kính truy vấn, hoặc cho trung bình nhân của bán kính truy vấn và bán kính ứng viên. Khi chính ảnh truy vấn nằm trong gallery, bỏ nó khỏi phép tính bán kính. Khi mô phỏng gallery thiếu chủ đề đúng, tính lại cả hai bán kính chỉ từ ảnh còn hiện diện. Vẫn hiệu chỉnh ở 5% gợi ý sai trên tập riêng và giữ kết quả tìm theo màu đã qua lọc ở đầu. [Lệnh chạy](../scripts/bench/README.md#pooled-mobilenetv2-regions)
