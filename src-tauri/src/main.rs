@@ -18,6 +18,8 @@ mod epub_document;
 #[cfg(windows)]
 mod eyedropper;
 mod file_thumbnail;
+#[cfg(target_os = "linux")]
+mod local_media;
 mod media_session;
 mod model_assets;
 mod package_cache;
@@ -74,6 +76,8 @@ struct Runtime {
     file_thumbnails: file_thumbnail::FileThumbnails,
     video_posters: Arc<video_posters::VideoPosters>,
     player_origin: String,
+    #[cfg(target_os = "linux")]
+    local_media: Arc<local_media::LocalMedia>,
     profile: PathBuf,
     library: Arc<Mutex<library::Library>>,
     jobs: jobs::Jobs,
@@ -146,6 +150,12 @@ fn authorize(
     }
     if let Ok(mut paths) = state.allowed.lock() {
         paths.insert(path.to_path_buf());
+    }
+    #[cfg(target_os = "linux")]
+    if matches!(media.kind.as_str(), "audio" | "video")
+        && let Some(url) = state.local_media.url(&state.player_origin, path)
+    {
+        result["src"] = json!(url);
     }
     let ext = scene::extension(&media.path);
     if new_import && matches!(ext.as_str(), "tif" | "tiff") && paged_document::is_multipage_tiff(path) {
@@ -1561,7 +1571,9 @@ async fn frame_request(
     }
 }
 
-fn player_server() -> Result<String, String> {
+fn player_server(
+    #[cfg(target_os = "linux")] local_media: Arc<local_media::LocalMedia>,
+) -> Result<String, String> {
     let server = tiny_http::Server::http("127.0.0.1:0").map_err(err)?;
     let address = server
         .server_addr()
@@ -1569,6 +1581,11 @@ fn player_server() -> Result<String, String> {
         .ok_or("Could not open local player.")?;
     std::thread::spawn(move || {
         for request in server.incoming_requests() {
+            #[cfg(target_os = "linux")]
+            if request.url().starts_with("/local-media/") {
+                local_media.handle(request);
+                continue;
+            }
             let asset = match request.url().split('?').next() {
                 Some("/youtube.html") => Some((include_str!("../../youtube.html"), "text/html")),
                 Some("/youtube.js") => Some((include_str!("../../youtube.js"), "text/javascript")),
@@ -1662,7 +1679,13 @@ fn main() {
     let cache_path = package_cache.path().to_path_buf();
     let app = tauri::Builder::default()
         .setup(move |app| {
-            let origin = player_server().map_err(std::io::Error::other)?;
+            let allowed = package_cache::Allowed::default();
+            #[cfg(target_os = "linux")]
+            let local_media = Arc::new(local_media::LocalMedia::new(allowed.clone())?);
+            let origin = player_server(
+                #[cfg(target_os = "linux")]
+                local_media.clone(),
+            ).map_err(std::io::Error::other)?;
             let profile = app.path().app_local_data_dir()?;
             #[cfg(windows)]
             let installed_release = updater::install_history(&profile, previous_version.clone());
@@ -1678,12 +1701,14 @@ fn main() {
                 closing: false.into(),
                 recent: Mutex::new(recent),
                 partial_boards: Mutex::default(),
-                allowed: Default::default(),
+                allowed,
                 packages,
                 previews: Mutex::new(HashMap::new()),
                 file_thumbnails: file_thumbnail::FileThumbnails::default(),
                 video_posters: Arc::new(video_posters::VideoPosters::new(&profile)),
                 player_origin: origin,
+                #[cfg(target_os = "linux")]
+                local_media,
                 library: Arc::new(Mutex::new(library::Library::new(&profile))),
                 jobs: jobs::Jobs::default(),
                 profile,

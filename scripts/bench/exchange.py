@@ -26,6 +26,22 @@ EDIT = """
   }
   async function checkMedia(pdf, model, clip) {
     const media = clip.media;
+    let streamed = false;
+    if (navigator.platform.startsWith('Linux')) {
+      const url = new URL(clip.src);
+      check(url.protocol === 'http:' && url.hostname === '127.0.0.1', 'Linux media is not served on loopback');
+      const head = await fetch(url, {method: 'HEAD'});
+      const size = Number(head.headers.get('Content-Length'));
+      check(head.ok && size > 64 && head.headers.get('Accept-Ranges') === 'bytes', 'Media metadata response failed');
+      const response = await fetch(url, {headers: {Range: 'bytes=0-63'}});
+      check(response.status === 206 && response.headers.get('Content-Range') === 'bytes 0-63/' + size &&
+        (await response.arrayBuffer()).byteLength === 64, 'Media byte-range response failed');
+      const invalid = await fetch(url, {headers: {Range: 'bytes=' + size + '-'}});
+      check(invalid.status === 416, 'Out-of-range media request was accepted');
+      const rejected = await fetch(new URL('local-media/invalid/invalid', url.origin));
+      check(rejected.status === 404, 'Unauthorized media request was accepted');
+      streamed = true;
+    }
     check(media.muted && media.paused, 'Video must start muted and paused');
     setSelection([clip]);
     try {
@@ -45,7 +61,8 @@ EDIT = """
     await until(() => !media.paused, 'Video did not resume after seeking');
     seekVideo(clip, 95);
     await until(() => !media.seeking && media.currentTime < media.duration * .22, 'Video did not return to its loop start');
-    const video = {width: media.videoWidth, height: media.videoHeight, duration: media.duration, loop: rangeOf(clip)};
+    const video = {width: media.videoWidth, height: media.videoHeight, duration: media.duration,
+      loop: rangeOf(clip), streamed};
     setSelection([]);
     await until(() => media.paused, 'Video kept playing after deselection');
 
