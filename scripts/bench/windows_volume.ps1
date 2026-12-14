@@ -61,11 +61,12 @@ try {
     }
     Format-Volume -Partition $partition -FileSystem NTFS -NewFileSystemLabel 'Frame volume QA' -Confirm:$false
     $frameVolume = '{0}:\' -f $partition.DriveLetter
+    $frameFixture = New-Item -Path (Join-Path $frameVolume "Frame-Volume-QA-$frameId") -ItemType Directory
     Write-FrameMarker 'fixture-id'
-    [IO.File]::WriteAllText((Join-Path $frameVolume 'fixture-id'), $frameId)
-    $env:FRAME_TEST_VHD_QA = $frameWork.FullName
-    $env:FRAME_TEST_VHD_VOLUME = $frameVolume
-    $env:FRAME_TEST_VHD_PHASE = $Phase
+    [IO.File]::WriteAllText((Join-Path $frameFixture.FullName 'fixture-id'), $frameId)
+    $env:FRAME_TEST_VOLUME_QA = $frameWork.FullName
+    $env:FRAME_TEST_VOLUME_ROOT = $frameVolume
+    $env:FRAME_TEST_VOLUME_PHASE = $Phase
     $frameChild = Start-Process -FilePath (Get-Command cargo.exe).Source -ArgumentList @(
         'test', '--locked', '--manifest-path', 'src-tauri/Cargo.toml',
         'detached_vhd_preserves_board_and_recovers_edits', '--', '--ignored', '--nocapture'
@@ -97,7 +98,7 @@ try {
         if (Test-Path -LiteralPath $frameVolume) { throw 'The prior drive letter is already in use.' }
         Set-Partition -InputObject $connectedPartition -NewDriveLetter $partition.DriveLetter
     }
-    if ([IO.File]::ReadAllText((Join-Path $frameVolume 'fixture-id')) -cne $frameId) {
+    if ([IO.File]::ReadAllText((Join-Path $frameFixture.FullName 'fixture-id')) -cne $frameId) {
         throw 'The drive letter does not point to the test image.'
     }
     Write-FrameMarker 'volume-online'

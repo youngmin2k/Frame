@@ -258,39 +258,71 @@ fn disconnected_drive_preserves_board_and_recovers_edits() {
 #[test]
 #[ignore = "requires the disposable GitHub-hosted Windows VHD fixture"]
 fn detached_vhd_preserves_board_and_recovers_edits() {
-    fn wait_for(folder: &Path, name: &str) {
-        let deadline = Instant::now() + Duration::from_secs(75);
+    assert_eq!(
+        std::env::var("RUNNER_ENVIRONMENT").as_deref(),
+        Ok("github-hosted")
+    );
+    check_volume_interruption(Duration::from_secs(75));
+}
+
+#[test]
+#[ignore = "requires the dedicated NTFS USB fixture from windows_removable.ps1"]
+fn detached_usb_preserves_board_and_recovers_edits() {
+    assert_ne!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
+    check_volume_interruption(Duration::from_secs(180));
+}
+
+fn check_volume_interruption(timeout: Duration) {
+    use std::os::windows::fs::MetadataExt;
+    use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+
+    fn wait_for(folder: &Path, name: &str, timeout: Duration) {
+        let deadline = Instant::now() + timeout;
         while !folder.join(name).is_file() {
             assert!(Instant::now() < deadline, "host did not signal {name}");
             std::thread::sleep(Duration::from_millis(30));
         }
     }
 
-    assert_eq!(
-        std::env::var("RUNNER_ENVIRONMENT").as_deref(),
-        Ok("github-hosted")
-    );
-    let root = PathBuf::from(std::env::var_os("FRAME_TEST_VHD_QA").unwrap());
-    let volume = PathBuf::from(std::env::var_os("FRAME_TEST_VHD_VOLUME").unwrap());
-    let during_write = match std::env::var("FRAME_TEST_VHD_PHASE").unwrap().as_str() {
+    let root = PathBuf::from(std::env::var_os("FRAME_TEST_VOLUME_QA").unwrap());
+    let volume = PathBuf::from(std::env::var_os("FRAME_TEST_VOLUME_ROOT").unwrap());
+    let during_write = match std::env::var("FRAME_TEST_VOLUME_PHASE").unwrap().as_str() {
         "writing" => true,
         "staged" => false,
-        phase => panic!("unknown VHD interruption phase: {phase}"),
+        phase => panic!("unknown volume interruption phase: {phase}"),
     };
     assert!(root.is_absolute() && volume.is_absolute() && volume.parent().is_none());
-    let marker = fs::read(root.join("fixture-id")).unwrap();
-    assert_eq!(fs::read(volume.join("fixture-id")).unwrap(), marker);
+    let marker = fs::read_to_string(root.join("fixture-id")).unwrap();
+    let id = Uuid::parse_str(&marker).unwrap();
+    assert_eq!(marker, id.simple().to_string());
+    let fixture = volume.join(format!("Frame-Volume-QA-{marker}"));
+    let attributes = fs::symlink_metadata(&fixture).unwrap();
+    assert!(attributes.is_dir());
+    assert_eq!(
+        attributes.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0,
+        0,
+        "the volume fixture must be a real directory"
+    );
+    assert_eq!(
+        fs::read_to_string(fixture.join("fixture-id")).unwrap(),
+        marker
+    );
     let profile = root.join("profile");
-    let board = volume.join("board.frame");
-    assert!(!board.exists(), "the VHD must contain no existing board");
+    let board = fixture.join("board.frame");
     let (clip, image, originals) = test_media(&root);
-    let initial = drive_scene(&clip, &image, "original VHD board");
-    board_bundle::save(&board, initial.clone(), &originals).unwrap();
+    let initial = drive_scene(&clip, &image, "original volume QA board");
+    assert!(
+        matches!(
+            save(&profile, &board, None, initial.clone(), &originals).unwrap(),
+            Outcome::Saved(_, None)
+        ),
+        "the volume fixture must contain no existing board"
+    );
     let digest = Sha256::digest(fs::read(&board).unwrap());
     let revision_before = revision(&board).unwrap().unwrap();
 
     let mut library = Library::new(&profile);
-    library.set_root(&volume).unwrap();
+    library.set_root(&fixture).unwrap();
     library.scan().unwrap();
     assert_eq!(library.locate(&board, 2).unwrap().1, revision_before);
     let cache = PackageCache::default();
@@ -300,33 +332,33 @@ fn detached_vhd_preserves_board_and_recovers_edits() {
     edited["elements"][1]["path"] = json!(label);
     let allowed = use_extracted_assets(&mut edited, &directory);
     let draft = Recovery::new(&profile).unwrap();
-    draft.write(edited.clone(), "VHD draft", &allowed).unwrap();
+    draft.write(edited.clone(), "Volume QA draft", &allowed).unwrap();
     let pending = if during_write {
         let signals = root.clone();
         board_bundle::stage_test::after_first_asset(move |path| {
             let bytes = fs::metadata(path).unwrap().len();
             assert!(bytes > MEDIA.len() as u64);
-            println!("VHD partial ZIP contains {bytes} bytes before the second asset");
+            println!("Partial ZIP contains {bytes} bytes before the second asset");
             fs::write(
                 signals.join("pending-name"),
                 path.file_name().unwrap().to_str().unwrap(),
             )
             .unwrap();
             fs::write(signals.join("interruption-ready"), []).unwrap();
-            wait_for(&signals, "volume-offline");
+            wait_for(&signals, "volume-offline", timeout);
         });
         let interrupted = board_bundle::stage(&board, edited.clone(), &allowed, Some(&profile));
         let Err(error) = interrupted else {
             panic!("archive staging succeeded after the volume went offline");
         };
-        println!("VHD archive write failed before commit: {error}");
-        volume.join(fs::read_to_string(root.join("pending-name")).unwrap())
+        println!("Archive write failed before commit: {error}");
+        fixture.join(fs::read_to_string(root.join("pending-name")).unwrap())
     } else {
         let staged = board_bundle::stage(&board, edited.clone(), &allowed, Some(&profile)).unwrap();
-        let pending = volume.join(staged.path().file_name().unwrap());
+        let pending = fixture.join(staged.path().file_name().unwrap());
         assert!(pending.is_file());
         fs::write(root.join("interruption-ready"), []).unwrap();
-        wait_for(&root, "volume-offline");
+        wait_for(&root, "volume-offline", timeout);
         assert!(!matches!(
             commit(&profile, &board, ExpectedRevision::new(Some(&revision_before)), staged),
             Ok(Outcome::Saved(..))
@@ -358,21 +390,24 @@ fn detached_vhd_preserves_board_and_recovers_edits() {
         [&clip, &image],
     );
     fs::write(root.join("local-copy-ready"), []).unwrap();
-    wait_for(&root, "volume-online");
-    assert_eq!(fs::read(volume.join("fixture-id")).unwrap(), marker);
+    wait_for(&root, "volume-online", timeout);
+    assert_eq!(
+        fs::read_to_string(fixture.join("fixture-id")).unwrap(),
+        marker
+    );
     assert_eq!(Sha256::digest(fs::read(&board).unwrap()), digest);
     let staging_survived = pending.is_file();
     let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
-    println!("VHD original SHA-256 {hex}, staging file after reconnect: {staging_survived}");
+    println!("Original SHA-256 {hex}, staging file after reconnect: {staging_survived}");
     library.scan().unwrap();
     assert_eq!(library.locate(&board, 2).unwrap().1, revision_before);
     let revision_after =
         match save(&profile, &board, Some(&revision_before), edited, &allowed).unwrap() {
             Outcome::Saved(revision, None) => revision,
-            _ => panic!("VHD save after reconnect failed"),
+            _ => panic!("save after reconnect failed"),
         };
     assert!(!pending.exists(), "save retry left an abandoned staging file");
-    println!("VHD save retry removed abandoned staging: {staging_survived}");
+    println!("Save retry removed abandoned staging: {staging_survived}");
     library.scan().unwrap();
     assert_eq!(library.locate(&board, 2).unwrap().1, revision_after);
     let (saved, folder) = board_bundle::open(&board, &root).unwrap();

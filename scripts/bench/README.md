@@ -32,6 +32,16 @@ Run `cargo test --locked --manifest-path src-tauri/Cargo.toml disconnected_drive
 
 Dispatch **Frame Windows volume recovery QA** to exercise a separate NTFS volume. Two hosted runners use disposable VHDX images and disconnect them while writing the archive or after staging. The tests check that the original survives, Recovery can open and save a local copy while the volume is unavailable, and the next save after reconnecting removes the abandoned temporary archive. The logs record whether the image detached or the runner had to take it offline. Only each runner's own temporary image is attached, formatted and dismounted.
 
+For the physical check, use PowerShell 7.4 or newer and a spare empty NTFS USB drive with one data partition. Run the commands from the repository root with the normal Windows Rust toolchain. Replace `E` with the drive letter of the test device.
+
+```powershell
+npm run build:ui
+pwsh -File scripts/bench/windows_removable.ps1 -DriveLetter E -Phase writing
+pwsh -File scripts/bench/windows_removable.ps1 -DriveLetter E -Phase staged
+```
+
+Wait for the unplug prompt in each run. Leave the drive disconnected while Frame writes the Recovery copy to the local test profile. Reconnect the same drive to the same port and drive letter when prompted. The script checks that the disk disappeared, then verifies the original disk ID, volume ID and fixture marker after reconnection. It uses the same board, Recovery, Library and Versions assertions as the VHD workflow. It creates only a uniquely named test directory on the USB drive and removes it after a successful run. Local logs and the Recovery copy are saved in the printed temporary folder. If the test fails, keep the printed folder and the synthetic USB fixture for inspection.
+
 Run `python -B scripts/bench/windows_interactions.py --monitors` on a desktop with two active displays. The test moves a pinned synthetic board to each display and back, checks that Tauri's scale agrees with WebView2, and verifies selection and camera. The output reports whether each display used a distinct scale. It never changes the display settings. The same command also reruns the existing window capture and pinned dialog checks.
 
 Dispatch **Frame playback on a hosted Windows runner** for a second Windows environment. It runs four cycles each of 16 × 1080p and 4 × 4K with WebView2 defaults and again with hardware video decode disabled. Only the synthetic measurements and session logs are uploaded. The workflow reports the actual CPU and video adapter. A virtual display adapter can already be using software decode in the default run.
