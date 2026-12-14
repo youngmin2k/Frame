@@ -3994,7 +3994,9 @@ async function goToLibraryReference(entry) {
   try {
     const disk = await api.locateLibraryReference?.(entry);
     if (libraryBoardKey(boardPath) !== libraryBoardKey(entry.board) && !await openBoardPath(entry.board)) return false;
-    if (disk && disk !== diskRevision) throw Error('The open tab is a different version of this board.');
+    if (disk && disk !== diskRevision?.split('|', 1)[0]) {
+      throw Error('The open tab is a different version of this board.');
+    }
     const item = items.find(item => libraryPositions.matches(item, entry.index));
     if (!item) throw new Error('This reference has changed. Refresh the library and try again.');
     libraryDialog.close();

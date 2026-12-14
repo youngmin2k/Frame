@@ -13,6 +13,10 @@ use std::{
 mod staging;
 pub(crate) use staging::StagedArchive;
 
+#[path = "board_edit_revision.rs"]
+mod edit_revision;
+pub(crate) use edit_revision::{ExpectedRevision, opening_revision};
+
 #[cfg(windows)]
 fn file_info(
     file: &File,
@@ -139,7 +143,8 @@ pub fn save(
     data: Value,
     allowed: &HashSet<PathBuf>,
 ) -> Result<Outcome, String> {
-    if revision(target)?.as_deref() != expected {
+    let mut expected = ExpectedRevision::new(expected);
+    if !expected.check(target)? {
         return Ok(Outcome::Conflict);
     }
     let staged = board_bundle::stage(target, data, allowed, Some(profile))?;
@@ -161,15 +166,20 @@ pub fn save_share(
             return Err("A source changed while preparing the copy. Try sharing again.".into());
         }
     }
-    commit(profile, target, None, staged)
+    commit(profile, target, ExpectedRevision::new(None), staged)
 }
 
 fn commit(
     profile: &Path,
     target: &Path,
-    expected: Option<&str>,
-    staged: StagedArchive,
+    mut expected: ExpectedRevision<'_>,
+    mut staged: StagedArchive,
 ) -> Result<Outcome, String> {
+    let checksum = if staged.path().parent().is_some_and(edit_revision::is_sync_folder) {
+        Some(edit_revision::checksum(staged.as_file_mut()).map_err(err)?)
+    } else {
+        None
+    };
     // Serialize only the final check and replace across Frame processes for
     // this user. A profile lock leaves no sidecar files next to shared boards.
     fs::create_dir_all(profile).map_err(err)?;
@@ -188,16 +198,15 @@ fn commit(
     // Use the checked directory for replacement, even if a drive alias is
     // reassigned again while the history copy is being written.
     let target = &directory.join(target.file_name().ok_or("Invalid board path.")?);
-    if revision(target)?.as_deref() != expected {
+    if !expected.check(target)? {
         return Ok(Outcome::Conflict);
     }
     let mut warning = None;
-    if expected.is_none() {
-        if let Err(e) = staged.persist(target, false) {
-            if e.kind() == io::ErrorKind::AlreadyExists {
-                return Ok(Outcome::Conflict);
-            }
-            return Err(err(e));
+    let saved = if expected.is_new() {
+        match staged.persist(target, false) {
+            Ok(file) => file,
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Ok(Outcome::Conflict),
+            Err(e) => return Err(err(e)),
         }
     } else {
         // Windows may deny replacement while the old file has an open handle.
@@ -205,13 +214,18 @@ fn commit(
         warning = crate::versions::Versions::open(profile)
             .and_then(|mut history| history.capture(target, File::open(target).map_err(err)?))
             .err();
-        if revision(target)?.as_deref() != expected {
+        if !expected.check(target)? {
             return Ok(Outcome::Conflict);
         }
-        staged.persist(target, true).map_err(err)?;
+        staged.persist(target, true).map_err(err)?
+    };
+    let current = edit_revision::token(file_revision(&saved)?.0, checksum.as_deref());
+    drop(saved);
+    let mut verification = ExpectedRevision::new(Some(&current));
+    if !verification.check(target)? {
+        return Err("Could not verify the saved board. Save a copy.".into());
     }
-    let current = revision(target)?.ok_or("Could not verify the saved board. Save a copy.")?;
-    Ok(Outcome::Saved(current, warning))
+    Ok(Outcome::Saved(verification.confirmed_token().unwrap_or(current), warning))
 }
 
 #[cfg(test)]
@@ -280,7 +294,7 @@ mod tests {
         let outcomes = std::thread::scope(|s| {
             let threads = pending.map(|temp| {
                 let args = (root.path(), &path, &old);
-                s.spawn(move || commit(args.0, args.1, Some(args.2), temp).unwrap())
+                s.spawn(move || commit(args.0, args.1, ExpectedRevision::new(Some(args.2)), temp).unwrap())
             });
             threads.map(|t| t.join().unwrap())
         });
@@ -349,7 +363,7 @@ mod tests {
         let temp_path = staged.path().to_owned();
         fs::write(&path, b"external update").unwrap();
         assert!(matches!(
-            commit(root.path(), &path, old.as_deref(), staged).unwrap(),
+            commit(root.path(), &path, ExpectedRevision::new(old.as_deref()), staged).unwrap(),
             Outcome::Conflict
         ));
         assert!(!temp_path.exists());

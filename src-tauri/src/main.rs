@@ -316,14 +316,14 @@ async fn open_board(app: &AppHandle, state: &Runtime, path: PathBuf, payload: &V
     let allowed = state.allowed.clone();
     let (data, handle, revision) =
         tauri::async_runtime::spawn_blocking(move || {
-            let version = board_save::revision(&source)?.ok_or("Board not found.")?;
+            let version = board_save::opening_revision(&source)?;
             let (data, handle) = packages.open_with_preview(&source, &cache, allowed, preview)?;
-            let current = board_save::revision(&source);
-            if !matches!(current, Ok(Some(ref token)) if token == &version) {
+            let mut current = board_save::ExpectedRevision::new(Some(&version));
+            if !matches!(current.check(&source), Ok(true)) {
                 if let Some((id, _)) = handle { let _ = packages.release(id); }
                 return Err::<_, String>("The board changed while opening. Open it again.".into());
             }
-            Ok((data, handle, version))
+            Ok((data, handle, current.confirmed_token().unwrap_or(version)))
         })
             .await
             .map_err(err)??;

@@ -244,7 +244,7 @@ fn worker(root: &Path, name: &str) {
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(10));
     }
-    match commit(root, &target, expected.as_deref(), staged).unwrap() {
+    match commit(root, &target, ExpectedRevision::new(expected.as_deref()), staged).unwrap() {
         Outcome::Saved(_, None) => (),
         Outcome::Conflict => {
             assert!(matches!(

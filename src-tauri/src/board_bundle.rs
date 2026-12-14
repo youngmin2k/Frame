@@ -256,7 +256,7 @@ pub(crate) fn relink(
 
 #[cfg(test)]
 pub fn save(path: &Path, data: Value, allowed: &HashSet<PathBuf>) -> Result<(), String> {
-    stage(path, data, allowed, None)?.persist(path, true).map_err(err)
+    stage(path, data, allowed, None)?.persist(path, true).map(drop).map_err(err)
 }
 
 pub(crate) fn stage(
