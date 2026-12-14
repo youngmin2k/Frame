@@ -12,11 +12,11 @@ Mục tiêu là mở board lớn nhanh hơn, chuyển tab và đóng media mà k
 | R2 | F12, F14–F15 | Vòng đời video, bộ nhớ và hủy tác vụ | Đã đo 60 phút và 8 giờ. p95 khởi động 16 video trong 494 chu kỳ là 937 ms. Còn rơi khung khi GPU bận |
 | R3 | F02, F13 | Mở board lớn và hiển thị ảnh đầu | Đạt trên máy Windows thử nghiệm, Fit All 10.000 ảnh tối đa 1,77 giây sau tối ưu |
 | R4 | F08–F10 | Chia sẻ offline, đóng gói và sửa nguồn | Đã chuyển bản chia sẻ giữa hai runner Windows riêng và Ubuntu |
-| R5 | F03, F16–F22 | Tách renderer và kiểm tra thao tác trên Windows | Đã tách bốn nhóm hành vi, còn QA bộ gõ và thao tác hệ thống |
+| R5 | F03, F16–F22 | Tách renderer và kiểm tra thao tác trên Windows | Đã tách bốn nhóm hành vi, qua kiểm tra DPI, hộp thoại và khay. Còn kiểm chứng Telex trong phiên desktop có bộ gõ hoạt động |
 | R6 | F23–F26 | Lưu đặc trưng ảnh và cập nhật chỉ mục Library | Đã kiểm tra đến 50.000 thẻ và giới hạn giải mã trên Windows |
 | R7 | F27–F28 | Đánh giá tìm ảnh theo nội dung và model tùy chọn | [Đã đo 50.000 vector, đối chiếu 273 vùng motif do nhóm ArtMiner gán nhãn và chuẩn bị 12 lượt chấm ẩn tên. Model chưa đạt tiêu chí](visual-evaluation.md) |
 | R8 | F11, F30 | PureRef và các giới hạn tài nguyên | Đã thử các ngưỡng và hai model ở 32 MP. Đã đối chiếu mẫu Legacy và 2.1. Crop chữ nhật và xoay giữ đúng pixel. Nhóm lồng và liên kết ngoài có hướng dẫn chuyển đổi |
-| R9 | F15, F20, F29 | Kiểm tra tích hợp, máy khác và nền tảng | Đã chuyển file hai chiều với Ubuntu, thử WebView2 trên VM 4 vCPU và hai màn hình cùng DPI |
+| R9 | F15, F20, F29 | Kiểm tra tích hợp, máy khác và nền tảng | Đã chuyển file hai chiều với Ubuntu, thử WebView2 trên VM 4 vCPU, hai màn hình 100% và 150% DPI, SMB loopback và tháo VHDX NTFS. Còn thử ổ rời vật lý, GPU tích hợp và đồng bộ cloud giữa hai máy |
 
 Làm R1 trước các thay đổi đường mở và lưu. R2 và R3 đo riêng trên cùng máy. R4 và R5 có thể tiếp tục trong lúc chờ dữ liệu bên ngoài. R6 cung cấp chỉ mục cho R7. Tìm mẫu hợp lệ cho R7–R8 và kiểm kê thiết bị R9 từ sớm. Khi một ca thiếu điều kiện, tiếp tục các ca độc lập.
 

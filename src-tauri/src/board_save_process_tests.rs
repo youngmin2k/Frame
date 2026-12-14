@@ -301,10 +301,23 @@ fn competing_windows_and_interrupted_save() {
                 .unwrap()
         };
         let observer = Recovery::new(root).unwrap();
+        #[cfg(windows)]
+        let staging_count = || {
+            fs::read_dir(root)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name())
+                .filter(|name| {
+                    let name = name.to_string_lossy();
+                    name.starts_with(".frame-save-") && name.ends_with(".tmp")
+                })
+                .count()
+        };
         if overwrite {
             fs::copy(&source, &target).unwrap();
             assert_eq!(spawn("interrupted").wait().unwrap().code(), Some(17));
             assert_eq!(fs::read(&target).unwrap(), original);
+            #[cfg(windows)]
+            assert_eq!(staging_count(), 1, "interrupted worker left a staged archive");
             let drafts = observer.list().unwrap();
             assert_eq!(drafts.len(), 1);
             let id = Uuid::parse_str(drafts[0]["id"].as_str().unwrap()).unwrap();
@@ -324,10 +337,14 @@ fn competing_windows_and_interrupted_save() {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(observer.list().unwrap().is_empty());
+        #[cfg(windows)]
+        assert_eq!(staging_count(), 2, "only the active writers retain their stages");
         fs::write(root.join("go"), b"").unwrap();
         for child in &mut children {
             assert!(child.wait().unwrap().success());
         }
+        #[cfg(windows)]
+        assert_eq!(staging_count(), 0, "both stages cleared after the saves");
         let data = board_bundle::manifest(&target).unwrap().0;
         let winner = data["elements"][1]["path"].as_str().unwrap();
         let loser = match winner {
