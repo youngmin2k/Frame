@@ -236,7 +236,7 @@ def check(workspace, test_exe, role, session, evidence):
                 print(test.stdout, end="", flush=True)
                 test.check_returncode()
                 confirmed = "Verified winning board " if role == "host" else "Stale edit rejected and peer copy "
-                hydration = re.search(r"Verified on-demand cloud board ([0-9a-f]{64}) from " + other + r"\.", test.stdout)
+                hydration = re.search(r"Verified on-demand cloud board ([0-9a-f]{64}) from " + role + r"\.", test.stdout)
                 if ("test result: ok. 1 passed;" not in test.stdout or confirmed not in test.stdout
                         or hydration is None):
                     raise RuntimeError("The Windows conflict test did not run")
