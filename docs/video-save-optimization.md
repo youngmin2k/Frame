@@ -1,0 +1,47 @@
+# Frame · Tự tối ưu video khi lưu
+
+Ngày 15/12/2026 · Kế hoạch R10 · Windows x64, Rust và WebView2.
+
+Người dùng bấm **Save** hoặc **Save As**, sau đó gửi một tệp `.frame`. Frame tự phân tích nguồn, chọn cách đóng gói và kiểm tra đầu ra ở backend. Media cục bộ có thể mở offline trên máy nhận. Link web vẫn theo hành vi hiện có. Giao diện dùng luồng lưu hiện tại và phản hồi đang lưu khi cần. Mọi bước tối ưu chạy cục bộ. Nếu cần chỉnh phản hồi giao diện, đối chiếu thành phần trên Supply UI trước.
+
+## 1. Gộp nội dung và chuẩn bị tác vụ
+
+- Dùng đường ghi gói chung cho Save, Save As và bản chia sẻ. Giữ dữ liệu theo thẻ như tên, vị trí, crop, layer, nguồn, loop và note. Ảnh, video và audio cùng loại và định dạng có thể dùng chung payload khi SHA-256 khớp. Media có tệp phụ tiếp tục dùng logic đóng gói tương ứng.
+- So nhóm ứng viên theo loại, kích thước và định dạng trước khi đọc. Dùng revision nguồn kết hợp hash để kiểm tra file thay đổi khi đang đọc, tránh đọc đầy đủ hai lần khi đã có kết quả hợp lệ và xác nhận revision lại trước khi thay archive.
+- Tính dung lượng staging từ media thực tế sau gộp và quyết định nén. Báo kích thước file cuối từ gói đã ghi. Các phép đo đầu tiên tách chi phí đọc, hash, mã hóa, kiểm định, ghi ZIP và ghi Versions.
+
+## 2. Mã hóa cục bộ qua Rust
+
+- Rust điều phối hàng đợi phân tích, encoder, kiểm định và staging. Luồng thường ưu tiên chuẩn bị sau khi nhập media và khi canvas ít hoạt động. Khởi điểm thử một tác vụ nặng mỗi profile, rồi đo để quyết định hạn mức. Mã hóa đọc và ghi theo luồng. Renderer chỉ gọi lệnh lưu và nhận trạng thái.
+- Trên Windows thử bộ mã hóa hệ thống Media Foundation và một đường phần mềm để đối chiếu. Chọn H.264 MP4 8-bit SDR làm định dạng thử tương thích rộng. Quyết định encoder và cách phân phối theo kết quả chất lượng, hỗ trợ sạch offline, giấy phép và kích thước bộ cài. Các codec khác chỉ bật sau khi kiểm chứng người nhận phát được.
+- Giữ kích thước hiển thị, timestamp từng khung, thời lượng, số khung, tỉ lệ khung, rotation, màu, danh sách track và offset A/V. Copy track audio và các track tương thích. Ở đợt đầu, giữ nguyên nguồn khi gặp HDR, alpha, codec và metadata chưa xác minh được, hoặc khi remux làm mất track.
+- Dò khả năng giảm bitrate bằng mẫu có cảnh chuyển nhanh, chuyển cảnh, chữ, vùng tối và nét mảnh. Ưu tiên phương án có chất lượng cao nhất đạt cả ngưỡng dung lượng và chi phí. Nếu thiếu khả năng kiểm tra đầy đủ, giữ byte nguồn. Chỉ lưu một payload cho mỗi nội dung.
+- Cache theo hash nguồn, revision, encoder và phiên bản quy tắc chất lượng. Ghi dấu nhận diện đầu ra đã chấp nhận tương thích với gói hiện có. Kiểm tra nguồn thay đổi, Undo và các lần Save tiếp theo. Khi đóng board, đổi nguồn hoặc hủy, backend hủy tác vụ, dọn tệp tạm và bỏ kết quả trễ.
+- Save dùng kết quả đã xác minh hoặc tiếp tục trong đường lưu có thể hủy nếu thời gian còn hợp ngân sách đo được. Nếu encoder lỗi, quá tải hoặc kết quả chưa kịp kiểm định trong ngân sách, lưu payload gốc. Khi ghi lỗi hoặc hết đĩa, giữ archive trước đó và dữ liệu chưa lưu. Tận dụng optimistic concurrency, Versions, staging và recovery hiện có.
+
+## 3. Điều kiện chấp nhận video đã mã hóa
+
+Tối ưu tự động chỉ dùng kết quả khi **đạt tất cả** điều kiện dưới đây. Nếu yêu cầu nghiệp vụ là giữ từng pixel hoặc bitstream, chọn đường nguyên gốc. Ngưỡng số đo bên dưới là mốc bảo thủ để sàng lọc ứng viên trong QA và sẽ được đối chiếu với kết quả A/B trước khi chốt luật sản phẩm.
+
+| Điều kiện | Cách xác minh |
+|---|---|
+| Có lợi về dung lượng | Payload nhỏ hơn ít nhất 15% ở mốc thử. Báo chênh lệch byte tuyệt đối để thấy tác động thực trên cả board. |
+| Giữ hình học và timeline | So kích thước hiển thị, số frame, timestamp tương đối từng frame, thời lượng, SAR, rotation, range và metadata màu. Chấp nhận sai số timestamp do timebase mới tối đa một tick của container đích với số frame và thứ tự giữ nguyên. Kiểm tra chuỗi VFR bằng timestamp thay vì FPS trung bình. |
+| Giữ track và âm thanh | So danh sách track, ngôn ngữ, offset A/V và nội dung packet audio khi copy. So qua hết frame và kiểm lỗi giải mã. |
+| Chất lượng toàn video | Mốc thử VMAF trung bình ≥97, p05 ≥95, khung xấu nhất ≥90 và SSIM kênh sáng p05 ≥0,990 ở độ phân giải gốc. Căn theo timestamp trước khi so. Ghi rõ nếu VMAF phải đo ở phiên bản thu nhỏ. SSIM và đối chiếu khung vẫn ở kích thước nguồn. p05 là mốc mà 95% khung đạt bằng hoặc cao hơn. |
+| Chi tiết người dùng cần soi | So A/B giấu tên ở 100% và 200%, tại thời gian thực và từng khung. Kiểm tra vùng chữ nhỏ, line art, hạt, chuyển động nhanh và gradient tối. Xuất ảnh crop 1:1 và xem khung có chỉ số xấu nhất. Nếu mép chữ hoặc chi tiết cần soi suy giảm, giữ nguồn ngay cả khi điểm tổng đạt. |
+
+Dùng VMAF và SSIM làm thước đo QA. Đo chi phí kiểm định toàn clip trong luồng Save trước khi chọn cách kiểm tra runtime. Backend có thể từ chối sớm bằng mẫu. Những clip thiếu kiểm tra chất lượng đầy đủ hoặc thuộc nhóm chưa được hiệu chuẩn đi theo đường nguyên gốc. Không mở rộng một kết quả trên benchmark sang HDR hoặc nội dung 4K chưa được xác minh.
+
+## 4. QA tích hợp và báo cáo nghiệm thu
+
+| Nhóm | Ca cần chạy | Bằng chứng |
+|---|---|---|
+| Clip thực | Animation có line art, gameplay nhiều chuyển động, live-action, screen recording có chữ, 1080p và 4K, 24/30/60 fps, VFR, file điện thoại có rotation | Tệp nguồn được phép dùng, credit và SHA-256, đoạn kiểm tra và slide A/B cho vùng rủi ro |
+| Nguồn cần giữ nguyên | Video đã nén tốt, HDR/10-bit, alpha, nhiều audio/track phụ đề, clip có thuật toán kiểm tra không đủ bằng chứng | SHA-256 của payload được giữ và lý do từng file |
+| Board và người nhận | Một clip dùng lại, clip trùng khác tên, clip giống kích thước nhưng khác nội dung, 100 thẻ hỗn hợp và board 16 video. Mở trên máy Windows sạch offline và bản Frame trước | Kích thước ZIP thực, số file nhúng, báo cáo playback, seek, loop, note, snapshot và kết quả mở lại |
+| Tài nguyên và lỗi | Save lần đầu, Save có cache, lưu lại sau mở gói, hủy, hết chỗ, nguồn đổi, lưu cạnh tranh, crash khi staging. Đo cùng thao tác pan/zoom và video hover | Trung vị, p95, ca chậm nhất, RAM đỉnh cây tiến trình, CPU/GPU, I/O và kích thước đĩa tạm. Tách Windows máy thử và Windows 4 vCPU |
+
+Đầu bài dùng một nguồn cho ba bản đối chứng là lưu nguyên, chỉ gộp và gộp kèm mã hóa tự động. Báo số MB trước/sau ở từng clip và cả board, tỷ lệ clip được giữ nguyên, lý do giữ nguồn, thông số encoder, chất lượng từng khung, số frame được đo và kết quả A/B. Với Save, ghi riêng từ thao tác phím đến khi archive commit, kể cả lúc cache chưa sẵn. Ghi lại chi phí và chất lượng của bản 1080p/720p hiện tại khi dùng làm đối chứng.
+
+Trước khi bật mặc định, QA đầy đủ trên build Windows. Board nhận giữ đúng hành vi liên quan tài nguyên, playback và annotation. Đo kích thước bộ cài, phụ thuộc, phiên bản WebView2 và tương thích bản cũ. Sau xác minh, commit và push qua origin rồi mở bản thử riêng. Phát hành theo yêu cầu riêng của người dùng.

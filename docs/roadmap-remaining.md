@@ -17,6 +17,7 @@ Mục tiêu là mở board lớn nhanh hơn, chuyển tab và đóng media mà k
 | R7 | F27–F28 | Đánh giá tìm ảnh theo nội dung và model tùy chọn | [Đã đo 50.000 vector và thử so khớp toàn ảnh, theo vùng trên Flowers, The Met và motif ArtMiner. Các ứng viên còn dưới chuẩn chất lượng. Còn 12 lượt chấm ẩn tên cần người đánh giá](visual-evaluation.md) |
 | R8 | F11, F30 | PureRef và các giới hạn tài nguyên | Đã thử các ngưỡng và hai model ở 32 MP. Đã đối chiếu mẫu Legacy và 2.1. Crop chữ nhật và xoay giữ đúng pixel. Nhóm lồng và liên kết ngoài có hướng dẫn chuyển đổi |
 | R9 | F15, F20, F29 | Kiểm tra tích hợp, máy khác và nền tảng | Đã thử chuyển file qua Ubuntu offline và macOS ARM64, Windows VM 4 vCPU, hai màn hình khác DPI, SMB loopback và tháo VHDX NTFS. Đã thử Dropbox trên một máy và tải placeholder theo yêu cầu giữa hai Windows VM qua Cloud Files và Syncthing. Còn kiểm chứng USB vật lý, GPU tích hợp và placeholder giữa hai máy dùng cùng dịch vụ cloud có quản lý |
+| R10 | Mở rộng F08–F10, F12 và F15 | Tự tối ưu dung lượng video khi Save và Save As | [Kế hoạch và báo cáo chất lượng video](video-save-optimization.md) |
 
 Làm R1 trước các thay đổi đường mở và lưu. R2 và R3 đo riêng trên cùng máy. R4 và R5 có thể tiếp tục trong lúc chờ dữ liệu bên ngoài. R6 cung cấp chỉ mục cho R7. Tìm mẫu hợp lệ cho R7–R8 và kiểm kê thiết bị R9 từ sớm. Khi một ca thiếu điều kiện, tiếp tục các ca độc lập.
 
@@ -47,7 +48,7 @@ Ba lần mở 10.000 JPEG trên bản trước cho trung vị 2.509,6 ms ở bac
 
 - [x] Kiểm tra link trực tiếp, chuyển hướng, hết hạn, bắt đăng nhập, mất mạng giữa lúc tải và thử lại. Giữ URL bài gốc, đánh dấu rõ nội dung đã nhúng, poster, thiếu nguồn và còn cần mạng. Đối chiếu số thẻ và dung lượng trước và sau khi gộp.
 - [x] Mở bản chia sẻ ở profile sạch không có đường dẫn gốc, cache cũ hoặc truy cập mạng trong môi trường thử. Kiểm tra PDF, video, ảnh, 3D và texture, ghi rõ hỗ trợ tệp phụ và phụ đề. Với nguồn không thể đóng gói, liệt kê đúng từng thẻ. Kiểm chứng lại trên máy khác khi có.
-- [x] Đo ba lượt ghi board lớn, đỉnh RAM, đĩa tạm, dung lượng lịch sử và phần dữ liệu trùng. Hủy không làm đổi bản gốc hoặc để lại tệp tải dở. Không nén khi người dùng chưa chọn.
+- [x] Đo ba lượt ghi board lớn, đỉnh RAM, đĩa tạm, dung lượng lịch sử và phần dữ liệu trùng. Hủy không làm đổi bản gốc hoặc để lại tệp tải dở. Bản chia sẻ đã kiểm chứng ở đợt này giữ nguyên byte media.
 
 ### R5 · Kiến trúc và thao tác
 
@@ -77,6 +78,14 @@ Ba lần mở 10.000 JPEG trên bản trước cho trung vị 2.509,6 ms ở bac
 - [x] Chạy JS, Rust, build UI và Tauri với profile riêng. Lặp bộ benchmark tích hợp, so ca xấu nhất, dữ liệu sau mở và lưu, ảnh giao diện và lỗi phát sinh. Lưu mã commit, máy, phiên bản WebView2, lệnh chạy và kết quả vào báo cáo.
 - [ ] Kiểm tra máy yếu hoặc GPU tích hợp, tải đồng thời ứng dụng đồ họa, nhiều màn hình DPI khác nhau, ổ rời, cloud hai máy và chia sẻ offline trên máy sạch khi đủ điều kiện. Mỗi ca thiếu môi trường phải ghi rõ lý do và bước kiểm tra tiếp theo.
 - [x] Theo bảng nền tảng, thử Linux hoặc macOS khi có môi trường phù hợp. Mốc đầu là mở, sửa, lưu bản sao và chuyển ngược sang Windows giữ nguyên dữ liệu. Sau đó mới đánh giá ký, đóng gói và cập nhật.
+
+### R10 · Tự tối ưu dung lượng video khi lưu
+
+- [ ] Gộp media trùng nội dung ở đường Save và Save As. Tính dung lượng sau gộp, giữ thông tin từng thẻ và định dạng gói. Xác minh file cùng kích thước nhưng khác nội dung, nguồn thay đổi giữa lúc lưu và bản cũ mở được file mới.
+- [ ] Chọn đường mã hóa native bằng số đo chất lượng, khả năng phát, hiệu năng và kích thước cài đặt. Backend điều phối phân tích, mã hóa, kiểm tra, hủy, cache và ghi gói. Quy trình gửi dùng Save hoặc Save As hiện có.
+- [ ] Qua ngưỡng chất lượng hình, kiểm tra timing, track và đối chiếu A/B ở độ phân giải gốc trên tập clip thực. Xác minh các clip rủi ro hoặc có bằng chứng thiếu đều đi qua đường giữ nguyên nguồn.
+- [ ] Đo dung lượng `.frame` thực, thời gian Save nguội và ấm, bộ nhớ, I/O tạm và độ mượt canvas trên máy thử và Windows 4 vCPU. Xác minh không mã hóa lại khi mở và lưu tiếp, chặn ghi đè cũ và phục hồi sau gián đoạn.
+- [ ] Mở board nhận trên Windows sạch, offline và thiếu thư mục nguồn. Kiểm tra phát, tua, mốc note, loop, snapshot, tên và vị trí từng thẻ. Đối chiếu trước/sau bằng file, log và báo cáo theo từng clip. Chỉ đánh dấu hoàn tất sau QA tích hợp.
 
 ## Quy tắc theo dõi goal
 
