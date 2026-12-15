@@ -236,14 +236,24 @@ def check(workspace, test_exe, role, session, evidence):
                 print(test.stdout, end="", flush=True)
                 test.check_returncode()
                 confirmed = "Verified winning board " if role == "host" else "Stale edit rejected and peer copy "
+                hydration = re.search(r"Verified on-demand cloud board ([0-9a-f]{64}) from " + other + r"\.", test.stdout)
                 if ("test result: ok. 1 passed;" not in test.stdout or confirmed not in test.stdout
-                        or "Verified on-demand cloud board " not in test.stdout):
+                        or hydration is None):
                     raise RuntimeError("The Windows conflict test did not run")
-                if role == "host":
-                    wait_for_artifact(f"cloud-result-peer-{attempt}", workspace / "peer-result", 180)
-                evidence.write_text(json.dumps({
+                report = {
                     "role": role, "session": str(session), "transport": transport, "result": "pass",
-                }), encoding="utf-8")
+                    "archive_sha256": hydration.group(1),
+                }
+                if role == "peer":
+                    # Keep serving the final receipt until the host confirms it was received.
+                    host_result = workspace / "host-result"
+                    wait_for_artifact(f"cloud-result-host-{attempt}", host_result, 180)
+                    host = json.loads((host_result / evidence.name).read_text(encoding="utf-8"))
+                    if (host["role"], host["session"], host["result"], host["archive_sha256"]) != (
+                        "host", report["session"], "pass", report["archive_sha256"],
+                    ):
+                        raise RuntimeError("Windows clients did not verify the same on-demand board")
+                evidence.write_text(json.dumps(report), encoding="utf-8")
             finally:
                 process.terminate()
                 process.wait(timeout=15)
