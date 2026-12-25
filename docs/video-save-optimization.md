@@ -6,6 +6,16 @@ Ngày 15/12/2026 · Kế hoạch R10 · Windows x64, Rust và WebView2.
 
 **Spike chọn encoder (25/12/2026):** Media Foundation H.264 Sink Writer có sẵn và chạy được trên máy phát triển (Windows x64): mã hóa 90 khung tổng hợp 1920×1080 @30fps, 8 Mbps qua `IMFSinkWriter` + `IMFMediaType` (RGB32 input, H.264 MP4 output) ra **2.639.455 byte trong ~230 ms**. Spike là chương trình tạm, đã gỡ khỏi repo; chưa đo chất lượng (VMAF/SSIM), chưa giải mã kiểm chứng, chưa xử lý nguồn/audio nhiều track và chưa so với đường WebCodecs hiện có (`video-compression.js`). Các mục còn lại của R10 (mã hóa video native tự động khi lưu, cổng chất lượng, cache/hủy, đo hiệu năng và QA máy sạch) chưa triển khai.
 
+**Spike pipeline giải mã → mã hóa → đo chất lượng (25/12/2026):** dùng clip mẫu cục bộ 1920×1080 H.264 30fps, 1005 khung, 12,31 MB, không có track audio. Đọc nguồn bằng `IMFSourceReader` (NV12) → ghi bằng `IMFSinkWriter` H.264 → giải mã lại bằng `SourceReader` để so luma. Mỗi khung được copy luma/chroma với stride nguồn (nguồn có chiều cao căn 1088) về NV12 chuẩn 1920×1080; timestamp dời về 0, duration giữ nguyên. Kết quả (SSIM luma toàn khung, lấy mẫu 2×2 — chỉ là chỉ dấu nhanh, không thay VMAF/SSIM khối):
+
+| Bitrate đích | Kích thước | So với nguồn | Thời gian encode (1005 khung) | SSIM luma mean / min |
+|---|---|---|---|---|
+| 1 Mbps | 4.958.330 B | 40,3% | ~3,05 s | 0,9394 / 0,7550 |
+| 2 Mbps | 8.269.861 B | 67,2% | ~3,02 s | 0,9932 / 0,9696 |
+| 3 Mbps | 12.419.538 B | 100,9% | ~3,12 s | 0,9966 / 0,9832 |
+
+Giải mã lại cả nguồn + đầu ra để so sánh mất ~3,8 s; số khung và thời lượng khớp (1005 khung, đầu ra 0..33,47 s). Kết luận: đường native đủ nhanh trên máy này, nhưng **không được dùng bitrate cố định theo pixel** như công thức nén thủ công hiện tại — với clip đã nén tốt, 3 Mbps còn làm file to hơn nguồn; bắt buộc chọn bitrate theo thử nghiệm và luôn giữ nguồn nếu không đạt cả ngưỡng dung lượng (≥15% nhỏ hơn) lẫn chất lượng. Chưa làm: audio/nhiều track, timestamp VFR, kiểm định VMAF/SSIM khối đúng chuẩn, cache/hủy/staging trong Save, so sánh với WebCodecs hiện có, QA trên máy sạch.
+
 Người dùng bấm **Save** hoặc **Save As**, sau đó gửi một tệp `.frame`. Frame tự phân tích nguồn, chọn cách đóng gói và kiểm tra đầu ra ở backend. Media cục bộ có thể mở offline trên máy nhận. Link web vẫn theo hành vi hiện có. Giao diện dùng luồng lưu hiện tại và phản hồi đang lưu khi cần. Mọi bước tối ưu chạy cục bộ. Nếu cần chỉnh phản hồi giao diện, đối chiếu thành phần trên Supply UI trước.
 
 ## 1. Gộp nội dung và chuẩn bị tác vụ
