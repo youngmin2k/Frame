@@ -147,7 +147,34 @@ pub fn save(
     if !expected.check(target)? {
         return Ok(Outcome::Conflict);
     }
-    let checked = crate::sharing::coalesce(&mut data, allowed)?;
+    let mut sources = HashSet::new();
+    for element in data["elements"].as_array().into_iter().flatten() {
+        if board_bundle::external_reference(element) {
+            continue;
+        }
+        let raw = element["path"]
+            .as_str()
+            .ok_or("A board item is missing its source.")?;
+        let source = PathBuf::from(raw);
+        if !source.is_file() {
+            return Err(format!("Cannot package missing media: {}", source.display()));
+        }
+        if !allowed.contains(&source) {
+            return Err(format!(
+                "Open or import the media before saving: {}",
+                source.display()
+            ));
+        }
+        sources.insert(source);
+    }
+    let mut checked = Vec::with_capacity(sources.len());
+    for path in sources {
+        // A locked source will be reported by staging when it reads the asset.
+        if let Some(token) = revision(&path).ok().flatten() {
+            checked.push((path, token));
+        }
+    }
+    crate::sharing::coalesce(&mut data, allowed)?;
     let staged = board_bundle::stage(target, data, allowed, Some(profile))?;
     for (file, token) in checked {
         if revision(&file)?.as_ref() != Some(&token) {
@@ -535,6 +562,27 @@ mod tests {
         assert_eq!(elements[0]["path"], elements[1]["path"]);
         assert_ne!(elements[1]["path"], elements[2]["path"]);
         assert_eq!(elements[1]["assetLabel"], "b.png");
+    }
+
+    #[test]
+    fn refuses_unopened_media_with_the_save_scope_message() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = root.path().join("outside.jpg");
+        fs::write(&outside, b"not allowed").unwrap();
+        let target = root.path().join("rejected.frame");
+        let data = json!({"elements":[{"type":"image","path":outside}]});
+        let error = match save(
+            &root.path().join("profile"),
+            &target,
+            None,
+            data,
+            &HashSet::new(),
+        ) {
+            Err(error) => error,
+            Ok(_) => panic!("save should refuse an unopened source"),
+        };
+        assert!(error.contains("Open or import the media before saving"));
+        assert!(!target.exists());
     }
 
     #[test]

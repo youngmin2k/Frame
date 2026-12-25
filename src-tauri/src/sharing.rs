@@ -43,7 +43,7 @@ pub(crate) fn coalesce(
         }
         let path = PathBuf::from(input(card, "path"));
         if !allowed.contains(&path) {
-            return Err("Import the source before saving or sharing.".into());
+            return Err("Import the source before sharing.".into());
         }
         let metadata = std::fs::metadata(&path).map_err(err)?;
         if !metadata.is_file() {
