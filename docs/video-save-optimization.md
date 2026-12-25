@@ -2,6 +2,8 @@
 
 Ngày 15/12/2026 · Kế hoạch R10 · Windows x64, Rust và WebView2.
 
+**Trạng thái 25/12/2026:** mục 1 phần "Gộp media trùng nội dung" đã hoàn tất cho Save và Save As — dùng chung `sharing::coalesce` (hash SHA-256 theo loại/đuôi/kích thước, giữ `assetLabel` riêng cho từng thẻ) và kiểm tra lại revision nguồn sau khi staging trước khi commit; nguồn đổi giữa lúc lưu sẽ báo lỗi và giữ bản board cũ. Đã kiểm thử `save_and_save_as_pack_equal_media_once_with_their_own_labels` và `source_changed_during_save_keeps_previous_board`. Các mục còn lại (mã hóa video native, cổng chất lượng VMAF/SSIM, đo hiệu năng và QA máy sạch) chưa triển khai.
+
 Người dùng bấm **Save** hoặc **Save As**, sau đó gửi một tệp `.frame`. Frame tự phân tích nguồn, chọn cách đóng gói và kiểm tra đầu ra ở backend. Media cục bộ có thể mở offline trên máy nhận. Link web vẫn theo hành vi hiện có. Giao diện dùng luồng lưu hiện tại và phản hồi đang lưu khi cần. Mọi bước tối ưu chạy cục bộ. Nếu cần chỉnh phản hồi giao diện, đối chiếu thành phần trên Supply UI trước.
 
 ## 1. Gộp nội dung và chuẩn bị tác vụ

@@ -140,14 +140,20 @@ pub fn save(
     profile: &Path,
     target: &Path,
     expected: Option<&str>,
-    data: Value,
+    mut data: Value,
     allowed: &HashSet<PathBuf>,
 ) -> Result<Outcome, String> {
     let mut expected = ExpectedRevision::new(expected);
     if !expected.check(target)? {
         return Ok(Outcome::Conflict);
     }
+    let checked = crate::sharing::coalesce(&mut data, allowed)?;
     let staged = board_bundle::stage(target, data, allowed, Some(profile))?;
+    for (file, token) in checked {
+        if revision(&file)?.as_ref() != Some(&token) {
+            return Err("A source changed while preparing the save. Try saving again.".into());
+        }
+    }
     commit(profile, target, expected, staged)
 }
 
@@ -468,5 +474,100 @@ mod tests {
         assert!(check_space(100, None).is_ok());
         assert!(check_space(100, Some(100)).is_ok());
         assert!(check_space(100, Some(99)).is_err());
+    }
+
+    fn count_assets(path: &Path) -> usize {
+        fs::read_dir(path)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| {
+                let path = entry.path();
+                if path.is_dir() { count_assets(&path) } else { 1 }
+            })
+            .sum()
+    }
+
+    #[test]
+    fn save_and_save_as_pack_equal_media_once_with_their_own_labels() {
+        let root = tempfile::tempdir().unwrap();
+        let profile = root.path().join("profile");
+        let boards = root.path().join("boards");
+        fs::create_dir_all(&boards).unwrap();
+        let a = root.path().join("a.png");
+        let b = root.path().join("b.png");
+        let c = root.path().join("c.png");
+        fs::write(&a, b"same-payload").unwrap();
+        fs::write(&b, b"same-payload").unwrap();
+        fs::write(&c, b"diff-payload").unwrap();
+        let allowed: HashSet<PathBuf> = [a.clone(), b.clone(), c.clone()].into_iter().collect();
+        let data = json!({"format":"frame","version":1,"elements":[
+            {"type":"image","path":a,"name":"a.png","x":10,"y":10,"width":100,"height":100},
+            {"type":"image","path":b,"name":"b.png","x":20,"y":10,"width":100,"height":100,
+             "tags":["study"],"adjustments":{"exposure":0.5}},
+            {"type":"image","path":c,"name":"c.png","x":30,"y":10,"width":100,"height":100}
+        ]});
+        let target = boards.join("board.frame");
+        assert!(matches!(
+            save(&profile, &target, None, data.clone(), &allowed).unwrap(),
+            Outcome::Saved(_, None)
+        ));
+        let (scene, extracted) = board_bundle::open(&target, root.path()).unwrap();
+        let elements = scene["elements"].as_array().unwrap();
+        assert_eq!(elements[0]["path"], elements[1]["path"]);
+        assert_ne!(elements[1]["path"], elements[2]["path"]);
+        assert_eq!(elements[1]["assetLabel"], "b.png");
+        assert_eq!(elements[1]["tags"][0], "study");
+        assert_eq!(elements[1]["adjustments"]["exposure"], json!(0.5));
+        assert_eq!(elements[1]["x"], 20);
+        let extracted = extracted.unwrap();
+        assert_eq!(count_assets(&extracted), 2);
+        let items = crate::scene::items(&scene, Some(extracted.as_path())).unwrap();
+        assert_eq!(items[0].0["name"], "a.png");
+        assert_eq!(items[1].0["name"], "b.png");
+
+        let copy = boards.join("copy.frame");
+        assert!(matches!(
+            save(&profile, &copy, None, data, &allowed).unwrap(),
+            Outcome::Saved(_, None)
+        ));
+        let (copied, _) = board_bundle::open(&copy, root.path()).unwrap();
+        let elements = copied["elements"].as_array().unwrap();
+        assert_eq!(elements[0]["path"], elements[1]["path"]);
+        assert_ne!(elements[1]["path"], elements[2]["path"]);
+        assert_eq!(elements[1]["assetLabel"], "b.png");
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn source_changed_during_save_keeps_previous_board() {
+        let root = tempfile::tempdir().unwrap();
+        let profile = root.path().join("profile");
+        let target = root.path().join("board.frame");
+        let a = root.path().join("a.png");
+        let b = root.path().join("b.png");
+        fs::write(&a, b"same-payload").unwrap();
+        fs::write(&b, b"same-payload").unwrap();
+        let allowed: HashSet<PathBuf> = [a.clone(), b.clone()].into_iter().collect();
+        let data = json!({"format":"frame","version":1,"elements":[
+            {"type":"image","path":a,"x":10,"y":10,"width":100,"height":100},
+            {"type":"image","path":b,"x":20,"y":10,"width":100,"height":100}
+        ]});
+        assert!(matches!(
+            save(&profile, &target, None, data.clone(), &allowed).unwrap(),
+            Outcome::Saved(_, None)
+        ));
+        let original = fs::read(&target).unwrap();
+        let expected = revision(&target).unwrap();
+        let changed = a.clone();
+        board_bundle::stage_test::after_first_asset(move |_| {
+            fs::write(&changed, b"changed").unwrap();
+        });
+        let error = match save(&profile, &target, expected.as_deref(), data, &allowed) {
+            Err(error) => error,
+            Ok(_) => panic!("save should reject a changed source"),
+        };
+        assert!(error.contains("source changed"), "{error}");
+        assert_eq!(fs::read(&target).unwrap(), original);
+        assert_eq!(revision(&target).unwrap(), expected);
     }
 }

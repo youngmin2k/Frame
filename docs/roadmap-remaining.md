@@ -81,7 +81,7 @@ Ba lần mở 10.000 JPEG trên bản trước cho trung vị 2.509,6 ms ở bac
 
 ### R10 · Tự tối ưu dung lượng video khi lưu
 
-- [ ] Gộp media trùng nội dung ở đường Save và Save As. Tính dung lượng sau gộp, giữ thông tin từng thẻ và định dạng gói. Xác minh file cùng kích thước nhưng khác nội dung, nguồn thay đổi giữa lúc lưu và bản cũ mở được file mới.
+- [x] Gộp media trùng nội dung ở đường Save và Save As. Tính dung lượng sau gộp, giữ thông tin từng thẻ và định dạng gói. Xác minh file cùng kích thước nhưng khác nội dung, nguồn thay đổi giữa lúc lưu và bản cũ mở được file mới.
 - [ ] Chọn đường mã hóa native bằng số đo chất lượng, khả năng phát, hiệu năng và kích thước cài đặt. Backend điều phối phân tích, mã hóa, kiểm tra, hủy, cache và ghi gói. Quy trình gửi dùng Save hoặc Save As hiện có.
 - [ ] Qua ngưỡng chất lượng hình, kiểm tra timing, track và đối chiếu A/B ở độ phân giải gốc trên tập clip thực. Xác minh các clip rủi ro hoặc có bằng chứng thiếu đều đi qua đường giữ nguyên nguồn.
 - [ ] Đo dung lượng `.frame` thực, thời gian Save nguội và ấm, bộ nhớ, I/O tạm và độ mượt canvas trên máy thử và Windows 4 vCPU. Xác minh không mã hóa lại khi mở và lưu tiếp, chặn ghi đè cũ và phục hồi sau gián đoạn.
