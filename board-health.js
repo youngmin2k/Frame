@@ -211,7 +211,7 @@ function createBoardRecovery(dialog, { api, getRevision, isDirty, snapshot, titl
       clearTimeout(timer);
       timer = 0;
       const current = ++epoch;
-      if (!available || !isDirty() || getRevision() === lastRevision) return;
+      if (!available || !isDirty() || (getRevision() === lastRevision && !pending)) return;
       const data = snapshot(), name = title(), saved = getRevision();
       hasDraft = true;
       enqueue(async () => {

@@ -151,3 +151,28 @@ test('switching tabs captures the outgoing draft before the foreground changes',
   assert.deepEqual(model.writes, [1]);
   assert.equal(model.cleanups, 1);
 });
+
+test('switching tabs after Undo recaptures while an older write is still in flight', async () => {
+  let release;
+  const { model, recovery, tick } = harness(n =>
+    n === 2 ? new Promise(resolve => { release = resolve; }) : undefined);
+  await tick(4500);
+  model.revision = 2;
+  recovery.update();
+  await tick(4500);
+  model.revision = 1;
+  recovery.update();
+  recovery.suspend();
+  release();
+  await settle();
+  await settle();
+  assert.deepEqual(model.writes, [1, 2, 1]);
+});
+
+test('switching tabs with no write in flight does not rewrite the current revision', async () => {
+  const { model, recovery, tick } = harness();
+  await tick(4500);
+  recovery.suspend();
+  await settle();
+  assert.deepEqual(model.writes, [1]);
+});
