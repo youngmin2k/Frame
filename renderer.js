@@ -6591,7 +6591,7 @@ function revealSmallNote(item) {
 }
 
 function editNote(item, position) {
-  if (canvasLocked) return;
+  if (busy || canvasLocked) return;
   if (editingNote) finishNote();
   const before = historyState();
   const isNew = !item;

@@ -207,6 +207,7 @@ function createBoardTabs(bar) {
         await save();
         if (dirty(tab)) return;
       }
+      if (editingNote) finishNote();
       if (tabs.some(dirty)) return;
     } else if (answer !== 'discard') return;
     await api.markDirty(false);

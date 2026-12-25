@@ -72,3 +72,39 @@ for (const error of [false,true]) {
     assert.deepEqual(actions,[['dirty',false],['window','close']]);
   });
 }
+
+test('Save all stays open when an edit arrives during the last save', async () => {
+  const {context,tabs,actions} = setup();
+  const saves = [];
+  context.save = async () => {
+    saves.push(context.boardPath);
+    context.savedRevision = context.revision;
+    if (saves.length === 2) context.revision++;
+  };
+  await tabs.closeWindow();
+  assert.deepEqual(saves,['A.frame','B.frame']);
+  assert.equal(tabs.count,2);
+  assert.deepEqual(actions,[]);
+});
+
+test('Save all commits an open note and stays open if it made the tab dirty', async () => {
+  const {context,tabs,actions} = setup();
+  let finished = 0;
+  const saves = [];
+  context.finishNote = () => {
+    if (!context.editingNote) return;
+    context.editingNote = null;
+    finished++;
+    context.revision++;
+  };
+  context.save = async () => {
+    saves.push(context.boardPath);
+    context.savedRevision = context.revision;
+    if (saves.length === 2) context.editingNote = {};
+  };
+  await tabs.closeWindow();
+  assert.equal(finished,1);
+  assert.equal(context.editingNote,null);
+  assert.equal(tabs.count,2);
+  assert.deepEqual(actions,[]);
+});
