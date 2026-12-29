@@ -372,6 +372,7 @@ pub(crate) fn stage(
     let mut entries = Vec::new();
     let mut required = 4096_u64;
     let mut assets = HashMap::<PathBuf, String>::new();
+    let mut optimized_videos = HashMap::<PathBuf, Option<PathBuf>>::new();
     for element in elements_mut(&mut data)? {
         if external_reference(element) {
             continue;
@@ -399,11 +400,29 @@ pub(crate) fn stage(
                 let prefix = format!("assets/{}", Uuid::new_v4());
                 let layout = media_layout(source)?;
                 let name = format!("{prefix}/{}", layout.first().ok_or("Missing media.")?.1);
+                let packed_source = if element["type"].as_str() == Some("video") {
+                    match optimized_videos.get(&key) {
+                        Some(value) => value.clone(),
+                        None => {
+                            let value = profile.and_then(|profile| {
+                                crate::video_optimize::optimized_copy(profile, source)
+                            });
+                            optimized_videos.insert(key.clone(), value.clone());
+                            value
+                        }
+                    }
+                } else {
+                    None
+                };
                 for (file, relative) in layout {
                     let entry = format!("{prefix}/{relative}");
-                    let bytes = fs::metadata(&file).map_err(err)?.len();
-                    required = required.saturating_add(bytes).saturating_add(256 + 2 * entry.len() as u64);
-                    entries.push((file, entry));
+                    let actual = match &packed_source {
+                        Some(optimized) if file.as_path() == source => optimized.as_path(),
+                        _ => file.as_path(),
+                    };
+                    let bytes = fs::metadata(actual).map_err(err)?.len();
+                    required = required.saturating_add(bytes.saturating_add(256 + 2 * entry.len() as u64));
+                    entries.push((actual.to_path_buf(), entry));
                 }
                 assets.insert(key, name.clone());
                 name
