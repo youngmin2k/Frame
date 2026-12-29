@@ -12,11 +12,6 @@ pub(crate) fn save_budget() -> Duration {
 }
 
 #[cfg(not(windows))]
-pub(crate) fn optimized_copy(_profile: &Path, _source: &Path) -> Option<PathBuf> {
-    None
-}
-
-#[cfg(not(windows))]
 pub(crate) fn optimized_copy_until(
     _profile: &Path,
     _source: &Path,
@@ -83,6 +78,22 @@ fn sha256_file(path: &Path) -> Result<String, String> {
         deadline: Instant,
     ) -> Option<PathBuf> {
         optimize_inner(profile, source, deadline).ok().flatten()
+    }
+
+    pub(super) fn next_bitrate(
+        base: u32,
+        current: u32,
+        too_large: bool,
+        quality_ok: bool,
+        min_bitrate: u32,
+    ) -> Option<u32> {
+        let candidate = match (too_large, quality_ok) {
+            (false, true) => return None,
+            (true, true) => (current * 3 / 4).max(min_bitrate),
+            (false, false) => (current * 4 / 3).min(base.saturating_mul(2)),
+            (true, false) => return None,
+        };
+        (candidate != current).then_some(candidate)
     }
 
     fn optimize_inner(
@@ -194,16 +205,15 @@ fn sha256_file(path: &Path) -> Result<String, String> {
             if !revision_unchanged {
                 break;
             }
-            let next = if !size_ok && quality_ok {
-                (bitrate * 3 / 4).max(MIN_BITRATE)
-            } else if size_ok && !quality_ok {
-                (base_bitrate * 2).min(bitrate * 4 / 3)
-            } else {
+            let Some(next) = next_bitrate(
+                base_bitrate,
+                bitrate,
+                !size_ok,
+                quality_ok,
+                MIN_BITRATE,
+            ) else {
                 break;
             };
-            if next == bitrate {
-                break;
-            }
             bitrate = next;
         }
         let Some(temp) = accepted_temp else {
@@ -917,7 +927,7 @@ fn sha256_file(path: &Path) -> Result<String, String> {
     }
 }
 
-#[cfg(windows)]
+#[cfg(all(test, windows))]
 pub(crate) fn optimized_copy(profile: &Path, source: &Path) -> Option<PathBuf> {
     optimized_copy_until(profile, source, Instant::now() + SAVE_BUDGET)
 }
@@ -935,6 +945,50 @@ pub(crate) fn optimized_copy_until(
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn next_bitrate_accepts_acceptable_and_mutually_bad_outcomes() {
+        assert_eq!(
+            super::native::next_bitrate(1_000_000, 800_000, false, true, 180_000),
+            None
+        );
+        assert_eq!(
+            super::native::next_bitrate(1_000_000, 800_000, true, false, 180_000),
+            None
+        );
+    }
+
+    #[test]
+    fn next_bitrate_reduces_to_seventy_five_percent_with_minimum_clamp() {
+        assert_eq!(
+            super::native::next_bitrate(1_000_000, 800_000, true, true, 180_000),
+            Some(600_000)
+        );
+        assert_eq!(
+            super::native::next_bitrate(1_000_000, 200_000, true, true, 180_000),
+            Some(180_000)
+        );
+        assert_eq!(
+            super::native::next_bitrate(1_000_000, 180_000, true, true, 180_000),
+            None
+        );
+    }
+
+    #[test]
+    fn next_bitrate_increases_to_four_thirds_capped_at_twice_base() {
+        assert_eq!(
+            super::native::next_bitrate(600_000, 600_000, false, false, 180_000),
+            Some(800_000)
+        );
+        assert_eq!(
+            super::native::next_bitrate(600_000, 1_000_000, false, false, 180_000),
+            Some(1_200_000)
+        );
+        assert_eq!(
+            super::native::next_bitrate(600_000, 1_200_000, false, false, 180_000),
+            None
+        );
+    }
 
     #[test]
     fn cache_hit_and_optimized_marker_short_circuit_mf() {
