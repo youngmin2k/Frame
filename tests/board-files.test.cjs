@@ -17,17 +17,24 @@ const source = [
 ].join('\n');
 function setup(choice = 'cancel') {
   const calls = [], status = {}, reload = {};
+  let hideProgressCount = 0, actionHidden = true;
+  const toastAction = {
+    get hidden() { return actionHidden; },
+    set hidden(value) { actionHidden = value; if (value) hideProgressCount++; },
+  };
   const modal = {
     addEventListener(name, fn) { this.done = fn; },
     showModal() { this.returnValue = choice; this.done(); },
   };
   const record = name => (...args) => { calls.push([name, ...args]); };
   const session = {
+    AbortController, DOMException,
     api: { releaseBoardMedia: record('release') },
     items: [{ id: 1 }], board: {}, boardPath: 'A.frame', packageLease: 'A', diskRevision: 'a',
     restoredVersion: false, revision: 3, revisionCounter: 3, savedRevision: 2, installingUpdate: false, busy: false,
-    toast(text) { status.textContent = text; status.hidden = false; },
-    element: id => ({ toast: status, 'save-conflict': modal, 'conflict-reload': reload })[id],
+    toast(text, timeout, action) { status.textContent = text; status.hidden = false; status.action = action; },
+    element: id => ({ toast: status, 'toast-message': status, 'toast-action': toastAction,
+      'save-conflict': modal, 'conflict-reload': reload })[id],
     sceneSnapshot: () => ({ id: 1 }), refreshDirty: record('dirty'), setCanvasLock: record('lock'),
     libraryPositions: { saved: record('positions') },
     boardRecovery: { restored: record('restored'), saved: record('saved') },
@@ -36,7 +43,7 @@ function setup(choice = 'cancel') {
   };
   session.loadBoard = record('reload');
   vm.runInNewContext(source, session);
-  return { s: session, calls, status, reload };
+  return { s: session, calls, status, reload, hideProgressCount: () => hideProgressCount };
 }
 
 test('Save cancellation and errors leave the path, revision and recovery intact', async () => {
@@ -49,6 +56,53 @@ test('Save cancellation and errors leave the path, revision and recovery intact'
   assert.equal(status.hidden, true);
   assert.deepEqual([s.boardPath, s.diskRevision, s.savedRevision], ['A.frame', 'a', 2]);
   assert.deepEqual(calls, []);
+});
+
+test('Cancelling a save aborts the request, hides progress, and never commits', async () => {
+  const { s, calls, status, hideProgressCount } = setup();
+  let signalSeen;
+  s.api.saveBoard = (path, scene, as, disk, copy, excluded, share, signal) => {
+    signalSeen = signal;
+    return new Promise((resolve, reject) => {
+      signal.addEventListener('abort', () => {
+        const error = Error('Background operation cancelled');
+        error.name = 'AbortError';
+        reject(error);
+      }, { once: true });
+    });
+  };
+  const pending = s.save();
+  assert.ok(signalSeen);
+  assert.equal(signalSeen.aborted, false);
+  assert.equal(status.textContent, 'Saving board…');
+  assert.equal(status.action.label, 'Cancel');
+  assert.equal(typeof status.action.run, 'function');
+  status.action.run();
+  assert.equal(signalSeen.aborted, true);
+  await pending;
+  assert.deepEqual([s.boardPath, s.diskRevision, s.savedRevision, s.revision], ['A.frame', 'a', 2, 3]);
+  assert.equal(status.textContent, 'Save cancelled');
+  assert.ok(hideProgressCount() >= 1);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(s.items, [{ id: 1 }]);
+});
+
+test('A completed save still commits after passing its abort signal', async () => {
+  const { s, calls, status } = setup();
+  let signalSeen;
+  s.api.saveBoard = async (path, scene, as, disk, copy, excluded, share, signal) => {
+    signalSeen = signal;
+    assert.equal(share, false);
+    return { filePath: 'A.frame', diskRevision: 'b' };
+  };
+  await s.save();
+  assert.ok(signalSeen);
+  assert.equal(signalSeen.aborted, false);
+  assert.deepEqual([s.boardPath, s.diskRevision, s.savedRevision], ['A.frame', 'b', 3]);
+  assert.equal(status.textContent, 'Board saved');
+  assert.ok(calls.some(([name]) => name === 'positions'));
+  assert.ok(calls.some(([name]) => name === 'saved'));
+  assert.ok(calls.some(([name]) => name === 'dirty'));
 });
 
 test('Save commits the snapshot only, even when edits arrive during IO', async () => {

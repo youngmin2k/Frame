@@ -3,8 +3,8 @@
 // Native packages stay leased until a tab takes ownership or an open fails.
 function createBoardFiles({ api, tabs, session, read, load, snapshot, exclusive, commitSave,
   commitRestore, chooseConflict, toast, hideProgress }) {
-  async function progress(message, operation) {
-    toast(message, 0);
+  async function progress(message, operation, action) {
+    toast(message, 0, action);
     try { return await operation(); }
     finally { hideProgress(message); }
   }
@@ -71,8 +71,20 @@ function createBoardFiles({ api, tabs, session, read, load, snapshot, exclusive,
     const before = session();
     // Link library offsets to the source that actually went to disk.
     const savedItems = before.items.map(({ id, type, path, sourceUrl }) => ({ id, type, path, sourceUrl }));
-    const result = await progress('Saving board…', () => api.saveBoard(before.boardPath, snapshot(),
-      saveAs, before.diskRevision, copyOnly || before.restoredVersion, tabs.otherPaths()));
+    const controller = new AbortController();
+    let result;
+    try {
+      result = await progress('Saving board…', () => api.saveBoard(before.boardPath, snapshot(),
+        saveAs, before.diskRevision, copyOnly || before.restoredVersion, tabs.otherPaths(),
+        false, controller.signal), { label: 'Cancel', run: () => controller.abort() });
+    } catch (error) {
+      const cancelled = controller.signal.aborted
+        || error?.name === 'AbortError'
+        || /cancel/i.test(String(error?.message || error || ''));
+      if (!cancelled) throw error;
+      toast('Save cancelled');
+      return;
+    }
     if (!result) return;
     if (result.conflict) {
       const choice = await chooseConflict(result.filePath);

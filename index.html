@@ -106,7 +106,10 @@
     </div>
     <canvas id="ink-preview" hidden></canvas>
     <div id="drop-target" hidden><i data-icon="plus"></i>Drop to add to your board</div>
-    <div id="toast" class="ui-toast" role="status" hidden></div>
+    <div id="toast" class="ui-toast" role="status" hidden>
+      <span id="toast-message" class="ui-toast-title"></span>
+      <button id="toast-action" class="ui-btn ui-btn--sm ui-btn--ghost ui-toast-action" type="button" hidden>Cancel</button>
+    </div>
     <section class="ui-card" id="loop-panel" aria-labelledby="loop-title" hidden>
       <div class="loop-top">
         <div class="loop-title"><h2 id="loop-title">Video loop</h2><span id="loop-source"></span></div>

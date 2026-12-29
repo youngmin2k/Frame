@@ -5,7 +5,10 @@ use std::{
     fs::{self, File},
     io::{self, BufRead, BufReader, BufWriter, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Instant,
 };
 use tempfile::{Builder, TempDir};
@@ -145,15 +148,27 @@ fn archive_write_error(error: ZipError) -> String {
     }
 }
 
+const CANCEL_COPY_CHUNK: usize = 256 * 1024;
+
+fn check_cancel(cancel: Option<&AtomicBool>) -> Result<(), String> {
+    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+        return Err(crate::jobs::CANCELLED.into());
+    }
+    Ok(())
+}
+
 fn write_asset(
     zip: &mut ZipWriter<impl Write + Seek>,
     source: &Path,
     name: &str,
+    cancel: Option<&AtomicBool>,
 ) -> Result<(), String> {
+    check_cancel(cancel)?;
     asset_name(name)?;
     let mut file = File::open(source)
         .map_err(|error| format!("Could not include {}: {error}", source.display()))?;
     let size = file.metadata().map_err(err)?.len();
+    check_cancel(cancel)?;
     zip.start_file(
         name,
         SimpleFileOptions::default()
@@ -161,10 +176,37 @@ fn write_asset(
             .large_file(size >= u32::MAX as u64),
     )
     .map_err(archive_write_error)?;
-    if copy_bytes(&mut file, zip, size)? != size {
+    if copy_asset_bytes(&mut file, zip, size, cancel)? != size {
         return Err(format!("Media changed while saving: {}", source.display()));
     }
     Ok(())
+}
+
+fn copy_asset_bytes(
+    reader: &mut impl Read,
+    writer: &mut impl Write,
+    size: u64,
+    cancel: Option<&AtomicBool>,
+) -> Result<u64, String> {
+    check_cancel(cancel)?;
+    if cancel.is_none() {
+        return copy_bytes(reader, writer, size);
+    }
+    let mut buffered = BufWriter::with_capacity(128 * 1024, writer);
+    let mut buffer = vec![0u8; CANCEL_COPY_CHUNK];
+    let mut written = 0u64;
+    loop {
+        check_cancel(cancel)?;
+        let count = reader.read(&mut buffer).map_err(err)?;
+        if count == 0 {
+            break;
+        }
+        buffered.write_all(&buffer[..count]).map_err(err)?;
+        written += count as u64;
+    }
+    check_cancel(cancel)?;
+    buffered.flush().map_err(err)?;
+    Ok(written)
 }
 
 pub(crate) fn media_layout(path: &Path) -> Result<Vec<(PathBuf, String)>, String> {
@@ -362,10 +404,21 @@ pub(crate) mod stage_test {
 
 pub(crate) fn stage(
     path: &Path,
-    mut data: Value,
+    data: Value,
     allowed: &HashSet<PathBuf>,
     profile: Option<&Path>,
 ) -> Result<crate::board_save::StagedArchive, String> {
+    stage_with_cancel(path, data, allowed, profile, None)
+}
+
+pub(crate) fn stage_with_cancel(
+    path: &Path,
+    mut data: Value,
+    allowed: &HashSet<PathBuf>,
+    profile: Option<&Path>,
+    cancel: Option<&AtomicBool>,
+) -> Result<crate::board_save::StagedArchive, String> {
+    check_cancel(cancel)?;
     // Let the temp file clean itself up through the resolved path if a drive
     // alias disappears while this package is being written.
     let parent = crate::board_save::save_directory(path)?;
@@ -378,6 +431,7 @@ pub(crate) fn stage(
     let mut assets = HashMap::<PathBuf, String>::new();
     let mut optimized_videos = HashMap::<PathBuf, Option<PathBuf>>::new();
     for element in elements_mut(&mut data)? {
+        check_cancel(cancel)?;
         if external_reference(element) {
             continue;
         }
@@ -410,11 +464,13 @@ pub(crate) fn stage(
                     match optimized_videos.get(&key) {
                         Some(value) => value.clone(),
                         None => {
+                            check_cancel(cancel)?;
                             let value = profile.and_then(|profile| {
-                                crate::video_optimize::optimized_copy_until(
-                                    profile, source, deadline,
+                                crate::video_optimize::optimized_copy_until_cancellable(
+                                    profile, source, deadline, cancel,
                                 )
                             });
+                            check_cancel(cancel)?;
                             optimized_videos.insert(key.clone(), value.clone());
                             value
                         }
@@ -444,17 +500,20 @@ pub(crate) fn stage(
     let mut manifest_size = ByteCount(0);
     serde_json::to_writer(&mut manifest_size, &data).map_err(err)?;
     crate::board_save::check_space(required.saturating_add(manifest_size.0), crate::board_save::free_space(&parent))?;
+    check_cancel(cancel)?;
     let mut temp = crate::board_save::StagedArchive::new(&parent, profile).map_err(err)?;
     #[cfg(all(test, windows))]
     let mut checkpoint = stage_test::take().map(|pause| (pause, temp.path().to_path_buf()));
     let mut zip = ZipWriter::new(ArchiveWriter::new(temp.as_file_mut()));
     for (source, name) in &entries {
-        write_asset(&mut zip, source, name)?;
+        check_cancel(cancel)?;
+        write_asset(&mut zip, source, name, cancel)?;
         #[cfg(all(test, windows))]
         if let Some((pause, path)) = checkpoint.take() {
             pause(&path);
         }
     }
+    check_cancel(cancel)?;
     zip.start_file(
         MANIFEST,
         SimpleFileOptions::default()
@@ -469,6 +528,7 @@ pub(crate) fn stage(
         serde_json::to_writer(&mut manifest, &data).map_err(err)?;
         manifest.flush().map_err(err)?;
     }
+    check_cancel(cancel)?;
     zip.finish().map_err(archive_write_error)?.inner.sync_all().map_err(err)?;
     {
         let mut archive = ZipArchive::new(BufReader::new(temp.as_file_mut())).map_err(err)?;
@@ -480,6 +540,7 @@ pub(crate) fn stage(
             return Err("Could not verify the board manifest.".into());
         }
     }
+    check_cancel(cancel)?;
     Ok(temp)
 }
 

@@ -877,6 +877,7 @@ body.canvas-only { grid-template-rows: minmax(0, 1fr); }
 #ink-preview { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 #drop-target { position: absolute; inset: var(--ui-space-3); display: flex; gap: var(--ui-space-2); align-items: center; justify-content: center; border: 2px dashed var(--ui-ink); border-radius: var(--ui-radius-lg); background: var(--ui-bg); color: var(--ui-fg); font-size: var(--ui-text-md); pointer-events: none; }
 #toast { position: absolute; inset-block-end: var(--ui-space-4); inset-inline-start: var(--ui-space-4); z-index: 2; max-width: calc(100% - var(--ui-space-8)); pointer-events: none; }
+#toast:has(.ui-toast-action:not([hidden])) { pointer-events: auto; }
 #loop-panel {
   --loop-bottom-inset: calc(var(--ui-h-md) + var(--ui-space-10));
   --loop-top-inset: calc(var(--ui-h-sm) + 2 * var(--ui-space-4));

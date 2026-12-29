@@ -9,6 +9,8 @@ use std::{
 };
 use uuid::Uuid;
 
+pub(crate) const CANCELLED: &str = "Background operation cancelled";
+
 // This registry must not share the Library mutex: cancellation needs to
 // reach a worker while it holds the index lock to scan or read a large file.
 #[derive(Clone, Default)]
@@ -59,9 +61,13 @@ impl Jobs {
 impl Job {
     pub fn check(&self) -> Result<(), String> {
         if self.stop.load(Ordering::Relaxed) {
-            return Err("Background operation cancelled".into());
+            return Err(CANCELLED.into());
         }
         Ok(())
+    }
+
+    pub fn flag(&self) -> &AtomicBool {
+        self.stop.as_ref()
     }
 }
 

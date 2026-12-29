@@ -98,8 +98,22 @@
     libraryOcr: ({ board, index }) => request('library-ocr', { board, index }),
     libraryReference: ({ board, index }) => call('library-reference', { board, index }),
     locateLibraryReference: ({ board, index }, openRevision) => request('library-locate', { board, index, openRevision }),
-    saveBoard: (path, scene, saveAs, diskRevision, copyOnly, otherBoards, share = false) =>
-      request('save-board', { path, scene, saveAs, diskRevision, copyOnly, otherBoards, share }),
+    saveBoard: async (path, scene, saveAs, diskRevision, copyOnly, otherBoards, share = false, signal) => {
+      const payload = { path, scene, saveAs, diskRevision, copyOnly, otherBoards, share };
+      if (!signal) return request('save-board', payload);
+      signal.throwIfAborted();
+      const job = crypto.randomUUID();
+      const stop = () => { void request('cancel-job', { job }).catch(() => {}); };
+      signal.addEventListener('abort', stop, { once: true });
+      try {
+        return await request('save-board', { ...payload, job });
+      } catch (error) {
+        if (signal.aborted) throw new DOMException('Save cancelled', 'AbortError');
+        throw error;
+      } finally {
+        signal.removeEventListener('abort', stop);
+      }
+    },
     inspectBoard: (path, scene) => request('board-health', { path, scene }),
     startShare: () => request('share-create'),
     shareSource: (batch, link, kind, download) => request('share-source', { batch, link, kind, download }),

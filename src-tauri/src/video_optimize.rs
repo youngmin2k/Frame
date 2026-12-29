@@ -3,6 +3,7 @@
 //! luma SSIM, and falls back to the original file whenever a check is not met.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 const SAVE_BUDGET: Duration = Duration::from_secs(20);
@@ -16,6 +17,16 @@ pub(crate) fn optimized_copy_until(
     _profile: &Path,
     _source: &Path,
     _deadline: Instant,
+) -> Option<PathBuf> {
+    None
+}
+
+#[cfg(not(windows))]
+pub(crate) fn optimized_copy_until_cancellable(
+    _profile: &Path,
+    _source: &Path,
+    _deadline: Instant,
+    _cancel: Option<&AtomicBool>,
 ) -> Option<PathBuf> {
     None
 }
@@ -51,6 +62,7 @@ fn sha256_file(path: &Path) -> Result<String, String> {
     use std::fs;
     use std::io::Read;
     use std::os::windows::ffi::OsStrExt;
+    use std::sync::atomic::Ordering;
     use std::time::{Duration, Instant};
     use windows::Win32::Media::MediaFoundation::*;
     use windows::core::PCWSTR;
@@ -77,7 +89,24 @@ fn sha256_file(path: &Path) -> Result<String, String> {
         source: &Path,
         deadline: Instant,
     ) -> Option<PathBuf> {
-        optimize_inner(profile, source, deadline).ok().flatten()
+        optimize_until_cancellable(profile, source, deadline, None)
+    }
+
+    pub(super) fn optimize_until_cancellable(
+        profile: &Path,
+        source: &Path,
+        deadline: Instant,
+        cancel: Option<&AtomicBool>,
+    ) -> Option<PathBuf> {
+        optimize_inner(profile, source, deadline, cancel).ok().flatten()
+    }
+
+    fn is_cancelled(cancel: Option<&AtomicBool>) -> bool {
+        cancel.is_some_and(|flag| flag.load(Ordering::Relaxed))
+    }
+
+    fn cancelled_error() -> String {
+        crate::jobs::CANCELLED.into()
     }
 
     pub(super) fn next_bitrate(
@@ -100,12 +129,19 @@ fn sha256_file(path: &Path) -> Result<String, String> {
         profile: &Path,
         source: &Path,
         deadline: Instant,
+        cancel: Option<&AtomicBool>,
     ) -> Result<Option<PathBuf>, String> {
+        if is_cancelled(cancel) {
+            return Ok(None);
+        }
         if !eligible(source) {
             return Ok(None);
         }
         let before = crate::board_save::revision(source)?;
         let hash = sha256_file(source)?;
+        if is_cancelled(cancel) {
+            return Ok(None);
+        }
         if crate::board_save::revision(source)? != before {
             return Ok(None);
         }
@@ -128,6 +164,9 @@ fn sha256_file(path: &Path) -> Result<String, String> {
         let info = match probe(source) {
             Ok(info) => info,
             Err(error) => {
+                if is_cancelled(cancel) {
+                    return Ok(None);
+                }
                 if deterministic_reject(&error) {
                     let _ = fs::write(dir.join(format!("{hash}-{RULES_VERSION}.keep")), b"");
                 }
@@ -137,6 +176,9 @@ fn sha256_file(path: &Path) -> Result<String, String> {
                 return Ok(None);
             }
         };
+        if is_cancelled(cancel) {
+            return Ok(None);
+        }
         let base_bitrate = ((info.width as f64 * info.height as f64 * BITRATE_BITS_PER_PIXEL).round()
             as u32)
             .max(MIN_BITRATE);
@@ -145,6 +187,9 @@ fn sha256_file(path: &Path) -> Result<String, String> {
         let mut accepted_temp = None;
         let mut budget_stopped = false;
         for attempt in 1..=MAX_ATTEMPTS {
+            if is_cancelled(cancel) {
+                return Ok(None);
+            }
             if started.elapsed() > TOTAL_ATTEMPT_BUDGET || Instant::now() >= deadline {
                 if debug_enabled() {
                     eprintln!(
@@ -159,11 +204,11 @@ fn sha256_file(path: &Path) -> Result<String, String> {
                 "{hash}-{RULES_VERSION}-{}.tmp",
                 uuid::Uuid::new_v4()
             ));
-            let metrics = match transcode_and_verify(source, &info, bitrate, &temp, deadline) {
+            let metrics = match transcode_and_verify(source, &info, bitrate, &temp, deadline, cancel) {
                 Ok(metrics) => metrics,
                 Err(error) => {
                     let _ = fs::remove_file(&temp);
-                    if deterministic_reject(&error) {
+                    if !is_cancelled(cancel) && deterministic_reject(&error) {
                         let _ = fs::write(dir.join(format!("{hash}-{RULES_VERSION}.keep")), b"");
                     }
                     if debug_enabled() {
@@ -174,6 +219,10 @@ fn sha256_file(path: &Path) -> Result<String, String> {
                     return Ok(None);
                 }
             };
+            if is_cancelled(cancel) {
+                let _ = fs::remove_file(&temp);
+                return Ok(None);
+            }
             let source_len = fs::metadata(source).map_err(|error| error.to_string())?.len();
             let output_len = fs::metadata(&temp).map_err(|error| error.to_string())?.len();
             let size_ok = output_len > 0 && (output_len as f64) <= source_len as f64 * SIZE_RATIO;
@@ -182,6 +231,10 @@ fn sha256_file(path: &Path) -> Result<String, String> {
                 && metrics.p05 >= SSIM_P05_MIN
                 && metrics.min >= SSIM_MIN_MIN;
             let revision_unchanged = crate::board_save::revision(source)? == before;
+            if is_cancelled(cancel) {
+                let _ = fs::remove_file(&temp);
+                return Ok(None);
+            }
             let accepted = size_ok && quality_ok && revision_unchanged;
             if debug_enabled() {
                 eprintln!(
@@ -217,11 +270,15 @@ fn sha256_file(path: &Path) -> Result<String, String> {
             bitrate = next;
         }
         let Some(temp) = accepted_temp else {
-            if !budget_stopped {
+            if !budget_stopped && !is_cancelled(cancel) {
                 let _ = fs::write(dir.join(format!("{hash}-{RULES_VERSION}.keep")), b"");
             }
             return Ok(None);
         };
+        if is_cancelled(cancel) {
+            let _ = fs::remove_file(&temp);
+            return Ok(None);
+        }
         if fs::rename(&temp, &cache).is_err() {
             let _ = fs::remove_file(&temp);
             if !fs::metadata(&cache).is_ok_and(|meta| meta.len() > 0) {
@@ -701,10 +758,14 @@ fn sha256_file(path: &Path) -> Result<String, String> {
         bitrate: u32,
         temp: &Path,
         deadline: Instant,
+        cancel: Option<&AtomicBool>,
     ) -> Result<Metrics, String> {
+        if is_cancelled(cancel) {
+            return Err(cancelled_error());
+        }
         unsafe {
             MFStartup(MF_VERSION, 0).map_err(|error| format!("MFStartup: {error:?}"))?;
-            let result = (|| transcode_inner(source, info, bitrate, temp, deadline))();
+            let result = (|| transcode_inner(source, info, bitrate, temp, deadline, cancel))();
             let _ = MFShutdown();
             result
         }
@@ -716,6 +777,7 @@ fn sha256_file(path: &Path) -> Result<String, String> {
         bitrate: u32,
         temp: &Path,
         deadline: Instant,
+        cancel: Option<&AtomicBool>,
     ) -> Result<Metrics, String> {
         unsafe {
             // Encode pass.
@@ -816,6 +878,9 @@ fn sha256_file(path: &Path) -> Result<String, String> {
                 height: info.height,
                 stride: decode_stride,
             })? {
+                if is_cancelled(cancel) {
+                    return Err(cancelled_error());
+                }
                 if started.elapsed() > ENCODE_BUDGET || Instant::now() >= deadline {
                     return Err("encode budget exceeded".into());
                 }
@@ -870,6 +935,9 @@ fn sha256_file(path: &Path) -> Result<String, String> {
             let (mut last_output, mut last_output_duration) = (0i64, 0i64);
             let verify_started = Instant::now();
             loop {
+                if is_cancelled(cancel) {
+                    return Err(cancelled_error());
+                }
                 if verify_started.elapsed() > VERIFY_BUDGET || Instant::now() >= deadline {
                     return Err("verification budget exceeded".into());
                 }
@@ -939,6 +1007,16 @@ pub(crate) fn optimized_copy_until(
     deadline: Instant,
 ) -> Option<PathBuf> {
     native::optimize_until(profile, source, deadline)
+}
+
+#[cfg(windows)]
+pub(crate) fn optimized_copy_until_cancellable(
+    profile: &Path,
+    source: &Path,
+    deadline: Instant,
+    cancel: Option<&AtomicBool>,
+) -> Option<PathBuf> {
+    native::optimize_until_cancellable(profile, source, deadline, cancel)
 }
 
 #[cfg(all(test, windows))]
@@ -1035,6 +1113,42 @@ mod tests {
         let dir = profile.join("video-optimize-cache");
         if let Ok(entries) = fs::read_dir(&dir) {
             assert_eq!(entries.count(), 0);
+        }
+    }
+
+    #[test]
+    fn cancelled_optimization_writes_no_cache_or_keep() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let root = tempfile::tempdir().unwrap();
+        let profile = root.path();
+        let source = root.path().join("sample.mp4");
+        let mut bytes = vec![0u8; 70 * 1024];
+        bytes[4..8].copy_from_slice(b"ftyp");
+        bytes[8..12].copy_from_slice(b"isom");
+        bytes[16..20].copy_from_slice(b"avcC");
+        bytes[20] = 1;
+        bytes[21] = 100;
+        fs::write(&source, &bytes).unwrap();
+        let cancel = AtomicBool::new(true);
+        assert_eq!(
+            optimized_copy_until_cancellable(
+                profile,
+                &source,
+                Instant::now() + SAVE_BUDGET,
+                Some(&cancel),
+            ),
+            None
+        );
+        assert!(cancel.load(Ordering::Relaxed));
+        let dir = profile.join("video-optimize-cache");
+        if let Ok(entries) = fs::read_dir(&dir) {
+            for entry in entries {
+                let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+                assert!(!name.ends_with(".keep"), "{name}");
+                assert!(!name.ends_with(".mp4"), "{name}");
+                assert!(!name.ends_with(".tmp"), "{name}");
+            }
+            assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
         }
     }
 

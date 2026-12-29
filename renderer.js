@@ -200,7 +200,10 @@ const { save, openBoardPath, recoverBoard, openVersionCopy } = createBoardFiles(
   session: () => ({ boardPath, diskRevision, packageLease, restoredVersion, revision, items, dirty: revision !== savedRevision }),
   chooseConflict: resolveSaveConflict,
   hideProgress(message) {
-    if (element('toast').textContent === message) element('toast').hidden = true;
+    if (element('toast-message').textContent === message) {
+      element('toast').hidden = true;
+      element('toast-action').hidden = true;
+    }
   },
   async exclusive(operation) {
     if (busy) return false;
@@ -384,12 +387,33 @@ function refreshCanvasToggleHint() {
   setShortcutTip(canvasToggle, label, 'canvas-only');
 }
 
-function toast(message, timeout = 3900) {
+function hideToastAction() {
+  const action = element('toast-action');
+  action.hidden = true;
+  action.disabled = false;
+  action.onclick = null;
+}
+
+function toast(message, timeout = 3900, action) {
   const node = element('toast');
-  node.textContent = message;
-  node.hidden = false;
+  const actionNode = element('toast-action');
+  element('toast-message').textContent = message;
   clearTimeout(toastTimer);
-  if (timeout) toastTimer = setTimeout(() => { node.hidden = true; }, timeout);
+  hideToastAction();
+  if (action) {
+    actionNode.textContent = action.label || 'Cancel';
+    actionNode.hidden = false;
+    actionNode.onclick = () => {
+      actionNode.disabled = true;
+      actionNode.onclick = null;
+      action.run();
+    };
+  }
+  node.hidden = false;
+  if (timeout) toastTimer = setTimeout(() => {
+    node.hidden = true;
+    hideToastAction();
+  }, timeout);
 }
 
 function rememberEdit(label, accepts, apply) {

@@ -7,7 +7,15 @@ use std::{
     fs::{self, File},
     io,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
 };
+
+fn check_cancel(cancel: Option<&AtomicBool>) -> Result<(), String> {
+    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+        return Err(crate::jobs::CANCELLED.into());
+    }
+    Ok(())
+}
 
 #[path = "board_save_staging.rs"]
 mod staging;
@@ -140,15 +148,28 @@ pub fn save(
     profile: &Path,
     target: &Path,
     expected: Option<&str>,
-    mut data: Value,
+    data: Value,
     allowed: &HashSet<PathBuf>,
 ) -> Result<Outcome, String> {
+    save_with_cancel(profile, target, expected, data, allowed, None)
+}
+
+pub fn save_with_cancel(
+    profile: &Path,
+    target: &Path,
+    expected: Option<&str>,
+    mut data: Value,
+    allowed: &HashSet<PathBuf>,
+    cancel: Option<&AtomicBool>,
+) -> Result<Outcome, String> {
+    check_cancel(cancel)?;
     let mut expected = ExpectedRevision::new(expected);
     if !expected.check(target)? {
         return Ok(Outcome::Conflict);
     }
     let mut sources = HashSet::new();
     for element in data["elements"].as_array().into_iter().flatten() {
+        check_cancel(cancel)?;
         if board_bundle::external_reference(element) {
             continue;
         }
@@ -169,19 +190,23 @@ pub fn save(
     }
     let mut checked = Vec::with_capacity(sources.len());
     for path in sources {
+        check_cancel(cancel)?;
         // A locked source will be reported by staging when it reads the asset.
         if let Some(token) = revision(&path).ok().flatten() {
             checked.push((path, token));
         }
     }
     crate::sharing::coalesce(&mut data, allowed)?;
-    let staged = board_bundle::stage(target, data, allowed, Some(profile))?;
+    check_cancel(cancel)?;
+    let staged =
+        board_bundle::stage_with_cancel(target, data, allowed, Some(profile), cancel)?;
     for (file, token) in checked {
+        check_cancel(cancel)?;
         if revision(&file)?.as_ref() != Some(&token) {
             return Err("A source changed while preparing the save. Try saving again.".into());
         }
     }
-    commit(profile, target, expected, staged)
+    commit(profile, target, expected, staged, cancel)
 }
 
 // Only Prepare for sharing pays for a second read of same-size candidates.
@@ -189,17 +214,31 @@ pub fn save(
 pub fn save_share(
     profile: &Path,
     target: &Path,
-    mut data: Value,
+    data: Value,
     allowed: &HashSet<PathBuf>,
 ) -> Result<Outcome, String> {
+    save_share_with_cancel(profile, target, data, allowed, None)
+}
+
+pub fn save_share_with_cancel(
+    profile: &Path,
+    target: &Path,
+    mut data: Value,
+    allowed: &HashSet<PathBuf>,
+    cancel: Option<&AtomicBool>,
+) -> Result<Outcome, String> {
+    check_cancel(cancel)?;
     let checked = crate::sharing::coalesce(&mut data, allowed)?;
-    let staged = board_bundle::stage(target, data, allowed, Some(profile))?;
+    check_cancel(cancel)?;
+    let staged =
+        board_bundle::stage_with_cancel(target, data, allowed, Some(profile), cancel)?;
     for (file, token) in checked {
+        check_cancel(cancel)?;
         if revision(&file)?.as_ref() != Some(&token) {
             return Err("A source changed while preparing the copy. Try sharing again.".into());
         }
     }
-    commit(profile, target, ExpectedRevision::new(None), staged)
+    commit(profile, target, ExpectedRevision::new(None), staged, cancel)
 }
 
 fn commit(
@@ -207,12 +246,15 @@ fn commit(
     target: &Path,
     mut expected: ExpectedRevision<'_>,
     mut staged: StagedArchive,
+    cancel: Option<&AtomicBool>,
 ) -> Result<Outcome, String> {
+    check_cancel(cancel)?;
     let checksum = if staged.path().parent().is_some_and(edit_revision::is_sync_folder) {
         Some(edit_revision::checksum(staged.as_file_mut()).map_err(err)?)
     } else {
         None
     };
+    check_cancel(cancel)?;
     // Serialize only the final check and replace across Frame processes for
     // this user. A profile lock leaves no sidecar files next to shared boards.
     fs::create_dir_all(profile).map_err(err)?;
@@ -224,6 +266,7 @@ fn commit(
         .open(profile.join("board-commit.lock"))
         .map_err(err)?;
     lock.lock().map_err(err)?;
+    check_cancel(cancel)?;
     let directory = save_directory(target)?;
     if staged.path().parent() != Some(directory.as_path()) {
         return Ok(Outcome::Conflict);
@@ -234,8 +277,10 @@ fn commit(
     if !expected.check(target)? {
         return Ok(Outcome::Conflict);
     }
+    check_cancel(cancel)?;
     let mut warning = None;
     let saved = if expected.is_new() {
+        check_cancel(cancel)?;
         match staged.persist(target, false) {
             Ok(file) => file,
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Ok(Outcome::Conflict),
@@ -247,12 +292,16 @@ fn commit(
         warning = crate::versions::Versions::open(profile)
             .and_then(|mut history| history.capture(target, File::open(target).map_err(err)?))
             .err();
-        let Some(file) = replace_checked(&mut staged, target, &mut expected, checksum.is_some())?
+        check_cancel(cancel)?;
+        let Some(file) =
+            replace_checked(&mut staged, target, &mut expected, checksum.is_some(), cancel)?
         else {
             return Ok(Outcome::Conflict);
         };
         file
     };
+    // Once persist succeeds the save is committed; a late cancellation must
+    // still report success so the open board matches the file on disk.
     let current = edit_revision::token(file_revision(&saved)?.0, checksum.as_deref());
     drop(saved);
     let mut verification = ExpectedRevision::new(Some(&current));
@@ -267,14 +316,17 @@ fn replace_checked(
     target: &Path,
     expected: &mut ExpectedRevision<'_>,
     _sync_folder: bool,
+    cancel: Option<&AtomicBool>,
 ) -> Result<Option<File>, String> {
     #[cfg(windows)]
     let mut delays = [50, 100, 200, 400].into_iter();
     loop {
+        check_cancel(cancel)?;
         // A sync client may deliver different bytes while releasing its handle.
         if !expected.check(target)? {
             return Ok(None);
         }
+        check_cancel(cancel)?;
         match staged.persist(target, true) {
             Ok(file) => return Ok(Some(file)),
             Err(error) => {
@@ -356,7 +408,7 @@ mod tests {
                     sleep(Duration::from_millis(120));
                     drop(read);
                 });
-                let saved = replace_checked(&mut staged, path, &mut expected, true).unwrap();
+                let saved = replace_checked(&mut staged, path, &mut expected, true, None).unwrap();
                 assert_eq!(saved.is_some(), !external_edit);
             });
             if external_edit {
@@ -420,7 +472,7 @@ mod tests {
         let outcomes = std::thread::scope(|s| {
             let threads = pending.map(|temp| {
                 let args = (root.path(), &path, &old);
-                s.spawn(move || commit(args.0, args.1, ExpectedRevision::new(Some(args.2)), temp).unwrap())
+                s.spawn(move || commit(args.0, args.1, ExpectedRevision::new(Some(args.2)), temp, None).unwrap())
             });
             threads.map(|t| t.join().unwrap())
         });
@@ -489,7 +541,7 @@ mod tests {
         let temp_path = staged.path().to_owned();
         fs::write(&path, b"external update").unwrap();
         assert!(matches!(
-            commit(root.path(), &path, ExpectedRevision::new(old.as_deref()), staged).unwrap(),
+            commit(root.path(), &path, ExpectedRevision::new(old.as_deref()), staged, None).unwrap(),
             Outcome::Conflict
         ));
         assert!(!temp_path.exists());
@@ -583,6 +635,52 @@ mod tests {
         };
         assert!(error.contains("Open or import the media before saving"));
         assert!(!target.exists());
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn cancellation_after_first_staged_asset_keeps_target_and_cleans_temp() {
+        let root = tempfile::tempdir().unwrap();
+        let profile = root.path().join("profile");
+        let target = root.path().join("board.frame");
+        let a = root.path().join("a.png");
+        let b = root.path().join("b.png");
+        fs::write(&a, b"first image").unwrap();
+        fs::write(&b, b"second image").unwrap();
+        let allowed: HashSet<PathBuf> = [a.clone(), b.clone()].into_iter().collect();
+        let data = json!({"format":"frame","version":1,"elements":[
+            {"type":"image","path":a,"x":10,"y":10,"width":100,"height":100},
+            {"type":"image","path":b,"x":20,"y":10,"width":100,"height":100}
+        ]});
+        fs::write(&target, b"previous board").unwrap();
+        let original = fs::read(&target).unwrap();
+        let expected = revision(&target).unwrap();
+        let cancel = std::sync::Arc::new(AtomicBool::new(false));
+        let flag = cancel.clone();
+        board_bundle::stage_test::after_first_asset(move |_| {
+            flag.store(true, Ordering::Relaxed);
+        });
+        let error = match save_with_cancel(
+            &profile,
+            &target,
+            expected.as_deref(),
+            data,
+            &allowed,
+            Some(&cancel),
+        ) {
+            Err(error) => error,
+            Ok(_) => panic!("cancelled save should fail"),
+        };
+        assert!(error.contains(crate::jobs::CANCELLED), "{error}");
+        assert_eq!(fs::read(&target).unwrap(), original);
+        assert_eq!(revision(&target).unwrap(), expected);
+        let temp = fs::read_dir(root.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with(".frame-save-") && name.ends_with(".tmp"))
+            .count();
+        assert_eq!(temp, 0);
     }
 
     #[test]

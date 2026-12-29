@@ -387,6 +387,7 @@ async fn save_board(
     state: &Runtime,
     mut value: Value,
 ) -> Result<Value, String> {
+    let job = state.jobs.start(&value)?;
     let previous = PathBuf::from(input(&value, "path"));
     let mut path = previous.clone();
     let partial = state.partial_boards.lock().map_err(err)?.skipped(&previous) > 0;
@@ -441,8 +442,14 @@ async fn save_board(
             // A different target was explicitly chosen in the native Save As dialog.
             board_save::revision(&target)?
         };
-        if share { return board_save::save_share(&profile, &target, scene, &allowed); }
-        board_save::save(&profile, &target, expected.as_deref(), scene, &allowed)
+        if share {
+            return board_save::save_share_with_cancel(
+                &profile, &target, scene, &allowed, Some(job.flag()),
+            );
+        }
+        board_save::save_with_cancel(
+            &profile, &target, expected.as_deref(), scene, &allowed, Some(job.flag()),
+        )
     })
         .await
         .map_err(err)??;

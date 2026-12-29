@@ -172,7 +172,7 @@ fn disconnected_drive_preserves_board_and_recovers_edits() {
     drive.unmount().unwrap();
     assert!(!target.try_exists().unwrap_or(false));
     assert!(!matches!(
-        commit(&profile, &target, ExpectedRevision::new(Some(&expected)), staged),
+        commit(&profile, &target, ExpectedRevision::new(Some(&expected)), staged, None),
         Ok(Outcome::Saved(..))
     ));
     assert!(
@@ -215,7 +215,7 @@ fn disconnected_drive_preserves_board_and_recovers_edits() {
     drive.unmount().unwrap();
     assert_eq!(drive.mount(&other).join(filename), target);
     assert!(matches!(
-        commit(&profile, &new_target, ExpectedRevision::new(None), staged).unwrap(),
+        commit(&profile, &new_target, ExpectedRevision::new(None), staged, None).unwrap(),
         Outcome::Conflict
     ));
     assert!(!new_temp.exists());
@@ -360,7 +360,7 @@ fn check_volume_interruption(timeout: Duration) {
         fs::write(root.join("interruption-ready"), []).unwrap();
         wait_for(&root, "volume-offline", timeout);
         assert!(!matches!(
-            commit(&profile, &board, ExpectedRevision::new(Some(&revision_before)), staged),
+            commit(&profile, &board, ExpectedRevision::new(Some(&revision_before)), staged, None),
             Ok(Outcome::Saved(..))
         ));
         pending
