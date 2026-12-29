@@ -400,7 +400,9 @@ pub(crate) fn stage(
                 let prefix = format!("assets/{}", Uuid::new_v4());
                 let layout = media_layout(source)?;
                 let name = format!("{prefix}/{}", layout.first().ok_or("Missing media.")?.1);
-                let packed_source = if element["type"].as_str() == Some("video") {
+                let packed_source = if element["type"].as_str() == Some("video")
+                    && std::env::var_os("FRAME_VIDEO_OPTIMIZE").is_some()
+                {
                     match optimized_videos.get(&key) {
                         Some(value) => value.clone(),
                         None => {
