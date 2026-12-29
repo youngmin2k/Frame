@@ -272,6 +272,76 @@ fn sha256_file(path: &Path) -> Result<String, String> {
         std::env::var_os("FRAME_VIDEO_OPTIMIZE_DEBUG").is_some()
     }
 
+    const AVCC_RECORD_BYTES: usize = 6;
+    pub(super) const AVCC_SCAN_CHUNK_BYTES: usize = 256 * 1024;
+
+    fn scan_avc_profile_chunk(data: &[u8], found_valid: &mut bool, allowed: &mut bool) {
+        for window in data.windows(AVCC_RECORD_BYTES) {
+            if &window[..4] == b"avcC" && window[4] == 1 {
+                *found_valid = true;
+                if !matches!(window[5], 66 | 77 | 88 | 100) {
+                    *allowed = false;
+                }
+            }
+        }
+    }
+
+    pub(super) struct AvcProfileScan {
+        carry: Vec<u8>,
+        found_valid: bool,
+        allowed: bool,
+    }
+
+    impl AvcProfileScan {
+        pub(super) fn new() -> Self {
+            Self {
+                carry: Vec::new(),
+                found_valid: false,
+                allowed: true,
+            }
+        }
+
+        pub(super) fn push(&mut self, chunk: &[u8]) {
+            if chunk.is_empty() {
+                return;
+            }
+            let mut data = Vec::with_capacity(self.carry.len() + chunk.len());
+            data.extend_from_slice(&self.carry);
+            data.extend_from_slice(chunk);
+            scan_avc_profile_chunk(&data, &mut self.found_valid, &mut self.allowed);
+            let keep = data.len().min(AVCC_RECORD_BYTES - 1);
+            self.carry.clear();
+            self.carry.extend_from_slice(&data[data.len() - keep..]);
+        }
+
+        pub(super) fn accepted(&self) -> bool {
+            self.found_valid && self.allowed
+        }
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(super) fn avcc_profiles_allowed(data: &[u8]) -> bool {
+        let mut scan = AvcProfileScan::new();
+        scan.push(data);
+        scan.accepted()
+    }
+
+    fn avcc_profiles_allowed_file(source: &Path) -> bool {
+        let Ok(mut file) = fs::File::open(source) else {
+            return false;
+        };
+        let mut scan = AvcProfileScan::new();
+        let mut buffer = vec![0u8; AVCC_SCAN_CHUNK_BYTES];
+        loop {
+            match file.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(read) => scan.push(&buffer[..read]),
+                Err(_) => return false,
+            }
+        }
+        scan.accepted()
+    }
+
     fn eligible(source: &Path) -> bool {
         let extension = source
             .extension()
@@ -291,7 +361,11 @@ fn sha256_file(path: &Path) -> Result<String, String> {
             return false;
         };
         let mut header = [0u8; 12];
-        file.read_exact(&mut header).is_ok() && &header[4..8] == b"ftyp"
+        if file.read_exact(&mut header).is_err() || &header[4..8] != b"ftyp" {
+            return false;
+        }
+        drop(file);
+        avcc_profiles_allowed_file(source)
     }
 
     struct Frame {
@@ -828,6 +902,9 @@ mod tests {
         let mut bytes = vec![0u8; 70 * 1024];
         bytes[4..8].copy_from_slice(b"ftyp");
         bytes[8..12].copy_from_slice(b"isom");
+        bytes[16..20].copy_from_slice(b"avcC");
+        bytes[20] = 1;
+        bytes[21] = 100;
         fs::write(&source, &bytes).unwrap();
         let hash = sha256_file(&source).unwrap();
         let dir = profile.join("video-optimize-cache");
@@ -841,6 +918,39 @@ mod tests {
         fs::remove_file(dir.join(format!("{hash}-v1.keep"))).unwrap();
         fs::write(dir.join(format!("{hash}.done")), b"").unwrap();
         assert_eq!(super::native::optimize(profile, &source), None);
+    }
+
+    #[test]
+    fn avcc_profile_whitelist_accepts_high_and_rejects_high_ten() {
+        let record = |profile: u8| {
+            let mut data = vec![0u8; 8];
+            data.extend_from_slice(b"avcC");
+            data.push(1);
+            data.push(profile);
+            data
+        };
+        assert!(super::native::avcc_profiles_allowed(&record(100)));
+        assert!(super::native::avcc_profiles_allowed(&record(66)));
+        assert!(!super::native::avcc_profiles_allowed(&record(110)));
+        assert!(!super::native::avcc_profiles_allowed(b"not a video"));
+        let mut mixed = record(100);
+        mixed.extend_from_slice(&record(110));
+        assert!(!super::native::avcc_profiles_allowed(&mixed));
+    }
+
+    #[test]
+    fn avcc_profile_scan_detects_record_across_chunk_boundary() {
+        let boundary = super::native::AVCC_SCAN_CHUNK_BYTES;
+        let mut data = vec![0u8; boundary + 32];
+        let start = boundary - 3;
+        data[start..start + 4].copy_from_slice(b"avcC");
+        data[start + 4] = 1;
+        data[start + 5] = 100;
+        let mut scan = super::native::AvcProfileScan::new();
+        scan.push(&data[..boundary]);
+        assert!(!scan.accepted());
+        scan.push(&data[boundary..]);
+        assert!(scan.accepted());
     }
 
     #[test]
