@@ -57,6 +57,8 @@ fn sha256_file(path: &Path) -> Result<String, String> {
     const SSIM_MIN_MIN: f64 = 0.93;
     const ENCODE_BUDGET: Duration = Duration::from_secs(20);
     const VERIFY_BUDGET: Duration = Duration::from_secs(20);
+    const TOTAL_ATTEMPT_BUDGET: Duration = Duration::from_secs(30);
+    const MAX_ATTEMPTS: usize = 3;
     const TIMING_TOLERANCE: i64 = 100_000;
 
     pub(super) fn optimize(profile: &Path, source: &Path) -> Option<PathBuf> {
@@ -85,14 +87,9 @@ fn sha256_file(path: &Path) -> Result<String, String> {
             return Ok(None);
         }
         fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
-        let temp = dir.join(format!(
-            "{hash}-{RULES_VERSION}-{}.tmp",
-            uuid::Uuid::new_v4()
-        ));
-        let metrics = match transcode_and_verify(source, &temp) {
-            Ok(metrics) => metrics,
+        let info = match probe(source) {
+            Ok(info) => info,
             Err(error) => {
-                let _ = fs::remove_file(&temp);
                 if deterministic_reject(&error) {
                     let _ = fs::write(dir.join(format!("{hash}-{RULES_VERSION}.keep")), b"");
                 }
@@ -102,34 +99,88 @@ fn sha256_file(path: &Path) -> Result<String, String> {
                 return Ok(None);
             }
         };
-        let source_len = fs::metadata(source).map_err(|error| error.to_string())?.len();
-        let output_len = fs::metadata(&temp).map_err(|error| error.to_string())?.len();
-        let accepted = metrics.frames > 0
-            && output_len > 0
-            && (output_len as f64) <= source_len as f64 * SIZE_RATIO
-            && metrics.mean >= SSIM_MEAN_MIN
-            && metrics.p05 >= SSIM_P05_MIN
-            && metrics.min >= SSIM_MIN_MIN
-            && crate::board_save::revision(source)? == before;
-        if debug_enabled() {
-            eprintln!(
-                "video optimize: frames={} source={} output={} ratio={:.3} ssim mean={:.4} p05={:.4} min={:.4} span={} accepted={}",
-                metrics.frames,
-                source_len,
-                output_len,
-                output_len as f64 / source_len.max(1) as f64,
-                metrics.mean,
-                metrics.p05,
-                metrics.min,
-                metrics.span,
-                accepted
-            );
-        }
-        if !accepted {
+        let base_bitrate = ((info.width as f64 * info.height as f64 * BITRATE_BITS_PER_PIXEL).round()
+            as u32)
+            .max(MIN_BITRATE);
+        let mut bitrate = base_bitrate;
+        let started = Instant::now();
+        let mut accepted_temp = None;
+        for attempt in 1..=MAX_ATTEMPTS {
+            if started.elapsed() > TOTAL_ATTEMPT_BUDGET {
+                if debug_enabled() {
+                    eprintln!(
+                        "video optimize: attempt budget exceeded after {} attempt(s)",
+                        attempt - 1
+                    );
+                }
+                break;
+            }
+            let temp = dir.join(format!(
+                "{hash}-{RULES_VERSION}-{}.tmp",
+                uuid::Uuid::new_v4()
+            ));
+            let metrics = match transcode_and_verify(source, &info, bitrate, &temp) {
+                Ok(metrics) => metrics,
+                Err(error) => {
+                    let _ = fs::remove_file(&temp);
+                    if deterministic_reject(&error) {
+                        let _ = fs::write(dir.join(format!("{hash}-{RULES_VERSION}.keep")), b"");
+                    }
+                    if debug_enabled() {
+                        eprintln!(
+                            "video optimize skipped: {error} (attempt={attempt} bitrate={bitrate})"
+                        );
+                    }
+                    return Ok(None);
+                }
+            };
+            let source_len = fs::metadata(source).map_err(|error| error.to_string())?.len();
+            let output_len = fs::metadata(&temp).map_err(|error| error.to_string())?.len();
+            let size_ok = output_len > 0 && (output_len as f64) <= source_len as f64 * SIZE_RATIO;
+            let quality_ok = metrics.frames > 0
+                && metrics.mean >= SSIM_MEAN_MIN
+                && metrics.p05 >= SSIM_P05_MIN
+                && metrics.min >= SSIM_MIN_MIN;
+            let revision_unchanged = crate::board_save::revision(source)? == before;
+            let accepted = size_ok && quality_ok && revision_unchanged;
+            if debug_enabled() {
+                eprintln!(
+                    "video optimize: attempt={attempt} bitrate={bitrate} frames={} source={} output={} ratio={:.3} ssim mean={:.4} p05={:.4} min={:.4} span={} accepted={}",
+                    metrics.frames,
+                    source_len,
+                    output_len,
+                    output_len as f64 / source_len.max(1) as f64,
+                    metrics.mean,
+                    metrics.p05,
+                    metrics.min,
+                    metrics.span,
+                    accepted
+                );
+            }
+            if accepted {
+                accepted_temp = Some(temp);
+                break;
+            }
             let _ = fs::remove_file(&temp);
+            if !revision_unchanged {
+                break;
+            }
+            let next = if !size_ok && quality_ok {
+                (bitrate * 3 / 4).max(MIN_BITRATE)
+            } else if size_ok && !quality_ok {
+                (base_bitrate * 2).min(bitrate * 4 / 3)
+            } else {
+                break;
+            };
+            if next == bitrate {
+                break;
+            }
+            bitrate = next;
+        }
+        let Some(temp) = accepted_temp else {
             let _ = fs::write(dir.join(format!("{hash}-{RULES_VERSION}.keep")), b"");
             return Ok(None);
-        }
+        };
         if fs::rename(&temp, &cache).is_err() {
             let _ = fs::remove_file(&temp);
             if !fs::metadata(&cache).is_ok_and(|meta| meta.len() > 0) {
@@ -517,20 +568,41 @@ fn sha256_file(path: &Path) -> Result<String, String> {
         frame_ssim(a, width, b, width, width, height)
     }
 
-    fn transcode_and_verify(source: &Path, temp: &Path) -> Result<Metrics, String> {
+    fn probe(source: &Path) -> Result<VideoInfo, String> {
         unsafe {
             MFStartup(MF_VERSION, 0).map_err(|error| format!("MFStartup: {error:?}"))?;
-            let result = (|| transcode_inner(source, temp))();
+            let result = (|| {
+                let reader = open_reader(source)?;
+                inspect(&reader)
+            })();
             let _ = MFShutdown();
             result
         }
     }
 
-    unsafe fn transcode_inner(source: &Path, temp: &Path) -> Result<Metrics, String> {
+    fn transcode_and_verify(
+        source: &Path,
+        info: &VideoInfo,
+        bitrate: u32,
+        temp: &Path,
+    ) -> Result<Metrics, String> {
+        unsafe {
+            MFStartup(MF_VERSION, 0).map_err(|error| format!("MFStartup: {error:?}"))?;
+            let result = (|| transcode_inner(source, info, bitrate, temp))();
+            let _ = MFShutdown();
+            result
+        }
+    }
+
+    unsafe fn transcode_inner(
+        source: &Path,
+        info: &VideoInfo,
+        bitrate: u32,
+        temp: &Path,
+    ) -> Result<Metrics, String> {
         unsafe {
             // Encode pass.
             let reader = open_reader(source)?;
-            let info = inspect(&reader)?;
             let width = info.width as usize;
             let height = info.height as usize;
             reader
@@ -556,8 +628,6 @@ fn sha256_file(path: &Path) -> Result<String, String> {
             if decode_stride == 0 || (decode_stride as i32) < 0 {
                 return Err("unsupported pixel stride".into());
             }
-            let bitrate = ((info.width as f64 * info.height as f64 * BITRATE_BITS_PER_PIXEL).round() as u32)
-                .max(MIN_BITRATE);
             let wide: Vec<u16> = OsStr::new(temp).encode_wide().chain(Some(0)).collect();
             let mut attributes: Option<IMFAttributes> = None;
             MFCreateAttributes(&mut attributes, 1).map_err(|error| format!("{error:?}"))?;
