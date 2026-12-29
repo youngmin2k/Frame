@@ -6,6 +6,7 @@ use std::{
     io::{self, BufRead, BufReader, BufWriter, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     sync::Arc,
+    time::Instant,
 };
 use tempfile::{Builder, TempDir};
 use uuid::Uuid;
@@ -369,6 +370,9 @@ pub(crate) fn stage(
     // alias disappears while this package is being written.
     let parent = crate::board_save::save_directory(path)?;
     crate::board_save::StagedArchive::reap(&parent, profile);
+    let video_deadline = std::env::var_os("FRAME_VIDEO_OPTIMIZE")
+        .is_some()
+        .then(|| Instant::now() + crate::video_optimize::save_budget());
     let mut entries = Vec::new();
     let mut required = 4096_u64;
     let mut assets = HashMap::<PathBuf, String>::new();
@@ -401,13 +405,15 @@ pub(crate) fn stage(
                 let layout = media_layout(source)?;
                 let name = format!("{prefix}/{}", layout.first().ok_or("Missing media.")?.1);
                 let packed_source = if element["type"].as_str() == Some("video")
-                    && std::env::var_os("FRAME_VIDEO_OPTIMIZE").is_some()
+                    && let Some(deadline) = video_deadline
                 {
                     match optimized_videos.get(&key) {
                         Some(value) => value.clone(),
                         None => {
                             let value = profile.and_then(|profile| {
-                                crate::video_optimize::optimized_copy(profile, source)
+                                crate::video_optimize::optimized_copy_until(
+                                    profile, source, deadline,
+                                )
                             });
                             optimized_videos.insert(key.clone(), value.clone());
                             value

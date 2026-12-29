@@ -3,9 +3,25 @@
 //! luma SSIM, and falls back to the original file whenever a check is not met.
 
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+const SAVE_BUDGET: Duration = Duration::from_secs(20);
+
+pub(crate) fn save_budget() -> Duration {
+    SAVE_BUDGET
+}
 
 #[cfg(not(windows))]
 pub(crate) fn optimized_copy(_profile: &Path, _source: &Path) -> Option<PathBuf> {
+    None
+}
+
+#[cfg(not(windows))]
+pub(crate) fn optimized_copy_until(
+    _profile: &Path,
+    _source: &Path,
+    _deadline: Instant,
+) -> Option<PathBuf> {
     None
 }
 
@@ -61,11 +77,19 @@ fn sha256_file(path: &Path) -> Result<String, String> {
     const MAX_ATTEMPTS: usize = 3;
     const TIMING_TOLERANCE: i64 = 100_000;
 
-    pub(super) fn optimize(profile: &Path, source: &Path) -> Option<PathBuf> {
-        optimize_inner(profile, source).ok().flatten()
+    pub(super) fn optimize_until(
+        profile: &Path,
+        source: &Path,
+        deadline: Instant,
+    ) -> Option<PathBuf> {
+        optimize_inner(profile, source, deadline).ok().flatten()
     }
 
-    fn optimize_inner(profile: &Path, source: &Path) -> Result<Option<PathBuf>, String> {
+    fn optimize_inner(
+        profile: &Path,
+        source: &Path,
+        deadline: Instant,
+    ) -> Result<Option<PathBuf>, String> {
         if !eligible(source) {
             return Ok(None);
         }
@@ -84,6 +108,9 @@ fn sha256_file(path: &Path) -> Result<String, String> {
             return Ok(Some(cache));
         }
         if dir.join(format!("{hash}-{RULES_VERSION}.keep")).is_file() {
+            return Ok(None);
+        }
+        if Instant::now() >= deadline {
             return Ok(None);
         }
         fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
@@ -105,21 +132,23 @@ fn sha256_file(path: &Path) -> Result<String, String> {
         let mut bitrate = base_bitrate;
         let started = Instant::now();
         let mut accepted_temp = None;
+        let mut budget_stopped = false;
         for attempt in 1..=MAX_ATTEMPTS {
-            if started.elapsed() > TOTAL_ATTEMPT_BUDGET {
+            if started.elapsed() > TOTAL_ATTEMPT_BUDGET || Instant::now() >= deadline {
                 if debug_enabled() {
                     eprintln!(
                         "video optimize: attempt budget exceeded after {} attempt(s)",
                         attempt - 1
                     );
                 }
+                budget_stopped = true;
                 break;
             }
             let temp = dir.join(format!(
                 "{hash}-{RULES_VERSION}-{}.tmp",
                 uuid::Uuid::new_v4()
             ));
-            let metrics = match transcode_and_verify(source, &info, bitrate, &temp) {
+            let metrics = match transcode_and_verify(source, &info, bitrate, &temp, deadline) {
                 Ok(metrics) => metrics,
                 Err(error) => {
                     let _ = fs::remove_file(&temp);
@@ -178,7 +207,9 @@ fn sha256_file(path: &Path) -> Result<String, String> {
             bitrate = next;
         }
         let Some(temp) = accepted_temp else {
-            let _ = fs::write(dir.join(format!("{hash}-{RULES_VERSION}.keep")), b"");
+            if !budget_stopped {
+                let _ = fs::write(dir.join(format!("{hash}-{RULES_VERSION}.keep")), b"");
+            }
             return Ok(None);
         };
         if fs::rename(&temp, &cache).is_err() {
@@ -659,10 +690,11 @@ fn sha256_file(path: &Path) -> Result<String, String> {
         info: &VideoInfo,
         bitrate: u32,
         temp: &Path,
+        deadline: Instant,
     ) -> Result<Metrics, String> {
         unsafe {
             MFStartup(MF_VERSION, 0).map_err(|error| format!("MFStartup: {error:?}"))?;
-            let result = (|| transcode_inner(source, info, bitrate, temp))();
+            let result = (|| transcode_inner(source, info, bitrate, temp, deadline))();
             let _ = MFShutdown();
             result
         }
@@ -673,6 +705,7 @@ fn sha256_file(path: &Path) -> Result<String, String> {
         info: &VideoInfo,
         bitrate: u32,
         temp: &Path,
+        deadline: Instant,
     ) -> Result<Metrics, String> {
         unsafe {
             // Encode pass.
@@ -773,7 +806,7 @@ fn sha256_file(path: &Path) -> Result<String, String> {
                 height: info.height,
                 stride: decode_stride,
             })? {
-                if started.elapsed() > ENCODE_BUDGET {
+                if started.elapsed() > ENCODE_BUDGET || Instant::now() >= deadline {
                     return Err("encode budget exceeded".into());
                 }
                 if frame.duration <= 0 {
@@ -827,6 +860,9 @@ fn sha256_file(path: &Path) -> Result<String, String> {
             let (mut last_output, mut last_output_duration) = (0i64, 0i64);
             let verify_started = Instant::now();
             loop {
+                if verify_started.elapsed() > VERIFY_BUDGET || Instant::now() >= deadline {
+                    return Err("verification budget exceeded".into());
+                }
                 let source_frame = next_frame(&source_decoder)?;
                 let output_frame = next_frame(&output_decoder)?;
                 match (source_frame, output_frame) {
@@ -856,9 +892,6 @@ fn sha256_file(path: &Path) -> Result<String, String> {
                         last_output = output_frame.timestamp;
                         last_output_duration = output_frame.duration;
                         decoded += 1;
-                        if verify_started.elapsed() > VERIFY_BUDGET {
-                            return Err("verification budget exceeded".into());
-                        }
                     }
                 }
             }
@@ -886,7 +919,16 @@ fn sha256_file(path: &Path) -> Result<String, String> {
 
 #[cfg(windows)]
 pub(crate) fn optimized_copy(profile: &Path, source: &Path) -> Option<PathBuf> {
-    native::optimize(profile, source)
+    optimized_copy_until(profile, source, Instant::now() + SAVE_BUDGET)
+}
+
+#[cfg(windows)]
+pub(crate) fn optimized_copy_until(
+    profile: &Path,
+    source: &Path,
+    deadline: Instant,
+) -> Option<PathBuf> {
+    native::optimize_until(profile, source, deadline)
 }
 
 #[cfg(all(test, windows))]
@@ -911,13 +953,35 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let cached = dir.join(format!("{hash}-v1.mp4"));
         fs::write(&cached, b"cached-output").unwrap();
-        assert_eq!(super::native::optimize(profile, &source), Some(cached.clone()));
+        assert_eq!(super::optimized_copy(profile, &source), Some(cached.clone()));
         fs::remove_file(&cached).unwrap();
         fs::write(dir.join(format!("{hash}-v1.keep")), b"").unwrap();
-        assert_eq!(super::native::optimize(profile, &source), None);
+        assert_eq!(super::optimized_copy(profile, &source), None);
         fs::remove_file(dir.join(format!("{hash}-v1.keep"))).unwrap();
         fs::write(dir.join(format!("{hash}.done")), b"").unwrap();
-        assert_eq!(super::native::optimize(profile, &source), None);
+        assert_eq!(super::optimized_copy(profile, &source), None);
+    }
+
+    #[test]
+    fn expired_deadline_returns_none_without_writing_cache_or_keep() {
+        let root = tempfile::tempdir().unwrap();
+        let profile = root.path();
+        let source = root.path().join("sample.mp4");
+        let mut bytes = vec![0u8; 70 * 1024];
+        bytes[4..8].copy_from_slice(b"ftyp");
+        bytes[8..12].copy_from_slice(b"isom");
+        bytes[16..20].copy_from_slice(b"avcC");
+        bytes[20] = 1;
+        bytes[21] = 100;
+        fs::write(&source, &bytes).unwrap();
+        let deadline = Instant::now()
+            .checked_sub(Duration::from_secs(1))
+            .unwrap_or_else(Instant::now);
+        assert_eq!(optimized_copy_until(profile, &source, deadline), None);
+        let dir = profile.join("video-optimize-cache");
+        if let Ok(entries) = fs::read_dir(&dir) {
+            assert_eq!(entries.count(), 0);
+        }
     }
 
     #[test]
