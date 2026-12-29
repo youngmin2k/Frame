@@ -1,4 +1,10 @@
 {
+  "2.9.40": [
+    "Paste an X post link to add its videos and photos again. Frame reads the public post through a fallback source when the X page is only a JavaScript shell.",
+    "Save all and closing a window no longer lose text typed into a note while the board is saving.",
+    "Recovery drafts keep the latest state after you undo and switch tabs while a background write is still finishing.",
+    "Saving or sharing a board stores identical image, video and audio files only once while keeping each card's own name, position and notes."
+  ],
   "2.9.39": [
     "Open large boards with an early view of the visible images. Fit All draws large photo layouts faster and restores original detail as you zoom in.",
     "Keep multiple boards open in tabs with separate undo history and recovery drafts. Restore previously saved tabs or use Save all to save your work.",
