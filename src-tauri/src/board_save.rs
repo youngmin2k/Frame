@@ -350,10 +350,10 @@ mod tests {
             thread::scope(|scope| {
                 let path = &path;
                 scope.spawn(move || {
-                    sleep(Duration::from_millis(120));
                     if external_edit {
                         fs::write(path, b"external save").unwrap();
                     }
+                    sleep(Duration::from_millis(120));
                     drop(read);
                 });
                 let saved = replace_checked(&mut staged, path, &mut expected, true).unwrap();

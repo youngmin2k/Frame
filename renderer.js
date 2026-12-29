@@ -1641,11 +1641,15 @@ function drawAdjustHistogram() {
 function renderAdjustHistogram(output) {
   const canvas = adjustHistogram;
   const rect = canvas.getBoundingClientRect();
+  const ratio = Math.min(2, devicePixelRatio || 1);
   const width = Math.max(1, Math.round(rect.width));
   const height = Math.max(1, Math.round(rect.height));
-  if (canvas.width !== width) canvas.width = width;
-  if (canvas.height !== height) canvas.height = height;
+  const pixelWidth = Math.max(1, Math.round(width * ratio));
+  const pixelHeight = Math.max(1, Math.round(height * ratio));
+  if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
+  if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
   const context = canvas.getContext('2d');
+  context.setTransform(ratio, 0, 0, ratio, 0, 0);
   context.clearRect(0, 0, width, height);
   if (!output) return;
   let pixels;
