@@ -38,6 +38,7 @@ mod translation;
 #[cfg(windows)]
 mod updater;
 mod video_posters;
+mod video_optimize;
 mod versions;
 mod web_video;
 #[cfg(windows)]
