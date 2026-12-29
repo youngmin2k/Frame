@@ -332,6 +332,193 @@ pub async fn resolve(client: &reqwest::Client, post: Post, hint: Option<&str>) -
     single(resolve_all(client, &post, hint).await)
 }
 
+fn fx_entries(tweet: &Value) -> Vec<&Value> {
+    if let Some(all) = tweet["media"]["all"].as_array() {
+        return all.iter().collect();
+    }
+    let mut entries = Vec::new();
+    if let Some(photos) = tweet["media"]["photos"].as_array() {
+        entries.extend(photos);
+    }
+    if let Some(videos) = tweet["media"]["videos"].as_array() {
+        entries.extend(videos);
+    }
+    entries
+}
+
+fn fx_is_video(entry: &Value) -> bool {
+    entry["formats"].is_array()
+        || entry["duration"].is_number()
+        || matches!(entry["type"].as_str(), Some("video"))
+}
+
+fn fx_aspect(entry: &Value, photo: bool) -> f64 {
+    match (entry["width"].as_f64(), entry["height"].as_f64()) {
+        (Some(width), Some(height)) if width > 0.0 && height > 0.0 => {
+            let aspect = width / height;
+            if (0.01..=100.0).contains(&aspect) {
+                return aspect;
+            }
+        }
+        _ => {}
+    }
+    if photo { 1.0 } else { 16.0 / 9.0 }
+}
+
+fn fx_photo_url(entry: &Value) -> Option<Url> {
+    let mut url = poster(entry["url"].as_str()?)?;
+    if !url.path().starts_with("/media/") {
+        return None;
+    }
+    let format = url
+        .query_pairs()
+        .find(|(key, _)| key == "format")
+        .map(|(_, value)| value.into_owned());
+    url.set_query(None);
+    if let Some(format) = format {
+        url.query_pairs_mut().append_pair("format", &format);
+    }
+    url.query_pairs_mut().append_pair("name", "orig");
+    Some(url)
+}
+
+fn best_fx_mp4(entry: &Value) -> Option<Url> {
+    let mut urls = Vec::new();
+    if let Some(formats) = entry["formats"].as_array() {
+        for format in formats {
+            if format["container"].as_str() != Some("mp4") {
+                continue;
+            }
+            let codec = format["codec"].as_str().unwrap_or("h264");
+            if !codec.is_empty() && codec != "h264" {
+                continue;
+            }
+            let Some(url) = format["url"].as_str().and_then(video_source) else {
+                continue;
+            };
+            urls.push((format["bitrate"].as_u64().unwrap_or(0), url));
+        }
+    }
+    if urls.is_empty() {
+        if let Some(url) = entry["url"].as_str().and_then(video_source) {
+            urls.push((0, url));
+        }
+    }
+    urls.into_iter()
+        .max_by_key(|(bitrate, _)| {
+            if *bitrate <= 5_000_000 {
+                (true, *bitrate)
+            } else {
+                (false, u64::MAX - bitrate)
+            }
+        })
+        .map(|(_, url)| url)
+}
+
+fn attachments_from_fx(
+    post: &Post,
+    tweet: &Value,
+    hint: Option<&str>,
+    fallback: Media,
+) -> Vec<Attachment> {
+    let mut cards = Vec::new();
+    if hint != Some("website") && tweet["author"]["protected"].as_bool() != Some(true) {
+        let entries = fx_entries(tweet);
+        let multiple_videos = entries.iter().filter(|entry| fx_is_video(entry)).count() > 1;
+        for (index, entry) in entries.iter().enumerate() {
+            if post.video_index.is_some_and(|wanted| wanted != index) {
+                continue;
+            }
+            let mut media = fallback.clone();
+            if fx_is_video(entry) {
+                media.src = best_fx_mp4(entry).map(|url| url.to_string());
+                if multiple_videos && media.src.is_none() {
+                    continue;
+                }
+                media.kind = if media.src.is_some() { "video" } else { "webvideo" }.into();
+                if entries.len() > 1 {
+                    media.path = format!("{}/video/{}", post.page, index + 1);
+                }
+                media.thumbnail = entry["thumbnail_url"]
+                    .as_str()
+                    .and_then(poster)
+                    .map(|url| url.to_string())
+                    .or_else(|| fallback.thumbnail.clone().filter(|_| entries.len() == 1));
+                cards.push(Attachment {
+                    media,
+                    aspect: fx_aspect(entry, false),
+                });
+            } else if matches!(entry["type"].as_str(), Some("photo")) {
+                if post.video_index.is_some() || hint == Some("webvideo") {
+                    continue;
+                }
+                let Some(url) = fx_photo_url(entry) else {
+                    continue;
+                };
+                media.kind = "image".into();
+                media.path = url.to_string();
+                media.src = Some(media.path.clone());
+                media.thumbnail = None;
+                cards.push(Attachment {
+                    media,
+                    aspect: fx_aspect(entry, true),
+                });
+            }
+        }
+    }
+    if cards.is_empty() {
+        cards.push(Attachment {
+            media: fallback,
+            aspect: 16.0 / 9.0,
+        });
+    }
+    cards
+}
+
+async fn fx_attachments(
+    client: &reqwest::Client,
+    post: &Post,
+    hint: Option<&str>,
+    fallback: &Media,
+) -> Option<Vec<Attachment>> {
+    const LIMIT: usize = 1024 * 1024;
+    let user = post.page.path_segments()?.next()?.to_owned();
+    let url = Url::parse(&format!(
+        "https://api.fxtwitter.com/{user}/status/{}",
+        post.id
+    ))
+    .ok()?;
+    let mut response = client
+        .get(url)
+        .header(
+            reqwest::header::USER_AGENT,
+            concat!("Frame/", env!("CARGO_PKG_VERSION")),
+        )
+        .send()
+        .await
+        .ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    while bytes.len() < LIMIT {
+        let Ok(Some(chunk)) = response.chunk().await else {
+            break;
+        };
+        let room = LIMIT - bytes.len();
+        bytes.extend_from_slice(&chunk[..chunk.len().min(room)]);
+    }
+    let value: Value = serde_json::from_slice(&bytes).ok()?;
+    if value["code"].as_i64() != Some(200) {
+        return None;
+    }
+    let tweet = value.get("tweet")?;
+    if tweet["id"].as_str() != Some(post.id.as_str()) {
+        return None;
+    }
+    Some(attachments_from_fx(post, tweet, hint, fallback.clone()))
+}
+
 pub async fn resolve_all(
     client: &reqwest::Client,
     post: &Post,
@@ -339,6 +526,7 @@ pub async fn resolve_all(
 ) -> Vec<Attachment> {
     const LIMIT: usize = 1024 * 1024;
     let mut next = post.page.clone();
+    let mut html = None;
     for _ in 0..3 {
         let Ok(mut response) = client.get(next.clone()).send().await else {
             break;
@@ -351,7 +539,8 @@ pub async fn resolve_all(
                 };
                 bytes.extend_from_slice(&chunk[..chunk.len().min(LIMIT - bytes.len())]);
             }
-            return attachments_from_page(post, &String::from_utf8_lossy(&bytes), hint);
+            html = Some(String::from_utf8_lossy(&bytes).into_owned());
+            break;
         }
         if !response.status().is_redirection() {
             break;
@@ -368,10 +557,30 @@ pub async fn resolve_all(
         };
         next = redirect.page;
     }
-    vec![Attachment {
-        media: Media::new("website", post.link().as_str(), "X post"),
-        aspect: 16.0 / 9.0,
-    }]
+    let fallback_media = Media::new("website", post.link().as_str(), "X post");
+    let (cards, had_tweet) = match html.as_deref() {
+        Some(html) => (
+            attachments_from_page(post, html, hint),
+            html.contains("tweet_result_by_rest_id") || html.contains("window.__INITIAL_STATE__="),
+        ),
+        None => (
+            vec![Attachment {
+                media: fallback_media.clone(),
+                aspect: 16.0 / 9.0,
+            }],
+            false,
+        ),
+    };
+    if had_tweet {
+        return cards;
+    }
+    let fallback = cards
+        .first()
+        .map(|card| card.media.clone())
+        .unwrap_or(fallback_media);
+    fx_attachments(client, post, hint, &fallback)
+        .await
+        .unwrap_or(cards)
 }
 
 pub fn saved_post(entry: &Value, path: &str) -> Option<Media> {
@@ -436,6 +645,90 @@ mod tests {
             <script>const data = {};</script>"#,
             serde_json::to_string(&payload).unwrap()
         )
+    }
+
+    #[test]
+    fn reads_video_and_photo_media_from_fx_payload() {
+        let post = Post::parse(&Url::parse("https://x.com/X/status/123").unwrap()).unwrap();
+        let fallback = Media::new("website", post.link().as_str(), "X post");
+        let tweet = json!({
+            "id":"123",
+            "author":{"protected": false},
+            "media":{"all":[
+                {"type":"video","url":"https://video.twimg.com/a/1080.mp4?tag=29",
+                 "thumbnail_url":"https://pbs.twimg.com/amplify_video_thumb/1.jpg","duration":6,"width":1080,"height":1080,
+                 "formats":[
+                    {"url":"https://video.twimg.com/pl.m3u8","container":"m3u8"},
+                    {"url":"https://video.twimg.com/a/360.mp4?tag=29","bitrate":432000,"container":"mp4","codec":"h264"},
+                    {"url":"https://video.twimg.com/a/720.mp4?tag=29","bitrate":2176000,"container":"mp4","codec":"h264"},
+                    {"url":"https://video.twimg.com/a/1080.mp4?tag=29","bitrate":10368000,"container":"mp4","codec":"h264"}
+                 ]},
+                {"type":"photo","url":"https://pbs.twimg.com/media/abc.jpg?format=jpg&name=small","width":1200,"height":900}
+            ]}
+        });
+        let cards = attachments_from_fx(&post, &tweet, None, fallback);
+        assert_eq!(cards.len(), 2);
+        assert_eq!(cards[0].media.kind, "video");
+        assert_eq!(cards[0].media.src.as_deref(), Some("https://video.twimg.com/a/720.mp4?tag=29"));
+        assert_eq!(cards[0].media.path, "https://x.com/X/status/123/video/1");
+        assert_eq!(cards[0].media.thumbnail.as_deref(), Some("https://pbs.twimg.com/amplify_video_thumb/1.jpg"));
+        assert!((cards[0].aspect - 1.0).abs() < 1e-6);
+        assert_eq!(cards[1].media.kind, "image");
+        assert_eq!(cards[1].media.path, "https://pbs.twimg.com/media/abc.jpg?format=jpg&name=orig");
+        assert!((cards[1].aspect - 4.0 / 3.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn selects_requested_fx_video_slot() {
+        let post = Post::parse(&Url::parse("https://x.com/X/status/123/video/2").unwrap()).unwrap();
+        let fallback = Media::new("website", post.link().as_str(), "X post");
+        let tweet = json!({"id":"123","media":{"all":[
+            {"type":"video","formats":[{"url":"https://video.twimg.com/one.mp4","container":"mp4","codec":"h264","bitrate":1000000}]},
+            {"type":"video","formats":[{"url":"https://video.twimg.com/two.mp4","container":"mp4","codec":"h264","bitrate":2000000}]}
+        ]}});
+        let media = single(attachments_from_fx(&post, &tweet, None, fallback));
+        assert_eq!(media.src.as_deref(), Some("https://video.twimg.com/two.mp4"));
+        assert_eq!(media.path, "https://x.com/X/status/123/video/2");
+    }
+
+    #[test]
+    fn fx_payload_respects_website_hint_and_missing_streams() {
+        let post = Post::parse(&Url::parse("https://x.com/X/status/123").unwrap()).unwrap();
+        let fallback = Media::new("website", post.link().as_str(), "X post");
+        let tweet = json!({"id":"123","media":{"all":[
+            {"type":"video","url":"https://video.twimg.com/a.webm","formats":[{"url":"https://video.twimg.com/a.m3u8","container":"m3u8"}]}
+        ]}});
+        let website = attachments_from_fx(&post, &tweet, Some("website"), fallback.clone());
+        assert_eq!(website.len(), 1);
+        assert_eq!(website[0].media.kind, "website");
+        let cards = attachments_from_fx(&post, &tweet, None, fallback);
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0].media.kind, "webvideo");
+        assert!(cards[0].media.src.is_none());
+    }
+
+    #[test]
+    fn resolves_live_x_post_when_configured() {
+        let Some(link) = std::env::var_os("FRAME_X_LIVE_SAMPLE") else {
+            return;
+        };
+        let url = Url::parse(&link.to_string_lossy()).unwrap();
+        let post = Post::parse(&url).unwrap();
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(15))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap();
+        let cards = tauri::async_runtime::block_on(resolve_all(&client, &post, None));
+        for card in &cards {
+            println!(
+                "live card: kind={} path={} src={:?} thumbnail={:?} aspect={:.3}",
+                card.media.kind, card.media.path, card.media.src, card.media.thumbnail, card.aspect
+            );
+        }
+        assert!(cards
+            .iter()
+            .any(|card| card.media.kind == "video" && card.media.src.is_some()));
     }
 
     #[test]
