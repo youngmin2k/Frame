@@ -402,6 +402,7 @@ pub(crate) mod stage_test {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn stage(
     path: &Path,
     data: Value,

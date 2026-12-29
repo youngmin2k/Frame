@@ -144,6 +144,7 @@ pub enum Outcome {
     Conflict,
 }
 
+#[cfg(test)]
 pub fn save(
     profile: &Path,
     target: &Path,
@@ -211,6 +212,7 @@ pub fn save_with_cancel(
 
 // Only Prepare for sharing pays for a second read of same-size candidates.
 // A share target must be new even when another process creates it during staging.
+#[cfg(test)]
 pub fn save_share(
     profile: &Path,
     target: &Path,

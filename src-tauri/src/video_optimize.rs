@@ -12,7 +12,7 @@ pub(crate) fn save_budget() -> Duration {
     SAVE_BUDGET
 }
 
-#[cfg(not(windows))]
+#[cfg(all(test, not(windows)))]
 pub(crate) fn optimized_copy_until(
     _profile: &Path,
     _source: &Path,
@@ -84,6 +84,7 @@ fn sha256_file(path: &Path) -> Result<String, String> {
     const MAX_ATTEMPTS: usize = 3;
     const TIMING_TOLERANCE: i64 = 100_000;
 
+    #[cfg(test)]
     pub(super) fn optimize_until(
         profile: &Path,
         source: &Path,
@@ -1000,7 +1001,7 @@ pub(crate) fn optimized_copy(profile: &Path, source: &Path) -> Option<PathBuf> {
     optimized_copy_until(profile, source, Instant::now() + SAVE_BUDGET)
 }
 
-#[cfg(windows)]
+#[cfg(all(test, windows))]
 pub(crate) fn optimized_copy_until(
     profile: &Path,
     source: &Path,
