@@ -1162,5 +1162,58 @@ mod tests {
         fs::write(&note, b"text").unwrap();
         assert_eq!(optimized_copy(root.path(), &note), None);
     }
+
+    #[test]
+    fn qa_optimizes_configured_directory() {
+        let Some(directory) = std::env::var_os("FRAME_VIDEO_OPTIMIZE_QA_DIR") else {
+            return;
+        };
+        let directory = PathBuf::from(directory);
+        let mut files: Vec<PathBuf> = fs::read_dir(&directory)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.is_file())
+            .filter(|path| {
+                path.extension()
+                    .and_then(|value| value.to_str())
+                    .is_some_and(|value| value.eq_ignore_ascii_case("mp4"))
+            })
+            .collect();
+        files.sort_by_key(|path| {
+            path.file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        });
+        let profile = tempfile::tempdir().unwrap();
+        let mut handled = 0usize;
+        for source in &files {
+            let name = source.file_name().unwrap().to_string_lossy();
+            let source_len = fs::metadata(source).unwrap().len();
+            let started = Instant::now();
+            let result = optimized_copy_until(
+                profile.path(),
+                source,
+                Instant::now() + Duration::from_secs(20),
+            );
+            let seconds = started.elapsed().as_secs_f64();
+            match result {
+                Some(output) => {
+                    let output_len = fs::metadata(&output).unwrap().len();
+                    let ratio = output_len as f64 / source_len.max(1) as f64;
+                    println!(
+                        "QA video name={name} source={source_len} result=optimized output={output_len} ratio={ratio:.4} seconds={seconds:.2}"
+                    );
+                }
+                None => {
+                    println!(
+                        "QA video name={name} source={source_len} result=kept output={source_len} seconds={seconds:.2}"
+                    );
+                }
+            }
+            handled += 1;
+        }
+        assert_eq!(handled, files.len());
+    }
 }
 
